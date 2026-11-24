@@ -5582,19 +5582,30 @@ void Player::getT2Body(T2Layout::Body *body, bool isInitial, U32 mask,
 {
    Parent::getT2Body(body, isInitial, mask, conn);
 
-   // The walk reads a player's position, heading and velocity in every body,
-   // not only a first one. Without them the client keeps its own heading (north
-   // for a new ghost) and no velocity, so the walk never turns and its cycle
-   // runs at the wrong speed (see Player::updateActionThread).
-   const MatrixF &transform = getTransform();
-   body->hasPosition = true;
-   body->position = transform.getPosition();
-   body->hasRotation = true;
-   body->rotation = transform;
-   body->hasYaw = true;
-   body->yaw = mRot.z;
-   body->hasVelocity = true;
-   body->velocity = mVelocity;
+   // The move block: position, heading, velocity, look and jetting. Retail's
+   // Player::packUpdate (0x005dae80) sends it under MoveMask (0x005db047), and
+   // after the first body not to the connection that controls the player
+   // (0x005db00e, then bit 0 at 0x005db01b). That connection's movement goes
+   // out in packet data instead, when its checksum disagrees. A pose here would
+   // snap its prediction back to a stale position on every body.
+   GameConnection *con = dynamic_cast<GameConnection *>(conn);
+   const bool controlled = con && con->getControlObject() == this;
+   const bool moveBlock = isInitial || (!controlled && (mask & MoveMask));
+
+   if (moveBlock)
+   {
+      // Heading and velocity go with the position: without them the walk never
+      // turns and its cycle runs at the wrong speed (Player::updateActionThread).
+      const MatrixF &transform = getTransform();
+      body->hasPosition = true;
+      body->position = transform.getPosition();
+      body->hasRotation = true;
+      body->rotation = transform;
+      body->hasYaw = true;
+      body->yaw = mRot.z;
+      body->hasVelocity = true;
+      body->velocity = mVelocity;
+   }
 
    if (!mDataBlock)
       return;
@@ -5633,16 +5644,20 @@ void Player::getT2Body(T2Layout::Body *body, bool isInitial, U32 mask,
    // The look is the first word under the look block, which the body opens
    // whenever it carries a head (see isBodyMask in t2Layout.cpp). Pitch and yaw
    // go out as shares of maxLookAngle (see onT2BodyRead).
-   if (mDataBlock->maxLookAngle > 0.0f)
+   if (moveBlock && mDataBlock->maxLookAngle > 0.0f)
    {
       body->hasHead = true;
       body->head.x = mClampF(mHead.x / mDataBlock->maxLookAngle, -1.0f, 1.0f);
       body->head.y = mClampF(mHead.z / mDataBlock->maxLookAngle, -1.0f, 1.0f);
    }
 
-   // Jetting is a state the reader takes as it stands, so every body says it.
-   body->hasJetting = true;
-   body->jetting = mJetting;
+   // Jetting is a state the reader takes as it stands, so every move block says
+   // it. It sits behind the same gate as the position.
+   if (moveBlock)
+   {
+      body->hasJetting = true;
+      body->jetting = mJetting;
+   }
 
    if (isInitial || (mask & ImpactMask))
    {
