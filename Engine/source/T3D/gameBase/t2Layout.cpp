@@ -2752,6 +2752,17 @@ static bool writeBodyFlag(const T2DataBlockLayout *layout, S32 at, bool *set)
       case T2FieldActionFirstPerson:  *set = sWriteBody.actionFirstPerson; return true;
       case T2FieldActionPosHere:      *set = sWriteBody.hasActionPos;     return true;
       case T2FieldArmHere:            *set = sWriteBody.hasArm;           return true;
+      // An item's at-rest flag gates the velocity words after it. Its spin and
+      // static flags go out as the body has them.
+      case T2FieldAtRest:
+         *set = sWriteBody.hasAtRest && sWriteBody.atRest;
+         return true;
+      case T2FieldRotate:
+         *set = sWriteBody.hasRotate && sWriteBody.rotate;
+         return true;
+      case T2FieldStatic:
+         *set = sWriteBody.hasStatic && sWriteBody.isStatic;
+         return true;
       // A linear projectile that is flying sets this flag, and so does one that
       // went off in flight: its flying arm carries the direction, or else the
       // explosion. Only an impact that was never flying clears it, and an
@@ -2919,6 +2930,12 @@ static bool writeBodyWord(const T2DataBlockLayout *layout, S32 at, U32 *word)
       case T2FieldHeadYaw:
          *word = t2SignedFloatWord(sWriteBody.head.y, n.bits);     return true;
       case T2FieldYaw:         *word = writeYawWord(n.bits);        return true;
+      // An item's heading, a raw float the reader takes back as its yaw.
+      case T2FieldZAngle:
+         if(!sWriteBody.hasYaw)
+            return false;
+         *word = floatWord(sWriteBody.yaw);
+         return true;
       case T2FieldSpeed:       *word = writeSpeedWord(n.bits);      return true;
       case T2FieldDirection:   *word = writeDirectionWord();        return true;
       case T2FieldNormalPhi:
@@ -3096,6 +3113,12 @@ static bool ghostFlagAt(S32 at, bool *set)
                return true;
             case T2FieldTargetHere:
                *set = sWriteBody.hasTarget;
+               return true;
+            // The flag before an item's heading goes out set when the body has
+            // one. The axis sign after it stays clear, so the angle is read as
+            // it was sent.
+            case T2FieldAxisZSign:
+               *set = sWriteBody.hasYaw;
                return true;
             default:
                break;
