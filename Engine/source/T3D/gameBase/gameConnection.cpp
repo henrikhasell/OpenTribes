@@ -1603,8 +1603,8 @@ void GameConnection::writePacket(BitStream *bstream, PacketNotify *note)
       DEBUG_LOG(("PKLOG %d CONTROLOBJECTSTATE: %d", getId(), bstream->getCurPos() - startPos));
       startPos = bstream->getBitPosition();
 
-      // no client target went dirty
-      bstream->writeFlag(false);
+      // the targets whose sensed state changed, as the flips of each word
+      writeSensedTargets(bstream, gnote);
 
       // server forcing client fov?
       gnote->cameraFov = -1;
@@ -1646,6 +1646,8 @@ GameConnection::GamePacketNotify::GamePacketNotify()
 {
    // need to fill in empty notifes for demo start block
    cameraFov = 0;
+   for (U32 word = 0; word < TargetWords; word++)
+      sensedFlips[word] = 0;
 }
 
 NetConnection::PacketNotify *GameConnection::allocNotify()
@@ -1670,6 +1672,12 @@ void GameConnection::packetDropped(PacketNotify *note)
    GamePacketNotify *gnote = (GamePacketNotify *) note;
    if(gnote->cameraFov != -1)
       mUpdateCameraFov = true;
+
+   // The flips this packet carried never reached the client, so the words
+   // they changed are as the client still has them. Taking them back makes
+   // the next packet send them again.
+   for (U32 word = 0; word < TargetWords; word++)
+      mSensedSent[word] ^= gnote->sensedFlips[word];
 }
 
 //----------------------------------------------------------------------------

@@ -123,6 +123,7 @@ public:
       ObserverFollowsObject = 1,  ///< A ghost follows, named right after.
       ObserverFacesDirection = 2, ///< A direction follows instead.
       TargetWordBits = 4,         ///< Which word of client targets went dirty.
+      TargetWords = 1 << TargetWordBits, ///< 32 targets a word, 9-bit ids.
    };
    static_assert( DataBlocksDownloadDone < NetConnection::SendNextDownloadRequest,
                   "GameConnection's messages must stay below the download pair" );
@@ -172,6 +173,9 @@ protected:
    struct GamePacketNotify : public NetConnection::PacketNotify
    {
       S32 cameraFov;
+      /// The sensed flips each word of targets carried in this packet, so a
+      /// packet that is dropped can take them back (see packetDropped).
+      U32 sensedFlips[TargetWords];
       GamePacketNotify();
    };
    PacketNotify *allocNotify();
@@ -196,6 +200,9 @@ protected:
    // The sensor group a server's scripts put this client in; 0 until they
    // do (0x5fa5eb).
    S32         mSensorGroup = 0;
+   /// The sensed state of each target as this client has it, from the flips
+   /// sent so far. Writing a packet sends only what differs from it.
+   U32         mSensedSent[TargetWords] = {};
    bool        mReceivedDataBlocks = false;
    /// Whether the commander map is open on this client, which scopes every
    /// object its team knows of.
@@ -245,6 +252,11 @@ protected:
 
    void readPacket      (BitStream *bstream);
    void writePacket     (BitStream *bstream, PacketNotify *note);
+   /// The words of targets whose sensed state changed for this group, as the
+   /// flips the client toggles.
+   void writeSensedTargets(BitStream *bstream, GamePacketNotify *gnote);
+   /// The 32 targets of one word that this connection's sensor group senses.
+   U32  sensedTargets(S32 word) const;
    void packetReceived  (PacketNotify *note);
    void packetDropped   (PacketNotify *note);
    void connectionError (const char *errorString);

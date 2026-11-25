@@ -1133,7 +1133,58 @@ void GameConnection::sendResetTargets(bool tasksOnly)
 {
    // 0x66e2e0. Only an established connection is told.
    if (isEstablished())
+   {
       postNetEvent(new ResetClientTargetsEvent(tasksOnly));
+
+      // A full reset clears the sensed bits on the client too, so the sensed
+      // state the packets have built up starts again from nothing.
+      if (!tasksOnly)
+         dMemset(mSensedSent, 0, sizeof(mSensedSent));
+   }
+}
+
+U32 GameConnection::sensedTargets(S32 word) const
+{
+   // Retail's rule for what a sensor group knows: a target is sensed by a
+   // group when it belongs to that group, which is why the commander map
+   // scopes a team's own objects, or when the target is always visible to
+   // the group. Nothing on this server senses anything beyond that.
+   TargetManagerT2 *targets = TargetManagerT2::server();
+   U32 bits = 0;
+   for (U32 bit = 0; bit < 32; bit++)
+   {
+      const S32 id = word * 32 + S32(bit);
+      const TargetManagerT2::Target &target = targets->getTarget(id);
+      // Only the team targets below 32 are ever unallocated and still known.
+      if (!target.allocated && id >= TargetManagerT2::TeamTargets)
+         continue;
+
+      if (target.sensorGroup == mSensorGroup ||
+          targets->isTargetVisible(id, mSensorGroup))
+         bits |= 1u << bit;
+   }
+   return bits;
+}
+
+void GameConnection::writeSensedTargets(BitStream *bstream, GamePacketNotify *gnote)
+{
+   // Each word whose sensed state changed since the last packet goes out as
+   // the flips of its 32 targets, the client toggling each one it finds set:
+   // a flag, the word, the flips. A flag clear ends the list.
+   for (U32 word = 0; word < TargetWords; word++)
+   {
+      const U32 want = sensedTargets(S32(word));
+      const U32 flips = want ^ mSensedSent[word];
+      if (!flips)
+         continue;
+
+      bstream->writeFlag(true);
+      bstream->writeInt(S32(word), TargetWordBits);
+      bstream->writeInt(S32(flips), 32);
+      mSensedSent[word] = want;
+      gnote->sensedFlips[word] = flips;
+   }
+   bstream->writeFlag(false);
 }
 
 //----------------------------------------------------------------------------
