@@ -757,6 +757,41 @@ void Item::onT2BodyRead(const T2Layout::Body &body)
 }
 
 
+// HH: Added for Tribes 2 compatibility. Retail carries an item's point and
+// velocity as the flight words its layout names, and its heading as the Z
+// angle after them. A body without the point words ends the layout there, and
+// the item is left at the origin.
+void Item::getT2Body(T2Layout::Body *body, bool isInitial, U32 mask,
+                     NetConnection *conn) const
+{
+   Parent::getT2Body(body, isInitial, mask, conn);
+
+   body->flightWords = true;
+   body->hasScale = true;
+   body->scale = getScale();
+   body->hasRotate = true;
+   body->rotate = mRotate;
+   body->hasStatic = true;
+   body->isStatic = mStatic;
+
+   if (!isInitial && !(mask & (PositionMask | RotationMask)))
+      return;
+
+   // The angle setTransform builds the orientation from, so the reader's
+   // EulerF gives back the same heading.
+   VectorF heading;
+   mObjToWorld.getColumn(1, &heading);
+   body->hasPosition = true;
+   body->position = mObjToWorld.getPosition();
+   body->hasYaw = true;
+   body->yaw = -mAtan2(-heading.x, heading.y);
+   body->hasVelocity = true;
+   body->velocity = mVelocity;
+   body->hasAtRest = true;
+   body->atRest = mAtRest;
+}
+
+
 //----------------------------------------------------------------------------
 
 void Item::setTransform(const MatrixF& mat)
