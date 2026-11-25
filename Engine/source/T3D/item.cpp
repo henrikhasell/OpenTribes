@@ -774,6 +774,20 @@ void Item::getT2Body(T2Layout::Body *body, bool isInitial, U32 mask,
    body->hasStatic = true;
    body->isStatic = mStatic;
 
+   // The thrower, which the reader takes as the item's collision timeout. It
+   // goes out with the throw and with an item's first body, while the server
+   // still has the item ignoring it, so the client's timeout ends with the
+   // server's. A connection that has not ghosted the thrower gets no source.
+   if (mCollisionObject && (isInitial || (mask & ThrowSrcMask)))
+   {
+      const S32 ghost = conn ? conn->getGhostIndex(mCollisionObject) : -1;
+      if (ghost >= 0)
+      {
+         body->hasSourceObject = true;
+         body->sourceObject = U32(ghost);
+      }
+   }
+
    if (!isInitial && !(mask & (PositionMask | RotationMask)))
       return;
 
