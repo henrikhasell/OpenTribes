@@ -2362,6 +2362,12 @@ static bool planTakesSet(S32 at)
       Plan::bodyGate((const T2DataBlockLayout *)sFieldsLayout, at, &set))
       return set;
 
+   // A ghost body does not inherit the take-set table: it belongs to whichever
+   // datablock write resolved last, and its set arm can end the body early (a
+   // Player's node 32 ends it), so the walk would drop the movement block.
+   if(sGhostWalk)
+      return false;
+
    return Plan::takeSet(at);
 }
 
