@@ -649,6 +649,11 @@ Vehicle::Vehicle()
    mDataBlock = 0;
    mTypeMask |= VehicleObjectType | DynamicShapeObjectType;
 
+   // Retail's vehicles are at full heat from the start (a fresh hover reads
+   // 1); ShapeBase's default of 0 would hide them from heat seekers and
+   // turrets until they had been in water.
+   mHeat = 1.0f;
+
    mDelta.pos = Point3F(0,0,0);
    mDelta.posVec = Point3F(0,0,0);
    mDelta.warpTicks = mDelta.warpCount = 0;
@@ -1647,6 +1652,67 @@ void Vehicle::onT2BodyRead(const T2Layout::Body &body)
                   tail.hasPosition, tail.position.x, tail.position.y,
                   tail.position.z, mDelta.warpTicks, mSteering.x,
                   mSteering.y, tail.hasEnergy, tail.energy);
+}
+
+// HH: Added for Tribes 2 compatibility.
+// What Vehicle::unpackUpdate (0x60dc30) reads for the tail, as this vehicle
+// has it: the steering as a share of its range, no Move, the frozen state and
+// the position with the momenta. The position and the energy go out on a
+// first body and whenever their mask bits are set, as the damage block does.
+// The body the caller passes holds whatever it held, so the tail is reset
+// first; a part this class does not send must read as clear.
+void Vehicle::getT2Body(T2Layout::Body *body, bool isInitial, U32 mask,
+                        NetConnection *conn) const
+{
+   Parent::getT2Body(body, isInitial, mask, conn);
+
+   T2Layout::Body::VehicleTail &tail = body->vehicle;
+   tail = T2Layout::Body::VehicleTail();
+   tail.present = true;
+   body->hasJetting = true;
+   body->jetting = mJetting;
+
+   if (mDataBlock && mDataBlock->maxSteeringAngle != 0.0f)
+   {
+      const F32 max = mDataBlock->maxSteeringAngle;
+      tail.steering[0] = (mSteering.x + max) / (2.0f * max);
+      tail.steering[1] = (mSteering.y + max) / (2.0f * max);
+   }
+   else
+   {
+      tail.steering[0] = 0.5f;
+      tail.steering[1] = 0.5f;
+   }
+
+   // A Move of nothing: each axis is 16, which Move::unclamp reads as zero.
+   for (U32 i = 0; i < 3; i++)
+      tail.moveAxis[i] = 16;
+
+   tail.frozen = mFrozen;
+
+   if (isInitial || (mask & PositionMask))
+   {
+      tail.hasPosition = true;
+      tail.position = mRigid.linPosition;
+      const QuatF &rot = mRigid.angPosition;
+      tail.words[0] = T2Layout::t2WholeWord(rot.x);
+      tail.words[1] = T2Layout::t2WholeWord(rot.y);
+      tail.words[2] = T2Layout::t2WholeWord(rot.z);
+      tail.words[3] = T2Layout::t2WholeWord(rot.w);
+      tail.words[4] = T2Layout::t2WholeWord(mRigid.linMomentum.x);
+      tail.words[5] = T2Layout::t2WholeWord(mRigid.linMomentum.y);
+      tail.words[6] = T2Layout::t2WholeWord(mRigid.linMomentum.z);
+      tail.words[7] = T2Layout::t2WholeWord(mRigid.angMomentum.x);
+      tail.words[8] = T2Layout::t2WholeWord(mRigid.angMomentum.y);
+      tail.words[9] = T2Layout::t2WholeWord(mRigid.angMomentum.z);
+   }
+
+   if (mDataBlock && (isInitial || (mask & EnergyMask)))
+   {
+      tail.hasEnergy = true;
+      const F32 max = mDataBlock->maxEnergy;
+      tail.energy = max > 0.0f ? mClampF(mEnergy / max, 0.0f, 1.0f) : 0.0f;
+   }
 }
 
 

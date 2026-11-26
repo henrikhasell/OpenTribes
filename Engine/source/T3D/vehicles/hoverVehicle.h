@@ -147,6 +147,8 @@ class HoverVehicle : public Vehicle
    void updateMove(const Move *move);
    // HH: Added for Tribes 2 compatibility.
    void onT2BodyRead(const T2Layout::Body &body) override;
+   void getT2Body(T2Layout::Body *body, bool isInitial, U32 mask,
+                  NetConnection *conn) const override;
 
    // Physics
   protected:

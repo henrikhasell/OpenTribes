@@ -145,7 +145,6 @@ ConsoleDocClass( TSShapeConstructorT2,
    "@internal" );
 
 IMPLEMENT_DATABLOCK_T2( CannedChatItem );
-IMPLEMENT_DATABLOCK_T2( SensorData );
 IMPLEMENT_DATABLOCK_T2( AudioEnvironment );
 IMPLEMENT_DATABLOCK_T2( AudioSampleEnvironment );
 static const StubT2::Field sT2EffectProfileFields[] =

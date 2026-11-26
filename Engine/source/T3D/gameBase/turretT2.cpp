@@ -858,11 +858,10 @@ Point3F Turret::getSkilledAim(const Point3F &start, const Point3F &end) const
 }
 
 /// 0x00656e80: an uncontrolled turret's own move, in degrees, toward its
-/// target, which it loses once anything stands between them.  Retail leads
-/// the target by the slot-0 barrel's projectile and fires once the lead is
-/// good and the aim is within yawVariance and pitchVariance; this server's
-/// projectiles are not its own yet (projectilesT2.cpp is the client's), so
-/// this one aims where the target is and pulls no trigger.
+/// target, which it loses once anything stands between them.  It pulls the
+/// trigger once the aim is within the barrel's yawVariance and pitchVariance.
+/// Retail also leads the target by the barrel's projectile; this aims where
+/// the target is, so a moving target is only hit by chance.
 void Turret::aimAtTarget(Move *move)
 {
    if(!mTarget)
@@ -923,6 +922,11 @@ void Turret::aimAtTarget(Move *move)
 
    move->yaw = heading - mHeading;
    move->pitch = pitch - mPitch;
+
+   const TurretImageData *barrel = dynamic_cast<TurretImageData *>(getMountedImage(0));
+   if(barrel && mFabs(move->yaw) <= barrel->yawVariance &&
+      mFabs(move->pitch) <= barrel->pitchVariance)
+      move->trigger[0] = true;
 }
 
 /// 0x00656970: once it has closed, the scripts swap the barrel for the
