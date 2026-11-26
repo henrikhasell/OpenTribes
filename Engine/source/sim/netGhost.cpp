@@ -1237,6 +1237,21 @@ NetObject *NetConnection::resolveObjectFromGhostIndex(S32 id)
    return mGhostRefs[id].obj;
 }
 
+bool NetConnection::isInScope(NetObject *obj)
+{
+   if(!isGhostingFrom())
+      return false;
+   S32 index = obj->getId() & (GhostLookupTableSize - 1);
+
+   for(GhostInfo *gptr = mGhostLookupTable[index]; gptr; gptr = gptr->nextLookupInfo)
+   {
+      if(gptr->obj == obj && (gptr->flags & GhostInfo::InScope) &&
+         (gptr->flags & (GhostInfo::KillingGhost | GhostInfo::KillGhost)) == 0)
+         return true;
+   }
+   return false;
+}
+
 S32 NetConnection::getGhostIndex(NetObject *obj)
 {
    if(!isGhostingFrom())

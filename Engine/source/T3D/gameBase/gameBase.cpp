@@ -705,6 +705,7 @@ DefineEngineMethod( GameBase, applyImpulse, bool, ( Point3F pos, VectorF vel ),,
    return true;
 }
 
+
 DefineEngineMethod( GameBase, applyRadialImpulse, void, ( Point3F origin, F32 radius, F32 magnitude ),,
    "@brief Applies a radial impulse to the object using the given origin and force.\n\n"
 

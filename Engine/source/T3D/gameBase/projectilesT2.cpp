@@ -5042,6 +5042,10 @@ bool SeekerProjectileDataT2::unpackData(BitStream *stream, U32 classId)
 /// second where a thirty-second tick holds 91.2.
 static const F32 sSeekerTickSec = 0.032f;
 
+/// Ticks a server keeps a missile that has gone off, counted from the impact,
+/// so the explosion is packed into an update before the object is deleted.
+static const S32 sSeekerRetireTicks = 13;
+
 /// Turn `way` towards `want` by at most `limit` radians, and answer whether
 /// `want` lies ahead of it at all -- which is what tells a missile it has gone
 /// past what it was chasing (0x006399cc). Retail builds the same turn out of
@@ -5138,6 +5142,16 @@ class SeekerProjectileT2 : public GameBase, public ISceneLight
 
    LightInfo *mLight;
 
+      /// What a server's scripts state when they fire one, held until onAdd
+      /// so the two arrive together however the fields were written.
+   Point3F mInitialPosition;
+   VectorF mInitialDirection;
+
+      /// Server only: the whole ticks it has flown, and the ticks left before
+      /// one that has gone off is deleted (-1 while it is still flying).
+   U32     mTicks;
+   S32     mRetireTicks;
+
    ParticleEmitter *createEmitter(U32 dataId);
    bool motorLit() const;
    bool casingDropped() const;
@@ -5153,6 +5167,7 @@ class SeekerProjectileT2 : public GameBase, public ISceneLight
    void avoidTerrain(const Point3F &target, F32 dt);
    void step(F32 dt);
    void explode(const Point3F &at, const VectorF &normal);
+   void retire();
 
 public:
    SeekerProjectileT2();
@@ -5168,6 +5183,20 @@ public:
    void submitLights(LightManager *lm, bool staticLighting);
    LightInfo *getLight() { return mLight; }
 
+      // HH: Added for Tribes 2 compatibility. What a server's scripts state
+      // when they fire one, what its console methods name as its target, and
+      // what its body says when it is ghosted.
+   static void initPersistFields();
+   enum { FlightMask = Parent::NextFreeMask, ExplodeMask = FlightMask << 1 };
+   void processTick(const Move *move);
+   void getT2Body(T2Layout::Body *body, bool isInitial, U32 mask,
+                  NetConnection *conn) const;
+
+   void chaseObject(SceneObject *obj);
+   void chasePoint(const Point3F &at);
+   void chaseNothing();
+   S32  chasedObject() const;
+
    DECLARE_CONOBJECT(SeekerProjectileT2);
 };
 
@@ -5175,6 +5204,102 @@ IMPLEMENT_CONOBJECT(SeekerProjectileT2);
 
 ConsoleDocClass( SeekerProjectileT2,
    "@brief A Tribes 2 seeking missile.\n\n@internal" );
+
+// HH: Added for Tribes 2 compatibility. A weapon's script fires one by making
+// it and stating these, as it does a linear projectile. A server launches
+// from them in onAdd; a client is told the same in the body.
+void SeekerProjectileT2::initPersistFields()
+{
+   Parent::initPersistFields();
+
+   addField("initialPosition",  TYPEID< Point3F >(),
+      Offset(mInitialPosition, SeekerProjectileT2),
+      "Where it starts, which is the muzzle point of what fired it.");
+   addField("initialDirection", TYPEID< Point3F >(),
+      Offset(mInitialDirection, SeekerProjectileT2),
+      "And the way it was aimed.");
+   addField("sourceObject",     TYPEID< S32 >(),
+      Offset(mSourceObject, SeekerProjectileT2),
+      "What fired it, which it does not hit on the way out.");
+   addField("sourceSlot",       TYPEID< S32 >(),
+      Offset(mSourceSlot, SeekerProjectileT2),
+      "The image slot it was fired from.");
+}
+
+// HH: Added for Tribes 2 compatibility. The body the layout's seeker rows
+// read: the launch (where it started, how fast it was going, the share of its
+// source's velocity it inherited, and who fired it), then each flight (where
+// it has got to), then the detonation. Every body names what it is chasing.
+void SeekerProjectileT2::getT2Body(T2Layout::Body *body, bool isInitial,
+                                   U32 mask, NetConnection *conn) const
+{
+   Parent::getT2Body(body, isInitial, mask, conn);
+
+   body->hasRotation = false;
+   body->hasScale = false;
+   body->flightWords = true;
+
+      // What went off is the impact arm: where it went off, and the surface
+      // it hit. The reader takes an explode point for the end of the flight.
+   if(mExploded)
+   {
+      body->hasExplodePoint = true;
+      body->explodePoint = mPosition;
+      body->hasImpactNormal = true;
+      body->impactNormal = mImpactNormal;
+      return;
+   }
+
+   body->hasPosition = true;
+   body->position = mPosition;
+   body->hasVelocity = true;
+   body->velocity = mVelocity;
+
+      // Always named, so a body that chases nothing says so, and the client
+      // does not go on chasing whatever it had before.
+   body->hasSeekInfo = true;
+   if(mChasing == ChasingObject)
+   {
+      NetObject *target = conn ? dynamic_cast<NetObject *>(
+                                    Sim::findObject(mTargetId))
+                               : NULL;
+      const S32 ghost = target ? conn->getGhostIndex(target) : -1;
+      if(ghost >= 0)
+      {
+         body->hasSeekObject = true;
+         body->seekObject = U32(ghost);
+      }
+      else
+      {
+            // The connection has not ghosted it yet, so the point it is at
+            // stands in for it.
+         body->hasSeekPoint = true;
+         body->seekPoint = mTargetPoint;
+      }
+   }
+   else if(mChasing == ChasingPoint)
+   {
+      body->hasSeekPoint = true;
+      body->seekPoint = mTargetPoint;
+   }
+
+   if(isInitial)
+   {
+      body->seekCoasting = !motorLit();
+      body->hasInheritedVel = true;
+      body->inheritedVel = mInherit;
+
+      // The shooter is left out of its own shot until the connection has
+      // ghosted it, which is what the reader's source covers.
+      const S32 ghost = launchSourceGhost(mSourceObject, conn);
+      if(ghost >= 0)
+      {
+         body->hasSourceObject = true;
+         body->sourceObject = U32(ghost);
+         body->sourceSlot = mSourceSlot;
+      }
+   }
+}
 
 SeekerProjectileT2::SeekerProjectileT2()
    : mData(NULL),
@@ -5201,7 +5326,11 @@ SeekerProjectileT2::SeekerProjectileT2()
      mSourceObject(0),
      mSourceSlot(0),
      mNoSourceHit(0.0f),
-     mLight(NULL)
+     mLight(NULL),
+     mInitialPosition(0.0f, 0.0f, 0.0f),
+     mInitialDirection(0.0f, 0.0f, 0.0f),
+     mTicks(0),
+     mRetireTicks(-1)
 {
    mTypeMask |= ProjectileObjectType;
 }
@@ -5222,6 +5351,41 @@ bool SeekerProjectileT2::onAdd()
       // (0x00638c09).
    mObjBox.minExtents.set(-0.25f, -0.25f, -0.25f);
    mObjBox.maxExtents.set( 0.25f,  0.25f,  0.25f);
+
+      // HH: Added for Tribes 2 compatibility. The launch is worked out here,
+      // as ProjectileT2's is, so the first body already says it. The motor is
+      // still coasting, and what the shooter was moving at comes with it,
+      // scaled by the datablock's velInheritFactor.
+   if(isServerObject() && mData && !mInitialDirection.isZero())
+   {
+      VectorF along = mInitialDirection;
+      along.normalize();
+      mLaunchDir = along;
+
+      mInherit.set(0.0f, 0.0f, 0.0f);
+      ShapeBase *source = NULL;
+      if(mSourceObject && Sim::findObject(mSourceObject, source))
+      {
+         const Point3F shooter = source->getVelocity();
+         mInherit = shooter * mData->velInheritFactor;
+      }
+
+      // A script's muzzleVelocity is the datablock's velocity field.
+      mVelocity = mInherit + along * mData->velocity;
+      mPosition = mInitialPosition;
+      mCoasting = true;
+      mAge = 0.0f;
+      mFlying = true;
+
+      // The shooter is left out of its own shot for the first seven ticks,
+      // as a client has it from the body.
+      mNoSourceHit = 7.0f * TickSec;
+
+      MatrixF mat(true);
+      mat.setPosition(mPosition);
+      setTransform(mat);
+   }
+
    resetWorldBox();
    addToScene();
 
@@ -5453,8 +5617,10 @@ bool SeekerProjectileT2::targetPosition(Point3F *out)
       }
       else
       {
-            // The lock is gone; what is left is where it last was.
-         mChasing = ChasingPoint;
+            // The lock is gone; what is left is where it last was. A server
+            // lets the lock go outright instead, so its flight goes straight
+            // on and its body names nothing, which is how the client follows.
+         mChasing = isServerObject() ? ChasingNothing : ChasingPoint;
       }
    }
 
@@ -5611,10 +5777,15 @@ void SeekerProjectileT2::step(F32 dt)
          source->disableCollision();
    }
 
+      // HH: Added for Tribes 2 compatibility. A server also stops on what it
+      // can damage, since a hit is what it does to a player or a vehicle; the
+      // ghost stays on the static world, which is all the client needs.
+   const U32 mask = isServerObject() ? sProjectileCollisionMask
+                                     : sProjectileStaticMask;
+
    RayInfo info;
    disableCollision();
-   const bool hit = getContainer()->castRay(from, to, sProjectileStaticMask,
-                                            &info);
+   const bool hit = getContainer()->castRay(from, to, mask, &info);
    enableCollision();
 
    if(source)
@@ -5632,7 +5803,22 @@ void SeekerProjectileT2::step(F32 dt)
    mPosition = info.point;
    mFlying = false;
    if(casingDropped())
+   {
+         // A direct hit is the target's damage before the explosion, which is
+         // the datablock's onCollision (ProjectileT2::step). Only a server
+         // deals it.
+      if(isServerObject() && info.object)
+      {
+         const U32 hitMask = info.object->getTypeMask();
+         ShapeBase *target = dynamic_cast<ShapeBase *>(info.object);
+         if(target && (hitMask & sProjectileDamageableMask) &&
+            !(hitMask & sProjectileWorldMask))
+            mData->onCollision_callback(this, target, 1.0f, mPosition,
+                                        info.normal);
+      }
+
       explode(info.point, info.normal);
+   }
 }
 
 /// The explosion goes a centimetre back along the way it came, facing out of
@@ -5645,6 +5831,16 @@ void SeekerProjectileT2::explode(const Point3F &at, const VectorF &normal)
    mExploded = true;
    mImpactNormal = normal;
    mPosition = at;
+
+      // HH: Added for Tribes 2 compatibility. The detonation goes to the
+      // ghosts in a body of its own, and the splash is the datablock's
+      // onExplode, which is where a server's damage comes from.
+   if(isServerObject())
+   {
+      setMaskBits(ExplodeMask);
+      if(mData)
+         mData->onExplode_callback(this, mPosition, 1.0f);
+   }
 
    ExplosionData *data = NULL;
    if(!mData || !mData->explosionId ||
@@ -5750,6 +5946,90 @@ void SeekerProjectileT2::onT2BodyRead(const T2Layout::Body &body)
       mat.setPosition(mPosition);
       setTransform(mat);
    }
+}
+
+void SeekerProjectileT2::retire()
+{
+   mRetireTicks = sSeekerRetireTicks;
+}
+
+// HH: Added for Tribes 2 compatibility. A server flies its own copy a tick at
+// a time, and this is what goes off and damages what it reaches. The flight
+// is step(), as a ghost's is, with the hit test widened to what it can
+// damage. advanceTime is the client's alone (StdClientProcessList), so the
+// server's flight is here rather than there, as ProjectileT2's is.
+void SeekerProjectileT2::processTick(const Move *move)
+{
+   Parent::processTick(move);
+
+   if(!isServerObject() || !mData)
+      return;
+
+      // What has gone off stays a few ticks, so its explosion is packed into
+      // an update before the object is deleted and its ghost with it.
+   if(!mFlying)
+   {
+      if(mRetireTicks >= 0 && --mRetireTicks <= 0)
+         safeDeleteObject();
+      return;
+   }
+
+   mTicks++;
+   mAge += TickSec;
+
+      // One that runs out of life goes off where it is, along the way it is
+      // flying (the lifetime is whole ticks: lifetimeMS over TickMs).
+   if(mData->lifetimeMS && mTicks >= mData->lifetimeMS / TickMs)
+   {
+      VectorF along = mVelocity;
+      if(!along.isZero())
+         along.normalize();
+
+      mFlying = false;
+      explode(mPosition, along);
+      retire();
+      return;
+   }
+
+   step(TickSec);
+
+   MatrixF mat(true);
+   headingMatrixT2(&mat, mVelocity);
+   mat.setPosition(mPosition);
+   setTransform(mat);
+
+      // step() ends the flight where it hit something, or where its target
+      // was reached; the object is kept for the ticks it takes that to reach
+      // the ghosts. Otherwise the flight is sent again, every tick.
+   if(mFlying)
+      setMaskBits(FlightMask);
+   else
+      retire();
+}
+
+void SeekerProjectileT2::chaseObject(SceneObject *obj)
+{
+      // Retail keeps the id, lets go of any point and takes the object as the
+      // mode. Nothing to chase is no lock at all, the same as a lost one.
+   mTargetId = obj ? obj->getId() : 0;
+   mChasing = obj ? ChasingObject : ChasingNothing;
+}
+
+void SeekerProjectileT2::chasePoint(const Point3F &at)
+{
+   mTargetPoint = at;
+   mTargetId = 0;
+   mChasing = ChasingPoint;
+}
+
+void SeekerProjectileT2::chaseNothing()
+{
+   mChasing = ChasingNothing;
+}
+
+S32 SeekerProjectileT2::chasedObject() const
+{
+   return mChasing == ChasingObject && mTargetId ? S32(mTargetId) : -1;
 }
 
 void SeekerProjectileT2::advanceTime(F32 dt)
@@ -5888,6 +6168,38 @@ void SeekerProjectileT2::submitLights(LightManager *lm, bool staticLighting)
    mLight->setColor(mData->lightColor);
 
    lm->registerGlobalLight(mLight, this);
+}
+
+// HH: Added for Tribes 2 compatibility. The weapon scripts name what a missile
+// chases once it is made (MissileLauncherImage::onFire and friends).
+ConsoleMethod(SeekerProjectileT2, setObjectTarget, void, 3, 3,
+   "missile.setObjectTarget(obj)")
+{
+   SceneObject *obj = NULL;
+   Sim::findObject(argv[2], obj);
+   object->chaseObject(obj);
+}
+
+ConsoleMethod(SeekerProjectileT2, setPositionTarget, void, 3, 3,
+   "missile.setPositionTarget(pos)")
+{
+   Point3F at(0.0f, 0.0f, 0.0f);
+   if(dSscanf(argv[2], "%g %g %g", &at.x, &at.y, &at.z) == 3)
+      object->chasePoint(at);
+   else
+      object->chaseNothing();
+}
+
+ConsoleMethod(SeekerProjectileT2, setNoTarget, void, 2, 2,
+   "missile.setNoTarget()")
+{
+   object->chaseNothing();
+}
+
+ConsoleMethod(SeekerProjectileT2, getTargetObject, S32, 2, 2,
+   "missile.getTargetObject()")
+{
+   return object->chasedObject();
 }
 
 #define IMPLEMENT_SEEKER_T2( objectName, dataName )                          \
