@@ -1878,6 +1878,13 @@ static bool isBodyMask(const T2DataBlockLayout *layout, S32 at)
    if(damageAt(layout, at, &part))
       return part == T2DamageLevel;
 
+   // The shield's flag is the gate in front of its block, and a body carries
+   // it only when a shield turned a hit away. Without it a shield's block sat
+   // behind a gate no body could open, so the flash never went out.
+   U32 shieldPart;
+   if(shieldAt(layout, at, &shieldPart))
+      return shieldPart == T2ShieldFlag;
+
    // The look block has no flag of its own that a body could set; its head
    // pitch is the first word under it, sent whenever the body carries a head.
    const T2GhostFieldRow *row = fieldAt(layout, at);
@@ -2329,6 +2336,7 @@ static bool writeStateFlag(S32 at, bool *set)
 }
 
 static bool writingFlight();
+static bool writingShield();
 
 /// Whether a flag goes out set: the value the body keeps there if it keeps
 /// one, or whether the run behind it holds anything published.
@@ -2354,7 +2362,10 @@ static bool planTakesSet(S32 at)
    if(writingFlight())
       return false;
 
-   const S16 field = Plan::fieldAt(at);
+   // A body that carries a shield is planned from its gates alone, as a flight
+   // is: the plan is the last datablock write's, which does not name a ghost's
+   // nodes, and it would set a flag on the way to the shield's block.
+   const S16 field = writingShield() ? S16(-1) : Plan::fieldAt(at);
    if(field >= 0)
       return sDbHas[field] && writeWord(at) != 0;
 
@@ -2384,6 +2395,13 @@ static bool sWriteInitial = false;
 static bool writingFlight()
 {
    return sGhostWalk && sWriteBody.flightWords;
+}
+
+/// Whether the ghost being written carries a shield, whose walk is planned
+/// from its gates alone (see planTakesSet).
+static bool writingShield()
+{
+   return sGhostWalk && sWriteBody.hasShield;
 }
 
 /// The words a multi-word field still owes, in the order the body carries
