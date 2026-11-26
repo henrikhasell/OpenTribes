@@ -9,6 +9,10 @@
 #include "T3D/gameBase/gameConnection.h"
 #include "T3D/shapeBase.h"
 #include "sfx/sfxDescription.h"
+#include "console/consoleTypes.h"
+#include "math/mathUtils.h"
+#include "scene/sceneContainer.h"
+#include "T3D/gameBase/dataBlocksT2.h"
 
 TargetManagerT2::TargetManagerT2()
 {
@@ -39,6 +43,7 @@ void TargetManagerT2::clearTarget(Target &target)
    target.alwaysVisMask = 0;
    target.neverVisMask  = 0;
    target.friendlyMask  = 0;
+   target.sensedMask    = 0;
    target.renderMask    = 0;
    target.sensorData    = NULL;
 }
@@ -293,16 +298,171 @@ void TargetManagerT2::setGroupColours(S32 group, U32 mask, const ColorI &colour)
             conn->sendSensorGroupColours(group, mask, mColours[group]);
 }
 
+//----------------------------------------------------------------------------
+
+// HH: Added for Tribes 2 compatibility. The SensorData a target senses with,
+// given to it by setTargetSensorData. These are the stock script's fields with
+// retail's defaults (0x66a180). Jamming, cloaking and pings are read but not
+// yet acted on.
+class SensorData : public DataBlockT2
+{
+   typedef DataBlockT2 Parent;
+
+public:
+   DECLARE_CONOBJECT(SensorData);
+
+   bool detects;
+   bool detectsUsingLOS;
+   bool detectsPassiveJammed;
+   bool detectsActiveJammed;
+   bool detectsCloaked;
+   bool detectionPings;
+   bool detectsFOVOnly;
+   F32  detectMinVelocity;
+   F32  detectRadius;
+   F32  detectFOV;
+   bool jams;
+   bool jamsOnlyGroup;
+   bool jamsUsingLOS;
+   F32  jamRadius;
+   F32  detectFOVPercent;
+   bool useObjectFOV;
+
+   SensorData();
+   static void initPersistFields();
+};
+
+IMPLEMENT_CO_DATABLOCK_V1(SensorData);
+
+ConsoleDocClass( SensorData,
+   "@brief A Tribes 2 sensor, which a target senses with.\n\n@internal" );
+
+SensorData::SensorData()
+   : detects(true),
+     detectsUsingLOS(true),
+     detectsPassiveJammed(false),
+     detectsActiveJammed(false),
+     detectsCloaked(false),
+     detectionPings(true),
+     detectsFOVOnly(false),
+     detectMinVelocity(0.0f),
+     detectRadius(250.0f),
+     detectFOV(90.0f),
+     jams(false),
+     jamsOnlyGroup(false),
+     jamsUsingLOS(false),
+     jamRadius(0.0f),
+     detectFOVPercent(0.0f),
+     useObjectFOV(false)
+{
+}
+
+void SensorData::initPersistFields()
+{
+   Parent::initPersistFields();
+
+   addField("detects",             TypeBool, Offset(detects, SensorData));
+   addField("detectsUsingLOS",     TypeBool, Offset(detectsUsingLOS, SensorData));
+   addField("detectsPassiveJammed", TypeBool, Offset(detectsPassiveJammed, SensorData));
+   addField("detectsActiveJammed", TypeBool, Offset(detectsActiveJammed, SensorData));
+   addField("detectsCloaked",      TypeBool, Offset(detectsCloaked, SensorData));
+   addField("detectionPings",      TypeBool, Offset(detectionPings, SensorData));
+   addField("detectsFOVOnly",      TypeBool, Offset(detectsFOVOnly, SensorData));
+   addField("detectMinVelocity",   TypeF32,  Offset(detectMinVelocity, SensorData));
+   addField("detectRadius",        TypeF32,  Offset(detectRadius, SensorData));
+   addField("detectFOV",           TypeF32,  Offset(detectFOV, SensorData));
+   addField("jams",                TypeBool, Offset(jams, SensorData));
+   addField("jamsOnlyGroup",       TypeBool, Offset(jamsOnlyGroup, SensorData));
+   addField("jamsUsingLOS",        TypeBool, Offset(jamsUsingLOS, SensorData));
+   addField("jamRadius",           TypeF32,  Offset(jamRadius, SensorData));
+   addField("detectFOVPercent",    TypeF32,  Offset(detectFOVPercent, SensorData));
+   addField("useObjectFOV",        TypeBool, Offset(useObjectFOV, SensorData));
+}
+
+//----------------------------------------------------------------------------
+
+void TargetManagerT2::updateSensors()
+{
+   // HH: Added for Tribes 2 compatibility. A target is sensed by a group when an
+   // allocated target of that group carries a SensorData which reaches it:
+   // within detectRadius, moving fast enough, inside the field of view when the
+   // sensor only sees there, and with a clear line of sight when it uses one.
+   // Friends are not sensed. The line of sight is the turret's (LOSMask), and
+   // the two targets' own collision is off for it, as the turret's is.
+   const U32 losMask = TerrainObjectType | InteriorObjectType | VehicleObjectType;
+
+   for(S32 t = 0; t < MaxTargets; t++)
+      mTargets[t].sensedMask = 0;
+
+   for(S32 o = 0; o < MaxTargets; o++)
+   {
+      const Target &observer = mTargets[o];
+      if(!observer.allocated || !observer.object ||
+         observer.sensorGroup <= 0 || observer.sensorGroup >= SensorGroups)
+         continue;
+
+      const SensorData *sensor =
+         dynamic_cast<const SensorData *>(observer.sensorData.getObject());
+      if(!sensor)
+         continue;
+
+      const U32 bit = 1u << observer.sensorGroup;
+      const Point3F eye = observer.object->getWorldBox().getCenter();
+      MatrixF xf = observer.object->getTransform();
+      Point3F forward;
+      xf.getColumn(1, &forward);
+
+      for(S32 t = 0; t < MaxTargets; t++)
+      {
+         Target &target = mTargets[t];
+         if(t == o || !target.allocated || !target.object)
+            continue;
+         if(target.sensorGroup == observer.sensorGroup ||
+            (target.friendlyMask & bit) || (target.sensedMask & bit))
+            continue;
+
+         const Point3F at = target.object->getWorldBox().getCenter();
+         const Point3F delta = at - eye;
+         const F32 dist = delta.len();
+         if(dist > sensor->detectRadius)
+            continue;
+         if(target.object->getVelocity().len() < sensor->detectMinVelocity)
+            continue;
+
+         if(sensor->detectsFOVOnly && dist > 0.0f)
+         {
+            const F32 cosHalf = mCos(mDegToRad(sensor->detectFOV * 0.5f));
+            if(mDot(forward, delta) / dist < cosHalf)
+               continue;
+         }
+
+         if(sensor->detectsUsingLOS)
+         {
+            observer.object->disableCollision();
+            target.object->disableCollision();
+            RayInfo ray;
+            const bool blocked =
+               gServerContainer.castRay(eye, at, losMask, &ray);
+            observer.object->enableCollision();
+            target.object->enableCollision();
+            if(blocked)
+               continue;
+         }
+
+         target.sensedMask |= bit;
+      }
+   }
+}
+
 bool TargetManagerT2::isTargetVisible(S32 id, S32 group) const
 {
-   // 0x66e130.  Past what a group is never or always shown, retail asks
-   // what its sensors see of the target; nothing on this server senses
-   // yet, so nothing else is seen.
+   // 0x66e130.  Past what a group is never shown, it sees a target that is
+   // always visible to it, or one its sensors reach (updateSensors).
    const Target &target = mTargets[id];
    const U32 bit = 1u << group;
    if(target.neverVisMask & bit)
       return false;
-   return (target.alwaysVisMask & bit) != 0;
+   return ((target.alwaysVisMask | target.sensedMask) & bit) != 0;
 }
 
 bool TargetManagerT2::isTargetFriendly(S32 id, S32 group) const

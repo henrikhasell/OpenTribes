@@ -1558,6 +1558,10 @@ public:
 
    bool unpackUpdate(BitStream *stream, bool isInitial) override;
 
+   // HH: Added for Tribes 2 compatibility.
+   U32 packUpdate(NetConnection *conn, U32 mask, BitStream *stream,
+                  bool isInitial) override;
+
    /// @}
 
    /// @name Script sounds

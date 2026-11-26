@@ -2397,6 +2397,10 @@ static U32 sWriteRunLeft = 0;
 /// by named node.
 static Vector<U32> sWriteBodyWords(__FILE__, __LINE__);
 static U32 sWriteBodyWordsTaken = 0;
+/// The wheel words a vehicle's body has sent so far, three to a wheel.
+static U32 sWriteWheelWords = 0;
+/// The seek-point words a missile's body has sent so far, three to a point.
+static U32 sWriteSeekWords = 0;
 static Vector<String> sWriteBodyStrings(__FILE__, __LINE__);
 static U32 sWriteBodyStringsTaken = 0;
 
@@ -2406,6 +2410,8 @@ void beginBody()
    sWriteRunLeft = 0;
    sWriteBodyWords.clear();
    sWriteBodyWordsTaken = 0;
+   sWriteWheelWords = 0;
+   sWriteSeekWords = 0;
    sWriteBodyStrings.clear();
    sWriteBodyStringsTaken = 0;
 }
@@ -2723,6 +2729,40 @@ static bool writeBodyFlag(const T2DataBlockLayout *layout, S32 at, bool *set)
       }
    }
 
+   // A vehicle's tail goes out as the body has it. Its controlled flag is set
+   // on the connection's own vehicle, which then reads none of the tail.
+   U32 vehiclePart;
+   if(vehicleAt(layout, at, &vehiclePart))
+   {
+      const Body::VehicleTail &v = sWriteBody.vehicle;
+      if(vehiclePart == T2VehicleJetting)
+         *set = sWriteBody.hasJetting && sWriteBody.jetting;
+      else if(vehiclePart == T2VehicleControlled)
+         *set = sSubject.isControlObject;
+      else if(vehiclePart >= T2VehicleMoveRotHere &&
+              vehiclePart < T2VehicleMoveRot)
+         *set = v.hasMoveRot[vehiclePart - T2VehicleMoveRotHere];
+      else if(vehiclePart == T2VehicleFreeLook)
+         *set = v.freeLook;
+      else if(vehiclePart >= T2VehicleTrigger && vehiclePart < T2VehicleFrozen)
+         *set = v.trigger[vehiclePart - T2VehicleTrigger];
+      else if(vehiclePart == T2VehicleFrozen)
+         *set = v.frozen;
+      else if(vehiclePart == T2VehiclePositionHere)
+         *set = v.hasPosition;
+      else if(vehiclePart == T2VehicleEnergyHere)
+         *set = v.hasEnergy;
+      else if(vehiclePart == T2VehicleCreateHeight)
+         *set = v.hasCreateHeight && v.createHeightOn;
+      else if(vehiclePart == T2VehicleBraking)
+         *set = v.hasBraking && v.braking;
+      else if(vehiclePart == T2VehicleWheelsHere)
+         *set = v.hasWheels;
+      else
+         return false;
+      return true;
+   }
+
    // The shield's flag goes out on the body of a hit it turned away.
    U32 shieldPart;
    if(shieldAt(layout, at, &shieldPart) && shieldPart == T2ShieldFlag)
@@ -2751,6 +2791,11 @@ static bool writeBodyFlag(const T2DataBlockLayout *layout, S32 at, bool *set)
    {
       case T2FieldJetting:            *set = sWriteBody.jetting;          return true;
       case T2FieldVelocityHere:       *set = sWriteBody.hasVelocity;      return true;
+      // HH: Added for Tribes 2 compatibility. A missile names what it chases
+      // (its seek info) and whether its motor has lit. The reader takes the
+      // flag clear as letting a lock go, so a body with no seek info says so.
+      case T2FieldSeekHere:           *set = sWriteBody.hasSeekInfo;      return true;
+      case T2FieldSeekCoasting:       *set = sWriteBody.seekCoasting;     return true;
       case T2FieldImpactHere:         *set = sWriteBody.hasImpactSound;   return true;
       case T2FieldActionHere:         *set = sWriteBody.hasAction;        return true;
       case T2FieldActionHold:         *set = sWriteBody.actionHold;       return true;
@@ -2810,6 +2855,39 @@ static bool writeBodyWord(const T2DataBlockLayout *layout, S32 at, U32 *word)
    if(!layout || at < 0 || U32(at) >= layout->count)
       return false;
    const T2DataNode &n = layout->nodes[at];
+
+   // A vehicle's tail words: the steering share, the Move, the position's ten
+   // whole words, the energy share, the thrust, and the wheels' three words
+   // each, which go out in the order the loop visits them.
+   U32 vehiclePart;
+   if(vehicleAt(layout, at, &vehiclePart))
+   {
+      const Body::VehicleTail &v = sWriteBody.vehicle;
+      if(vehiclePart >= T2VehicleSteering && vehiclePart < T2VehicleMoveRotHere)
+         *word = t2FloatWord(v.steering[vehiclePart - T2VehicleSteering], 9);
+      else if(vehiclePart >= T2VehicleMoveRot && vehiclePart < T2VehicleMoveAxis)
+         *word = v.moveRot[vehiclePart - T2VehicleMoveRot];
+      else if(vehiclePart >= T2VehicleMoveAxis && vehiclePart < T2VehicleFreeLook)
+         *word = v.moveAxis[vehiclePart - T2VehicleMoveAxis];
+      else if(vehiclePart >= T2VehicleWord && vehiclePart < T2VehicleEnergyHere)
+         *word = v.words[vehiclePart - T2VehicleWord];
+      else if(vehiclePart == T2VehicleEnergy)
+         *word = t2FloatWord(v.energy, 8);
+      else if(vehiclePart == T2VehicleThrust)
+         *word = v.thrust;
+      else if(vehiclePart >= T2VehicleWheelWord && vehiclePart < T2VehicleParts)
+      {
+         // The reader counts the wheel words it has read to tell the wheel;
+         // the writer counts the same way.
+         const U32 count = sWriteWheelWords++;
+         const U32 wheel = count / 3;
+         *word = wheel < MaxWheels && wheel < v.wheelCount
+            ? v.wheels[wheel][count % 3] : 0;
+      }
+      else
+         return false;
+      return true;
+   }
 
    U32 slot, part;
    if(imageAt(layout, at, &slot, &part))
@@ -2975,6 +3053,23 @@ static bool writeBodyWord(const T2DataBlockLayout *layout, S32 at, U32 *word)
       case T2FieldSourceObject:
          *word = sWriteBody.hasSourceObject ? sWriteBody.sourceObject : 0;
          return true;
+      // HH: Added for Tribes 2 compatibility. The ghost index of the object a
+      // missile chases, and its point as three raw float words, x then y then z,
+      // which the reader takes back with wordFloat.
+      case T2FieldSeekObject:
+         *word = sWriteBody.hasSeekObject ? sWriteBody.seekObject : 0;
+         return true;
+      case T2FieldSeekPoint:
+      {
+         const U32 part = sWriteSeekWords++ % 3;
+         F32 c = 0.0f;
+         if(sWriteBody.hasSeekPoint)
+            c = part == 0 ? sWriteBody.seekPoint.x
+              : part == 1 ? sWriteBody.seekPoint.y
+              :             sWriteBody.seekPoint.z;
+         dMemcpy(word, &c, sizeof(c));
+         return true;
+      }
       case T2FieldSourceSlot:
          *word = sWriteBody.sourceSlot;
          return true;
@@ -4052,6 +4147,14 @@ static bool runGraph(BitStream *stream, const T2DataBlockLayout *layout,
                if(sGhostWalk && row && row->field == T2FieldPosition &&
                   sWriteBody.hasPosition)
                   p = sWriteBody.position;
+
+               // A vehicle's position is the point in its tail, which the
+               // reader keeps apart from the position SceneObject places.
+               U32 vehiclePart;
+               if(sGhostWalk && vehicleAt(layout, at, &vehiclePart) &&
+                  vehiclePart == T2VehiclePosition &&
+                  sWriteBody.vehicle.hasPosition)
+                  p = sWriteBody.vehicle.position;
                stream->writeCompressedPoint(p, 0.01f);
             }
             else

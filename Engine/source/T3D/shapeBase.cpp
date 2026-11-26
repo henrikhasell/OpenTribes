@@ -1042,6 +1042,23 @@ void ShapeBaseData::initPersistFields()
    Parent::initPersistFields();
 }
 
+// HH: Added for Tribes 2 compatibility. A radius explosion asks the target's
+// datablock whether its impulse reaches the object (projectiles.cs, RadiusExplosion).
+// Only the armour and the flag say no in the stock scripts, and each defines its
+// own, so everything else is pushed: without this every blast logged an unknown
+// command.
+// The object comes in as its id. Registered on ShapeBaseData, the datablock
+// class the stock vehicles and armour inherit; on GameBaseData the call
+// answered nothing at all.
+DefineEngineMethod( ShapeBaseData, shouldApplyImpulse, bool, ( S32 objId ),,
+   "@brief Whether a radius explosion pushes this object.\n\n"
+
+   "@param objId The id of the object the explosion reached.\n"
+   "@return True unless a script's own override says otherwise.\n")
+{
+   return true;
+}
+
 DefineEngineMethod( ShapeBaseData, checkDeployPos, bool, ( TransformF txfm ),,
    "@brief Check if there is the space at the given transform is free to spawn into.\n\n"
 
@@ -2481,6 +2498,27 @@ void ShapeBase::readT2Images(const T2Layout::Body &body)
                         getId(), i, state ? state : "nothing");
       }
    }
+}
+
+// HH: Added for Tribes 2 compatibility.
+// A body carries the mount only once the connection has ghosted the mount
+// object (getT2Body), so until then the mount bit stays pending and the next
+// packet tries again. Nothing else sets it again when the mount's ghost
+// arrives, so a turret ghosted before its vehicle would never learn of it and
+// would stay where it was first sent. The mount is only waited for while it is
+// in scope, since that is when its ghost is due; a mount out of scope is not
+// retried, so the bit cannot stay pending indefinitely.
+U32 ShapeBase::packUpdate(NetConnection *conn, U32 mask, BitStream *stream,
+                          bool isInitial)
+{
+   U32 retMask = Parent::packUpdate(conn, mask, stream, isInitial);
+
+   if (conn && mMount.object && (mask & MountedMask) &&
+       conn->getGhostIndex(mMount.object) < 0 &&
+       conn->isInScope(mMount.object))
+      retMask |= MountedMask;
+
+   return retMask;
 }
 
 bool ShapeBase::unpackUpdate(BitStream *stream, bool isInitial)

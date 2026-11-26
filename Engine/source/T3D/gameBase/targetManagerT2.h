@@ -71,9 +71,12 @@ public:
       U32  alwaysVisMask;
       U32  neverVisMask;
       U32  friendlyMask;
+      /// The sensor groups that sense the target, as the last updateSensors
+      /// pass found them. Bit g is group g.
+      U32  sensedMask;
       /// Nine bits: which of the datablock's hud images the target is drawn with.
       U32  renderMask;
-      /// The SensorData it senses with.  Nothing on this server senses yet.
+      /// The SensorData it senses with, which updateSensors reads.
       SimObjectPtr<SimDataBlock> sensorData;
    };
 
@@ -145,6 +148,10 @@ public:
 
    bool isTargetVisible(S32 id, S32 group) const;
    bool isTargetFriendly(S32 id, S32 group) const;
+
+   /// Works out which sensor groups sense each target, from the SensorData
+   /// the targets carry. The server runs it a few times a second.
+   void updateSensors();
 
    Target &getTarget(S32 id) { return mTargets[id]; }
 

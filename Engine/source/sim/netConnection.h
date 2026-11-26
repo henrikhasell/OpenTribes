@@ -910,6 +910,10 @@ public:
    /// meaningful on the server side.
    S32 getGhostIndex(NetObject *object);
 
+   /// Whether the object is in scope for this connection, so that it will be
+   /// ghosted to it on a coming packet. Only meaningful on the server side.
+   bool isInScope(NetObject *object);
+
    /// Move a GhostInfo into the nonzero portion of the list (so that we know to update it).
    void ghostPushNonZero(GhostInfo *gi);
 

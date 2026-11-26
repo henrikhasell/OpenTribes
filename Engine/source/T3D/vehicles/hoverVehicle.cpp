@@ -664,6 +664,17 @@ void HoverVehicle::onT2BodyRead(const T2Layout::Body &body)
       mThrustDirection = ThrustDirection(body.vehicle.thrust);
 }
 
+// HH: Added for Tribes 2 compatibility. The thrust follows Vehicle's tail in
+// every body, whether or not the tail ended early.
+void HoverVehicle::getT2Body(T2Layout::Body *body, bool isInitial, U32 mask,
+                             NetConnection *conn) const
+{
+   Parent::getT2Body(body, isInitial, mask, conn);
+
+   body->vehicle.hasThrust = true;
+   body->vehicle.thrust = U32(mThrustDirection);
+}
+
 F32 HoverVehicle::getBaseStabilizerLength() const
 {
    F32 base = mDataBlock->stabLenMin;
