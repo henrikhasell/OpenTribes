@@ -2808,6 +2808,7 @@ static bool writeBodyFlag(const T2DataBlockLayout *layout, S32 at, bool *set)
    switch(row->field)
    {
       case T2FieldJetting:            *set = sWriteBody.jetting;          return true;
+      case T2FieldControlledHere:     *set = sWriteBody.controlledHere;   return true;
       case T2FieldVelocityHere:       *set = sWriteBody.hasVelocity;      return true;
       // HH: Added for Tribes 2 compatibility. A missile names what it chases
       // (its seek info) and whether its motor has lit. The reader takes the
@@ -5423,6 +5424,7 @@ void clearBody(Body *body)
    body->quickSplash = false;
    body->hasJetting = false;
    body->jetting = false;
+   body->controlledHere = false;
    body->hasRotate = false;
    body->rotate = false;
    body->hasStatic = false;

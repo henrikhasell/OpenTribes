@@ -25,6 +25,7 @@ namespace T2Protocol
                                     ///< axis, which is a heading either way
       T2FieldScale,                 ///< the first of a Point3F's three floats
       T2FieldJetting,               ///< the flag that lights a jet pack
+      T2FieldControlledHere,        ///< the flag that ends a controlled body after its arm
       T2FieldRotate,                ///< the flag that spins an item
       T2FieldStatic,                ///< the flag that says it never moves
       T2FieldAtRest,                ///< the flag that says it has stopped
@@ -173,6 +174,7 @@ namespace T2Protocol
       { "Player", 19, OpRaw,   7,  T2FieldYaw          },
 
       { "Player", 26, OpFlag,  1,  T2FieldJetting      },
+      { "Player", 32, OpFlag,  1,  T2FieldControlledHere },
 
    // The impact sound, which the body opens with (0x005db328): none, a
    // landing or a ski scrape, which playImpactSound sounds against whatever

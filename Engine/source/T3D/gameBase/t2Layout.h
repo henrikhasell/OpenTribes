@@ -110,6 +110,7 @@ namespace T2Layout
       bool    quickSplash;
       bool    hasJetting;
       bool    jetting;              ///< the jet pack is lit
+      bool    controlledHere;       ///< a controlled connection's body ends after the arm
       bool    hasRotate;
       bool    rotate;               ///< the body spins about its own Z axis
       bool    hasStatic;

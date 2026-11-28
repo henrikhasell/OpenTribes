@@ -5659,6 +5659,13 @@ void Player::getT2Body(T2Layout::Body *body, bool isInitial, U32 mask,
       body->jetting = mJetting;
    }
 
+   // A later body to the controlling connection ends here, after the action and
+   // the arm: no move block and no energy word. Retail's Player::packUpdate writes
+   // this "controlled here" shortcut (exogen's reader names it the same way). Our
+   // energy word went out as zero, which emptied the client's energy bar and its
+   // jet heat; the client's own energy comes from the control head.
+   body->controlledHere = controlled && !isInitial;
+
    if (isInitial || (mask & ImpactMask))
    {
       body->hasImpactSound = true;
