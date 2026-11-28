@@ -292,6 +292,12 @@ void DebrisData::initPersistFields()
       "@brief Texture imagemap to use for this debris object.\n\nNot used any more.\n");
    addField("shapeFile",            TypeShapeFilename,           Offset(shapeName,           DebrisData), 
       "@brief Object model to use for this debris object.\n\nThis shape is optional.  You could have Debris made up of only particles.\n");
+   // HH: Added for Tribes 2 compatibility. The Tribes 2 scripts name a debris
+   // object's model shapeName (the chaingun's ShellDebris does); without this
+   // the name is only a dynamic field, the model stays empty, and the shape goes
+   // out empty to every client.
+   addField("shapeName",            TypeShapeFilename,           Offset(shapeName,           DebrisData),
+      "@brief Alias of shapeFile, as the Tribes 2 scripts name it.\n");
    endGroup("Display");
 
    addGroup("Datablocks");
