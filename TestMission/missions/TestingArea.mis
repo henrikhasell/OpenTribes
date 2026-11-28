@@ -121,6 +121,40 @@ new SimGroup(MissionGroup) {
 
 				powerCount = "1";
 
+				new InteriorInstance() {
+					position = "-20.8947 1.28347 98.475";
+					rotation = "1 0 0 0";
+					scale = "1 1 1";
+					interiorFile = "xbunkb.dif";
+					showTerrainInside = "0";
+				};
+				new StaticShape() {
+					position = "-15.2654 1.22364 100.434";
+					rotation = "0 0 1 89.9544";
+					scale = "1 1 1";
+					dataBlock = "StationInventory";
+					lockCount = "0";
+					homingCount = "0";
+				};
+				new StaticShape() {
+					position = "-25.8795 1.37298 100.5";
+					rotation = "0 0 1 89.9544";
+					scale = "1 1 1";
+					dataBlock = "GeneratorLarge";
+					lockCount = "0";
+					homingCount = "0";
+				};
+				new Item() {
+					position = "-20.8947 1.28347 100.5";
+					rotation = "1 0 0 0";
+					scale = "1 1 1";
+					dataBlock = "RepairPack";
+					lockCount = "0";
+					homingCount = "0";
+					collideable = "0";
+					static = "1";
+					rotate = "0";
+				};
 			};
 		};
 		new SimGroup(team2) {
@@ -148,6 +182,45 @@ new SimGroup(MissionGroup) {
 
 				powerCount = "0";
 
+			};
+			new SimGroup(base) {
+
+				powerCount = "1";
+
+				new InteriorInstance() {
+					position = "20.8947 1.28347 98.475";
+					rotation = "1 0 0 0";
+					scale = "1 1 1";
+					interiorFile = "xbunkb.dif";
+					showTerrainInside = "0";
+				};
+				new StaticShape() {
+					position = "26.524 1.22364 100.434";
+					rotation = "0 0 1 89.9544";
+					scale = "1 1 1";
+					dataBlock = "StationInventory";
+					lockCount = "0";
+					homingCount = "0";
+				};
+				new StaticShape() {
+					position = "15.9099 1.37298 100.5";
+					rotation = "0 0 1 89.9544";
+					scale = "1 1 1";
+					dataBlock = "GeneratorLarge";
+					lockCount = "0";
+					homingCount = "0";
+				};
+				new Item() {
+					position = "20.8947 1.28347 100.5";
+					rotation = "1 0 0 0";
+					scale = "1 1 1";
+					dataBlock = "RepairPack";
+					lockCount = "0";
+					homingCount = "0";
+					collideable = "0";
+					static = "1";
+					rotate = "0";
+				};
 			};
 		};
 	};
