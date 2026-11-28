@@ -3240,6 +3240,13 @@ static bool ghostFlagAt(S32 at, bool *set)
             case T2FieldAxisZSign:
                *set = sWriteBody.hasYaw;
                return true;
+            // An item's tail (rotate, then static, then scale) sits behind this
+            // flag. Without this arm a flight clears it, which drops the static
+            // flag too, and a placed item never reads as static on the client.
+            case T2FieldRotate:
+               *set = sWriteBody.hasRotate || sWriteBody.hasStatic ||
+                      sWriteBody.hasScale;
+               return true;
             default:
                break;
          }

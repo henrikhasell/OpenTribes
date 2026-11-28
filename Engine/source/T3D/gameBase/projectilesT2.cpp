@@ -1037,12 +1037,21 @@ void ProjectileT2::getT2Body(T2Layout::Body *body, bool isInitial, U32 mask,
 
    // What went off is the impact arm: where it went off, and the surface it
    // hit. A linear projectile's reader takes that for an end, and explodes it
-   // there. An initial body of one that went off first says the same, so
-   // the client never flies it.
-   if(mExploded && !mGrenadeFamily)
+   // there; a grenade's family names the same place as its explode words,
+   // which its reader takes the same way. An initial body of one that went
+   // off first says the same, so the client never flies it.
+   if(mExploded)
    {
-      body->hasPosition = true;
-      body->position = mPosition;
+      if(mGrenadeFamily)
+      {
+         body->hasExplodePoint = true;
+         body->explodePoint = mPosition;
+      }
+      else
+      {
+         body->hasPosition = true;
+         body->position = mPosition;
+      }
       body->hasImpactNormal = true;
       body->impactNormal = mImpactNormal;
       return;
@@ -1406,11 +1415,9 @@ void ProjectileT2::explode()
 
    mExploded = true;
 
-   // The explosion goes to the ghosts in a body of its own. Only the linear
-   // family's impact arm is encoded so far; a grenade's explosion is the
-   // words its layout names, which are not written yet, so a grenade still
-   // goes off on the server alone.
-   if(isServerObject() && !mGrenadeFamily)
+   // The explosion goes to the ghosts in a body of its own. Without it a
+   // client flies on with its own copy past the point the server stopped it.
+   if(isServerObject())
       setMaskBits(ExplodeMask);
 
    // HH: Added for Tribes 2 compatibility. The damage is the script's, and a
