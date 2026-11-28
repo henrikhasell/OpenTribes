@@ -3072,6 +3072,11 @@ static bool writeBodyWord(const T2DataBlockLayout *layout, S32 at, U32 *word)
       case T2FieldSourceObject:
          *word = sWriteBody.hasSourceObject ? sWriteBody.sourceObject : 0;
          return true;
+      // HH: Added for Tribes 2 compatibility. The ghost index of the station a
+      // station effect plays on, which the client resolves to draw its arms.
+      case T2FieldStationObject:
+         *word = sWriteBody.hasStationObject ? sWriteBody.stationObject : 0;
+         return true;
       // HH: Added for Tribes 2 compatibility. The ghost index of the object a
       // missile chases, and its point as three raw float words, x then y then z,
       // which the reader takes back with wordFloat.
@@ -3199,6 +3204,20 @@ static bool ghostFlagAt(S32 at, bool *set)
    const T2DataNode &n = layout->nodes[at];
    if(n.op == OpFlag && n.b >= 0 && U32(n.b) < layout->count)
    {
+      // A station effect nests its station one flag down: the flag at node 2
+      // gates the flag at node 4, whose set arm is the station word. It goes
+      // out set when the body names its station, as the flag beneath does.
+      const T2DataNode &inner = layout->nodes[n.b];
+      if(inner.op == OpFlag && inner.b >= 0 && U32(inner.b) < layout->count)
+      {
+         const T2GhostFieldRow *station = fieldAt(layout, inner.b);
+         if(station && station->field == T2FieldStationObject)
+         {
+            *set = sWriteBody.hasStationObject;
+            return true;
+         }
+      }
+
       const T2GhostFieldRow *behind = fieldAt(layout, n.b);
       if(behind)
          switch(behind->field)
@@ -3239,6 +3258,11 @@ static bool ghostFlagAt(S32 at, bool *set)
             // it was sent.
             case T2FieldAxisZSign:
                *set = sWriteBody.hasYaw;
+               return true;
+            // A station effect's flag goes out set when the body names its
+            // station, which is the word the flag leads to.
+            case T2FieldStationObject:
+               *set = sWriteBody.hasStationObject;
                return true;
             // An item's tail (rotate, then static, then scale) sits behind this
             // flag. Without this arm a flight clears it, which drops the static
