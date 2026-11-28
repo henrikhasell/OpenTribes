@@ -276,6 +276,11 @@ namespace T2Protocol
       { "DebrisData",  3, OpRaw, 32, T2DbDebrisBounceVariance     },
       { "DebrisData",  4, OpRaw, 32, T2DbDebrisMinSpinSpeed       },
       { "DebrisData",  5, OpRaw, 32, T2DbDebrisMaxSpinSpeed       },
+         // HH: Added for Tribes 2 compatibility. Retail sends the spin speeds a
+         // second time, at nodes 12 and 13; every retail debris carries the same
+         // values there, so they go out from the same two fields.
+      { "DebrisData", 12, OpRaw, 32, T2DbDebrisMinSpinSpeed       },
+      { "DebrisData", 13, OpRaw, 32, T2DbDebrisMaxSpinSpeed       },
       { "DebrisData",  7, OpRaw,  8, T2DbDebrisExplodeOnMaxBounce },
       { "DebrisData",  8, OpRaw,  8, T2DbDebrisStaticOnMaxBounce  },
       { "DebrisData",  9, OpRaw,  8, T2DbDebrisSnapOnMaxBounce    },
