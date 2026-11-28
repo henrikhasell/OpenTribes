@@ -844,6 +844,13 @@ namespace T2Layout
       T2DbStationLeftRadius,
       T2DbStationRightRadius,
 
+      // StationFXPersonalData's left and right arm nodes, then its two
+      // textures, as four strings in the order its layout reads them.
+      T2DbStationLeftNode,
+      T2DbStationRightNode,
+      T2DbStationTexture0,
+      T2DbStationTexture1,
+
       // ShapeBaseData's eight hud blocks, which every shape datablock carries
       // after shieldEffectScale.
       T2DbHudImageFriendly,

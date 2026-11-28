@@ -932,6 +932,10 @@ namespace T2Protocol
       { "StationFXPersonalData",  7, OpRaw,   32, T2DbStationLeftRadius    },
       { "StationFXPersonalData",  8, OpRaw,   32, T2DbStationRightRadius   },
       { "StationFXPersonalData",  9, OpRaw,   32, T2DbStationNumArcSegments },
+      { "StationFXPersonalData", 10, OpString, 0, T2DbStationLeftNode  },
+      { "StationFXPersonalData", 11, OpString, 0, T2DbStationRightNode },
+      { "StationFXPersonalData", 12, OpString, 0, T2DbStationTexture0  },
+      { "StationFXPersonalData", 13, OpString, 0, T2DbStationTexture1  },
    };
 }
 

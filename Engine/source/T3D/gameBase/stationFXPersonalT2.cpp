@@ -118,6 +118,30 @@ bool StationFXPersonalData::unpackData(BitStream *stream, U32 classId)
    return true;
 }
 
+// HH: Added for Tribes 2 compatibility. Without this the datablock goes out
+// with the default walk, which writes zero for every field: a client's effect
+// then has no lifetime and no texture, and draws nothing.
+void StationFXPersonalData::publishT2Data()
+{
+   Parent::publishT2Data();
+
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbStationDelay, delay);
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbStationFadeDelay, fadeDelay);
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbStationLifetime, lifetime);
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbStationHeight, height);
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbStationNumDegrees, numDegrees);
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbStationTrailFadeTime, trailFadeTime);
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbStationLeftRadius, leftRadius);
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbStationRightRadius, rightRadius);
+   T2Layout::publishDataBlockWord(T2Layout::T2DbStationNumArcSegments, U32(numArcSegments));
+
+   // The arms' nodes, then the textures, in the order unpackData reads them.
+   T2Layout::publishDataBlockString(T2Layout::T2DbStationLeftNode, leftNodeName);
+   T2Layout::publishDataBlockString(T2Layout::T2DbStationRightNode, rightNodeName);
+   T2Layout::publishDataBlockString(T2Layout::T2DbStationTexture0, textureName[0]);
+   T2Layout::publishDataBlockString(T2Layout::T2DbStationTexture1, textureName[1]);
+}
+
 IMPLEMENT_CO_NETOBJECT_V1(StationFXPersonal);
 
 ConsoleDocClass( StationFXPersonal,
@@ -214,6 +238,23 @@ bool StationFXPersonal::unpackUpdate(BitStream *stream, bool isInitial)
    }
 
    return true;
+}
+
+/// The station it plays on, by its ghost index on this connection. The client
+/// draws nothing until it has resolved that station, and a station this
+/// connection has not ghosted yet is left out of the body.
+void StationFXPersonal::getT2Body(T2Layout::Body *body, bool isInitial,
+                                  U32 mask, NetConnection *conn) const
+{
+   Parent::getT2Body(body, isInitial, mask, conn);
+
+   NetObject *station = dynamic_cast<NetObject *>(mStation.getObject());
+   const S32 ghost = (conn && station) ? conn->getGhostIndex(station) : -1;
+   if(ghost >= 0)
+   {
+      body->hasStationObject = true;
+      body->stationObject = U32(ghost);
+   }
 }
 
 /// 0x0069c330: the server's copy goes once its lifetime is up, which takes
