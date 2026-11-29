@@ -30,7 +30,12 @@
 #include "gfx/gfxStructs.h"
 
 
-NamedTexTarget::TargetMap NamedTexTarget::smTargets;
+NamedTexTarget::TargetMap& NamedTexTarget::targets()
+{
+   // Never freed, so unregistering from a static destructor at exit is safe.
+   static TargetMap *map = new TargetMap;
+   return *map;
+}
 
 
 bool NamedTexTarget::registerWithName( const String &name )
@@ -47,12 +52,12 @@ bool NamedTexTarget::registerWithName( const String &name )
    }
 
    // Make sure the target name isn't empty or already taken.
-   if ( name.isEmpty() || smTargets.contains( name ) )
+   if ( name.isEmpty() || targets().contains( name ) )
       return false;
 
    mName = name;
    mIsRegistered = true;
-   smTargets.insert( mName, this );
+   targets().insert( mName, this );
    return true;
 }
 
@@ -61,23 +66,23 @@ void NamedTexTarget::unregister()
    if ( !mIsRegistered )
       return;
 
-   TargetMap::Iterator iter = smTargets.find( mName );
+   TargetMap::Iterator iter = targets().find( mName );
 
-   AssertFatal( iter != smTargets.end() &&
+   AssertFatal( iter != targets().end() &&
                 iter->value == this,
       "NamedTexTarget::unregister - Bad registration!" );
 
    mIsRegistered = false;
    mName = String::EmptyString;
-   smTargets.erase( iter );
+   targets().erase( iter );
 }
 
 NamedTexTarget* NamedTexTarget::find( const String &name )
 {
    PROFILE_SCOPE( NamedTexTarget_find );
 
-   TargetMap::Iterator iter = smTargets.find( name );
-   if ( iter != smTargets.end() )
+   TargetMap::Iterator iter = targets().find( name );
+   if ( iter != targets().end() )
       return iter->value;
    else
       return NULL;

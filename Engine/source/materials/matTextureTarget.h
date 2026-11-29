@@ -121,8 +121,10 @@ protected:
    
    typedef Map<String,NamedTexTarget*> TargetMap;
 
-   ///
-   static TargetMap smTargets;
+   /// The registered targets. The map is allocated once and never freed: a
+   /// static NamedTexTarget unregisters in its destructor, and those run at exit,
+   /// possibly after a static map has already been destroyed.
+   static TargetMap& targets();
 
    ///
    bool mIsRegistered;

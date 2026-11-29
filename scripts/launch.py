@@ -55,6 +55,7 @@ def launch(
     telnet_port: Optional[int] = None,
     connect_to: Optional[str] = None,
     dedicated: bool = False,
+    online: bool = False,
 ) -> None:
     if dedicated and connect_to:
         raise ValueError("a dedicated server can't connect to another server")
@@ -64,7 +65,7 @@ def launch(
     else:
         argv = ["/usr/bin/wine", "Tribes2.exe"]
 
-    argv += ["-nologin"]
+    argv += ["-online" if online else "-nologin"]
 
     if dedicated:
         argv += ["-dedicated"]
@@ -111,6 +112,10 @@ def main() -> None:
     parser.add_argument("--dedicated", action="store_true")
     parser.add_argument("--telnet-port", type=int)
     parser.add_argument(
+        "--online", action="store_true",
+        help="pass -online to the executable instead of -nologin",
+    )
+    parser.add_argument(
         "--connect", nargs="?", const="local", metavar="HOST[:PORT]",
         help=f"join a server on start; with no address, the dedicated server on this machine "
              f"at $TRIBES2_LOCAL_IP, or the address that routes to the internet (port {GAME_PORT} by default)",
@@ -121,7 +126,7 @@ def main() -> None:
         parser.error("a dedicated server can't --connect")
 
     connect_to = local_ip() if args.connect == "local" else args.connect
-    launch(args.mode, args.telnet_port, connect_to, args.dedicated)
+    launch(args.mode, args.telnet_port, connect_to, args.dedicated, args.online)
 
 
 if __name__ == "__main__":

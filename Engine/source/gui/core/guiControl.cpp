@@ -1880,10 +1880,22 @@ void GuiControl::write(Stream &stream, U32 tabStop, U32 flags)
 void GuiControl::addObject(SimObject *object)
 {
    GuiControl *ctrl = dynamic_cast<GuiControl *>(object);
+
+   // Only GUI controls can be children. Anything else, such as the profile the
+   // TribesNext login screen nests inside a pane, is rejected here: the code
+   // below assumes a control, and AssertFatal is compiled out of release builds.
+   if( !ctrl )
+   {
+      Con::warnf( ConsoleLogEntry::General,
+         "GuiControl::addObject: rejected non-GuiControl child %s '%s' of control %i:%s",
+         object ? object->getClassName() : "(null)",
+         ( object && object->getName() ) ? object->getName() : "",
+         getId(), getClassName() );
+      return;
+   }
+
    if(object->getGroup() == this)
       return;
-
-   AssertFatal( ctrl, "GuiControl::addObject() - cannot add non-GuiControl as child of GuiControl" );
 
 	Parent::addObject(object);
 
