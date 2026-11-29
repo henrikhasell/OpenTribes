@@ -32,6 +32,16 @@
 #include "app/net/serverQuery.h"
 #include "console/engineAPI.h"
 
+// The TribesNext join check (TribesNext/tribesnext/handshake.cs) reads
+// $TribesNext::PublicIP, which nothing sets at startup. Retail's check reads
+// $IPv4::InetAddress, the address its startup lookup finds. Give the join check
+// that address before the server's challenge is checked, so both see one value.
+static void syncTribesNextPublicIP()
+{
+   const char *internetAddress = Con::getVariable("$IPv4::InetAddress");
+   Con::setVariable("$TribesNext::PublicIP", internetAddress ? internetAddress : "");
+}
+
 //----------------------------------------------------------------
 // remote procedure call console functions
 //----------------------------------------------------------------
@@ -141,6 +151,9 @@ public:
       const char *rmtCommandName = dStrchr(mArgv[1], ' ') + 1;
       if(conn->isConnectionToServer())
       {
+         if(!dStrcmp(rmtCommandName, "t2csri_decryptChallenge"))
+            syncTribesNextPublicIP();
+
          dStrcpy(mBuf, "clientCmd");
          dStrcat(mBuf, rmtCommandName);
 
