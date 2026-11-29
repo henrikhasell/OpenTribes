@@ -29,3 +29,9 @@ dedicated telnet_port="2325":
 telnet telnet_port *commands:
     PYTHONPATH="{{justfile_directory()}}/scripts" \
     python -m probe "$@"
+
+# Test the Wireshark dissector: fixtures, the Lua tests, and tshark when installed.
+wireshark-test:
+    python3 -I tools/wireshark/tests/make_fixtures.py
+    lua tools/wireshark/tests/run.lua
+    sh tools/wireshark/tests/smoke_tshark.sh
