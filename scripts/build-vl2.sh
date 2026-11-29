@@ -2,7 +2,7 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-name="${1:-TestMission}"
+name=TestMission
 src="$root/${name}"
 out="$root/build/${name}.vl2"
 

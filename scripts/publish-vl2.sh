@@ -2,7 +2,7 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-name="${1:-TestMission}"
+name=TestMission
 vl2="$root/build/${name}.vl2"
 classic="${TRIBES2_DIR:-$HOME/.wine/drive_c/Dynamix/Tribes2/GameData}/Classic"
 
