@@ -37,7 +37,9 @@ namespace
       "$CMD_LOCATIONTYPEID", "$CMD_WAYPOINTTYPEID",
       "$CMD_POTENTIALTASKTYPEID", "$CMD_ASSIGNEDTASKTYPEID",
    };
-   NetStringHandle sTypes[ClientTarget::NumKinds];
+   // Allocated once and never freed: each handle releases its string when it is
+   // destroyed, and at exit the string table has already been torn down.
+   NetStringHandle *sTypes = new NetStringHandle[ClientTarget::NumKinds];
 }
 
 void ClientTarget::initTypes()
