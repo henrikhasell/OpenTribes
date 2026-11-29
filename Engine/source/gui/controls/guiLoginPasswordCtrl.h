@@ -19,8 +19,13 @@ public:
    DECLARE_CATEGORY("Gui Text");
    DECLARE_DESCRIPTION("A password entry box for the login screen.");
 
-   /// The login screen asks to remember the password. Passwords are not written
-   /// to disk, so this only warns.
+   /// Fills the box with the remembered password when the screen opens and
+   /// $pref::RememberPassword is set.
+   bool onWake();
+
+   /// Stores the password in the box, so onWake can fill it in next time. The
+   /// store is the retail client's registry value on Windows, and a file under
+   /// the user's data directory on Linux (see guiLoginPasswordCtrl.cpp).
    void savePassword();
 };
 
