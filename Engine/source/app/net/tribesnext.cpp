@@ -1,6 +1,7 @@
 #include "platform/platform.h"
 #include "console/console.h"
 #include "console/consoleTypes.h"
+#include "core/volume.h"
 
 #include "app/net/tribesnext.h"
 
@@ -36,14 +37,6 @@ namespace
       if (c >= 'a' && c <= 'f') return c - 'a' + 10;
       if (c >= 'A' && c <= 'F') return c - 'A' + 10;
       return -1;
-   }
-
-   bool isHex(const std::string &s)
-   {
-      for (size_t i = 0; i < s.size(); i++)
-         if (hexDigit(s[i]) < 0)
-            return false;
-      return true;
    }
 
    Limbs fromHex(const std::string &hex)
@@ -435,15 +428,6 @@ namespace
             return candidate;
       }
    }
-
-   std::string utcStamp()
-   {
-      std::time_t now = std::time(nullptr);
-      std::tm utc = *std::gmtime(&now);
-      char buffer[64];
-      std::strftime(buffer, sizeof(buffer), "%Y-%m-%d %H:%M:%S UTC", &utc);
-      return buffer;
-   }
 }
 
 std::string sha1Hex(const std::string &data)
@@ -496,80 +480,6 @@ std::string sha1Hex(const std::string &data)
       for (int shift = 28; shift >= 0; shift -= 4)
          out.push_back(digits[(h[i] >> shift) & 0xF]);
    return out;
-}
-
-std::string rc4Hex(const std::string &key, const std::string &hexData)
-{
-   if (key.empty() || hexData.size() % 2 != 0 || !isHex(hexData))
-      return std::string();
-
-   unsigned char s[256];
-   for (int i = 0; i < 256; i++)
-      s[i] = static_cast<unsigned char>(i);
-
-   unsigned j = 0;
-   for (int i = 0; i < 256; i++)
-   {
-      j = (j + s[i] + static_cast<unsigned char>(key[i % key.size()])) & 0xFF;
-      unsigned char t = s[i]; s[i] = s[j]; s[j] = t;
-   }
-
-   // Discard the first 2048 keystream bytes, as the TribesNext scripts do.
-   unsigned i = 0;
-   j = 0;
-   for (int n = 0; n < 2048; n++)
-   {
-      i = (i + 1) & 0xFF;
-      j = (j + s[i]) & 0xFF;
-      unsigned char t = s[i]; s[i] = s[j]; s[j] = t;
-   }
-
-   static const char digits[] = "0123456789abcdef";
-   std::string out;
-   for (size_t n = 0; n < hexData.size(); n += 2)
-   {
-      i = (i + 1) & 0xFF;
-      j = (j + s[i]) & 0xFF;
-      unsigned char t = s[i]; s[i] = s[j]; s[j] = t;
-      unsigned char k = s[(s[i] + s[j]) & 0xFF];
-
-      unsigned char in = static_cast<unsigned char>((hexDigit(hexData[n]) << 4) | hexDigit(hexData[n + 1]));
-      unsigned char byte = in ^ k;
-      out.push_back(digits[byte >> 4]);
-      out.push_back(digits[byte & 0xF]);
-   }
-   return out;
-}
-
-std::string modExpHex(const std::string &base, const std::string &exp, const std::string &mod)
-{
-   if (base.empty() || exp.empty() || mod.empty() || !isHex(base) || !isHex(exp) || !isHex(mod))
-      return std::string();
-
-   Limbs m = fromHex(mod);
-   if (m.empty())
-      return std::string();
-
-   return toHex(modExpLimbs(fromHex(base), fromHex(exp), m));
-}
-
-std::string randomHex(unsigned bytes)
-{
-   static const char digits[] = "0123456789abcdef";
-   std::string hex;
-   for (unsigned i = 0; i < bytes; i++)
-   {
-      unsigned byte = randomWord() & 0xFF;
-      hex.push_back(digits[byte >> 4]);
-      hex.push_back(digits[byte & 0xF]);
-   }
-   size_t first = hex.find_first_not_of('0');
-   return first == std::string::npos ? std::string("0") : hex.substr(first);
-}
-
-std::string utcTimestamp()
-{
-   return utcStamp();
 }
 
 std::string generateKeyHex(unsigned bits)
@@ -628,8 +538,8 @@ std::string generateKeyHex(unsigned bits)
 // Ruby interpreter, run here instead. The scripts use a small part of Ruby:
 // assignments, method calls on the key, hash and hasher objects, string and
 // integer arithmetic, and tsEval, which hands a TorqueScript statement back to
-// the game. The library files (crypto.rb, certstore.rb) are sent through
-// rubyEval as well. Their definitions are skipped, because the methods they
+// the game. The library files (crypto.rb, certstore.rb) come in through
+// rubyExec. Their definitions are skipped, because the methods they
 // define are built in here. Anything outside this subset is an error.
 
 namespace
@@ -1906,22 +1816,6 @@ bool evaluateRuby(const std::string &source, std::string &error)
    }
 }
 
-std::string accountKeyDecryptHex(const std::string &message)
-{
-   if (message.empty() || !isHex(message))
-      return std::string();
-
-   // the key is only read here, never handed to the scripts
-   auto found = rubyVariables().find("$accountKey");
-   if (found == rubyVariables().end() || found->second.kind != RubyValue::Object || !found->second.object)
-      return std::string();
-   const RubyObject &key = *found->second.object;
-   if (key.kind != RubyObject::Key || !key.hasKey || key.n.mag.empty())
-      return std::string();
-
-   return intToString(modExpInt(intFromString(message, 16), key.d, key.n), 16);
-}
-
 }
 
 // ---------------------------------------------------------------------------
@@ -1938,58 +1832,6 @@ namespace
    }
 }
 
-// tnSha1(string): SHA-1 of the string's bytes, as 40 lowercase hex digits.
-ConsoleFunction( tnSha1, const char*, 2, 2, "tnSha1(string data)"
-   "@brief SHA-1 of a string, as lowercase hex, for the TribesNext scripts.")
-{
-   return returnString(TribesNext::sha1Hex(argv[1]));
-}
-
-// tnRc4Hex(key, hex): RC4 over the bytes of hex, keyed by the characters of key.
-ConsoleFunction( tnRc4Hex, const char*, 3, 3, "tnRc4Hex(string key, string hex)"
-   "@brief RC4 with the TribesNext keystream discard, over hex-encoded bytes.")
-{
-   return returnString(TribesNext::rc4Hex(argv[1], argv[2]));
-}
-
-// tnModExpHex(base, exp, mod): base^exp mod mod, all hex. Used for RSA.
-ConsoleFunction( tnModExpHex, const char*, 4, 4, "tnModExpHex(hex base, hex exp, hex mod)"
-   "@brief Modular exponentiation of hex numbers, for the TribesNext RSA steps.")
-{
-   return returnString(TribesNext::modExpHex(argv[1], argv[2], argv[3]));
-}
-
-// tnRandomHex(bytes): a random number of that many bytes, as lowercase hex.
-ConsoleFunction( tnRandomHex, const char*, 2, 2, "tnRandomHex(int bytes)"
-   "@brief A random number of the given byte count, as lowercase hex.")
-{
-   return returnString(TribesNext::randomHex((unsigned)dAtoi(argv[1])));
-}
-
-// tnUtcTimestamp(): the current UTC time as "YYYY-MM-DD HH:MM:SS UTC".
-ConsoleFunction( tnUtcTimestamp, const char*, 1, 1, "tnUtcTimestamp()"
-   "@brief The current UTC time in the form the TribesNext account server expects.")
-{
-   return returnString(TribesNext::utcTimestamp());
-}
-
-// tnGenerateKey(bits): an RSA key as "e<TAB>n<TAB>d" in hex. Returns "" if the
-// size is out of range. Slow for large keys.
-ConsoleFunction( tnGenerateKey, const char*, 2, 2, "tnGenerateKey(int bits)"
-   "@brief Generate an RSA key for a TribesNext account: returns e, n and d as hex, tab-separated.")
-{
-   return returnString(TribesNext::generateKeyHex((unsigned)dAtoi(argv[1])));
-}
-
-// tnAccountDecrypt(hex): the private-key operation with the account the login
-// screen loaded. The join handshake uses it, so the private exponent never reaches
-// the scripts. Returns "" when no account is loaded.
-ConsoleFunction( tnAccountDecrypt, const char*, 2, 2, "tnAccountDecrypt(hex message)"
-   "@brief The RSA private-key operation on a hex message, with the logged-in account's key.")
-{
-   return returnString(TribesNext::accountKeyDecryptHex(argv[1]));
-}
-
 // rubyEval(ruby): runs the Ruby statements the TribesNext scripts send, in place
 // of the Ruby interpreter they used to load. See evaluateRuby.
 ConsoleFunction( rubyEval, void, 2, 2, "rubyEval(string ruby)"
@@ -1998,4 +1840,25 @@ ConsoleFunction( rubyEval, void, 2, 2, "rubyEval(string ruby)"
    std::string error;
    if (!TribesNext::evaluateRuby(argv[1], error))
       Con::errorf(ConsoleLogEntry::General, "rubyEval: %s", error.c_str());
+}
+
+// rubyExec(file): runs a Ruby library file that the retail scripts load, such as
+// t2csri/crypto.rb. The classes those files define are built in (see evaluateRuby),
+// so only their top-level statements run.
+ConsoleFunction( rubyExec, void, 2, 2, "rubyExec(string file)"
+   "@brief Runs a Ruby library file the retail scripts load, without Ruby.")
+{
+   void *data = NULL;
+   U32 size = 0;
+   Torque::FS::ReadFile(argv[1], data, size, true);
+   if (!data)
+   {
+      Con::errorf(ConsoleLogEntry::General, "rubyExec: cannot read %s", argv[1]);
+      return;
+   }
+
+   std::string error;
+   if (!TribesNext::evaluateRuby(std::string(static_cast<const char *>(data), size), error))
+      Con::errorf(ConsoleLogEntry::General, "rubyExec: %s: %s", argv[1], error.c_str());
+   delete [] static_cast<char *>(data);
 }
