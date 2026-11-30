@@ -45,6 +45,7 @@
 #include "console/debugOutputConsumer.h"
 #include "console/consoleTypes.h"
 #include "console/engineAPI.h"
+#include "app/net/t2csri.h"
 #include "sfx/sfxSystem.h"
 
 #include "gfx/bitmap/gBitmap.h"
@@ -274,6 +275,7 @@ void StandardMainLoop::init()
 	   "@ingroup platform");
 
    Con::setVariable( "defaultGame", StringTable->insert("scripts") );
+   T2csri::init();
 
    Con::addVariable( "_forceAllMainThread", TypeBool, &ThreadPool::getForceAllMainThread(), "Force all work items to execute on main thread. turns this into a single-threaded system. Primarily useful to find whether malfunctions are caused by parallel execution or not.\n"
 	   "@ingroup platform" );
