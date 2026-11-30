@@ -138,7 +138,20 @@ HTTPObject::~HTTPObject()
 }
 
 //--------------------------------------
-//--------------------------------------
+// The retail scripts name a host without its port. HTTP is on port 80 unless
+// the host gives another.
+void HTTPObject::connectHost(const char *host)
+{
+   if(dStrchr(host, ':'))
+      connect(host);
+   else
+   {
+      char address[256];
+      dSprintf(address, sizeof(address), "%s:80", host);
+      connect(address);
+   }
+}
+
 void HTTPObject::get(const char *host, const char *path, const char *query)
 {
    if(mHostName)
@@ -161,7 +174,7 @@ void HTTPObject::get(const char *host, const char *path, const char *query)
       mQuery = NULL;
    mPost = NULL;
 
-   connect(host);
+   connectHost(host);
 }
 
 void HTTPObject::post(const char *host, const char *path, const char *query, const char *post)
@@ -185,7 +198,7 @@ void HTTPObject::post(const char *host, const char *path, const char *query, con
    else
       mQuery = NULL;
    mPost = dStrdup(post);
-   connect(host);
+   connectHost(host);
 }
 
 static char getHex(char c)
@@ -256,6 +269,9 @@ void HTTPObject::onConnected()
    char expPath[8192];
    char buffer[8192];
 
+   mContentLength = 0;
+   mBytesRemaining = 0;
+
    if(mQuery)
    {
       dSprintf(buffer, sizeof(buffer), "%s?%s", mPath, mQuery);
@@ -267,13 +283,31 @@ void HTTPObject::onConnected()
    char *pt = dStrchr(mHostName, ':');
    if(pt)
       *pt = 0;
-   dSprintf(buffer, sizeof(buffer), "GET %s HTTP/1.1\r\nHost: %s\r\n\r\n", expPath, mHostName);
+   // The scripts name paths without the leading slash, which HTTP requires.
+   const char *slash = expPath[0] == '/' ? "" : "/";
+   dSprintf(buffer, sizeof(buffer), "GET %s%s HTTP/1.1\r\nHost: %s\r\n%s\r\n", slash, expPath, mHostName, mExtraHeaders.c_str());
    if(pt)
       *pt = ':';
 
    send((U8*)buffer, dStrlen(buffer));
    mParseState = ParsingStatusLine;
    mChunkedEncoding = false;
+}
+
+void HTTPObject::setHeader(const char *name, const char *value)
+{
+   mExtraHeaders += name;
+   mExtraHeaders += ": ";
+   mExtraHeaders += value;
+   mExtraHeaders += "\r\n";
+}
+
+DefineEngineMethod( HTTPObject, setHeader, void, ( const char* name, const char* value ),,
+   "@brief Adds a header line to the next request, as the retail scripts expect.\n\n"
+   "@param name Header name, for example \"Accept\".\n"
+   "@param value Header value.\n" )
+{
+   object->setHeader(name, value);
 }
 
 void HTTPObject::onConnectFailed()
@@ -299,7 +333,7 @@ void HTTPObject::onDisconnect()
    Parent::onDisconnect();
 }
 
-bool HTTPObject::processLine(U8 *line)
+bool HTTPObject::processLine(UTF8 *line)
 {
    if(mParseState == ParsingStatusLine)
    {
@@ -309,6 +343,11 @@ bool HTTPObject::processLine(U8 *line)
    {
       if(!dStricmp((char *) line, "transfer-encoding: chunked"))
          mChunkedEncoding = true;
+      if(!dStrnicmp((char *) line, "content-length:", 15))
+      {
+         mContentLength = dAtoi((char *) line + 15);
+         mBytesRemaining = mContentLength;
+      }
       if(line[0] == 0)
       {
          if(mChunkedEncoding)
@@ -384,6 +423,18 @@ U32 HTTPObject::onReceive(U8 *buffer, U32 bufferLen)
       {
          U32 ret = onDataReceive(buffer, bufferLen);
          mChunkSize -= ret;
+         // A server that keeps the connection open never closes it, so with a
+         // Content-Length the body ends after that many bytes. The last line may
+         // have no line end, so it is finished here rather than at a disconnect.
+         if(mContentLength)
+         {
+            mBytesRemaining -= (ret < mBytesRemaining) ? ret : mBytesRemaining;
+            if(mBytesRemaining == 0)
+            {
+               mParseState = ProcessingDone;
+               finishLastLine();
+            }
+         }
          return ret;
       }
    }
