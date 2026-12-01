@@ -557,6 +557,14 @@ bool StandardMainLoop::handleCommandLine( S32 argc, const char **argv )
    if( SFX )
       SFX->createDefaultDevice();
 
+   // Added by the 2025 Tribes 2 QoL patch. The retail client runs it from
+   // IFC22.dll after the renderer starts, before console_start.cs. It has to
+   // run first: console_start.cs starts the login at once when the intro is
+   // skipped, and the patch replaces that login screen with the TribesNext one.
+   // The file is only present when the patch is installed, and the script
+   // returns early unless the game is 25034.
+   Con::evaluate("if (isFile(\"console_client_patches.cs\")) exec(\"console_client_patches.cs\");", false, "console_client_patches.cs");
+
    Con::evaluate(script, false, useDefaultScript ? defaultScriptName : argv[1]);
    delete[] script;
 
