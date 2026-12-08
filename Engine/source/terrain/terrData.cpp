@@ -901,7 +901,7 @@ bool TerrainBlock::unpackUpdate(BitStream *stream, bool isInitial)
    // Tribes 2's squares are eight metres, where a Torque terrain's are one,
    // so a terrain built on the default is an eighth of the world the rest of
    // the mission is placed in.
-   if(words.size() > 1 && words[1] > 0 && words[1] <= 64)
+   if(words.size() > 1 && words[1] > 0 && words[1] <= (1U << 24))
       mSquareSize = F32(words[1]);
 
    // The empty square runs follow the square size in the initial update.
