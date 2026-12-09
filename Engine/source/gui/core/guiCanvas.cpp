@@ -2262,7 +2262,7 @@ DefineEngineMethod( GuiCanvas, getCursorPos, Point2I, (),,
 				   "@tsexample\n"
 				   "%cursorPos = Canvas.getCursorPos();\n"
 				   "@endtsexample\n\n"
-				   "@return Screen coordinates of mouse cursor, in format \"X Y\"")
+				   "@return Canvas coordinates of mouse cursor, in format \"X Y\"")
 {
 	return object->getCursorPos();
 }

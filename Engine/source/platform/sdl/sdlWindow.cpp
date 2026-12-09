@@ -220,7 +220,7 @@ void PlatformCursorControllerSDL::setCursorPosition(S32 x, S32 y)
 void PlatformCursorControllerSDL::getCursorPosition(Point2I& point)
 {
    float x = 0.0f, y = 0.0f;
-   SDL_GetGlobalMouseState(&x, &y);
+   SDL_GetMouseState(&x, &y);
    point.set(S32(x), S32(y));
 }
 
