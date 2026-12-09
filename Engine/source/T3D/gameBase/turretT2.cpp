@@ -123,6 +123,29 @@ bool TurretData::unpackData(BitStream *stream, U32 classId)
    return true;
 }
 
+// HH: Added for Tribes 2 compatibility. The raw nodes carry a float's own bits.
+static U32 turretFloatBits(F32 value)
+{
+   U32 bits;
+   dMemcpy(&bits, &value, sizeof(bits));
+   return bits;
+}
+
+// HH: Added for Tribes 2 compatibility. Written where unpackData reads them, so
+// a retail client's range checks see the turret's own values and not zeros.
+void TurretData::publishT2Data()
+{
+   Parent::publishT2Data();
+
+   T2Layout::publishDataBlockWord(T2Layout::T2DbThetaMin, turretFloatBits(thetaMin));
+   T2Layout::publishDataBlockWord(T2Layout::T2DbThetaMax, turretFloatBits(thetaMax));
+   T2Layout::publishDataBlockWord(T2Layout::T2DbThetaNull, turretFloatBits(thetaNull));
+   T2Layout::publishDataBlockFlag(T2Layout::T2DbNeverUpdateControl, neverUpdateControl);
+   T2Layout::publishDataBlockWord(T2Layout::T2DbPrimaryAxis, U32(primaryAxis));
+   T2Layout::publishDataBlockWord(T2Layout::T2DbMaxCapacitorEnergy, turretFloatBits(maxCapacitorEnergy));
+   T2Layout::publishDataBlockWord(T2Layout::T2DbCapacitorRechargeRate, turretFloatBits(capacitorRechargeRate));
+}
+
 IMPLEMENT_CO_DATABLOCK_V1(TurretImageData);
 
 ConsoleDocClass( TurretImageData,
@@ -245,6 +268,21 @@ bool TurretImageData::unpackData(BitStream *stream, U32 classId)
       useCapacitor = word != 0;
 
    return true;
+}
+
+// HH: Added for Tribes 2 compatibility. The timings go out as whole words of
+// 32 ms each, which unpackData shifts back up.
+void TurretImageData::publishT2Data()
+{
+   Parent::publishT2Data();
+
+   T2Layout::publishDataBlockWord(T2Layout::T2DbActivationMS, U32(activationMS) >> 5);
+   T2Layout::publishDataBlockWord(T2Layout::T2DbDeactivateDelayMS, U32(deactivateDelayMS) >> 5);
+   T2Layout::publishDataBlockWord(T2Layout::T2DbDegPerSecTheta, U32(degPerSecTheta));
+   T2Layout::publishDataBlockWord(T2Layout::T2DbDegPerSecPhi, U32(degPerSecPhi));
+   T2Layout::publishDataBlockFlag(T2Layout::T2DbDontFireInsideDamageRadius, dontFireInsideDamageRadius);
+   T2Layout::publishDataBlockWord(T2Layout::T2DbDamageRadius, turretFloatBits(damageRadius));
+   T2Layout::publishDataBlockFlag(T2Layout::T2DbUseCapacitor, useCapacitor);
 }
 
 IMPLEMENT_CO_NETOBJECT_V1(Turret);
@@ -820,11 +858,10 @@ Point3F Turret::getSkilledAim(const Point3F &start, const Point3F &end) const
 }
 
 /// 0x00656e80: an uncontrolled turret's own move, in degrees, toward its
-/// target, which it loses once anything stands between them.  Retail leads
-/// the target by the slot-0 barrel's projectile and fires once the lead is
-/// good and the aim is within yawVariance and pitchVariance; this server's
-/// projectiles are not its own yet (projectilesT2.cpp is the client's), so
-/// this one aims where the target is and pulls no trigger.
+/// target, which it loses once anything stands between them.  It pulls the
+/// trigger once the aim is within the barrel's yawVariance and pitchVariance.
+/// Retail also leads the target by the barrel's projectile; this aims where
+/// the target is, so a moving target is only hit by chance.
 void Turret::aimAtTarget(Move *move)
 {
    if(!mTarget)
@@ -885,6 +922,11 @@ void Turret::aimAtTarget(Move *move)
 
    move->yaw = heading - mHeading;
    move->pitch = pitch - mPitch;
+
+   const TurretImageData *barrel = dynamic_cast<TurretImageData *>(getMountedImage(0));
+   if(barrel && mFabs(move->yaw) <= barrel->yawVariance &&
+      mFabs(move->pitch) <= barrel->pitchVariance)
+      move->trigger[0] = true;
 }
 
 /// 0x00656970: once it has closed, the scripts swap the barrel for the

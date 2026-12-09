@@ -469,6 +469,11 @@ public:
 
    void connect(const NetAddress *address);
 
+   /// Joins the server in this process over the handshake a remote join runs,
+   /// minus the socket. The connectLocal method and localConnect both call it.
+   /// Returns "" on success, "error" otherwise.
+   const char *connectLocal();
+
    //----------------------------------------------------------------
    /// @name Global Connection List
    /// @{
@@ -904,6 +909,10 @@ public:
    /// Get the ghost index corresponding to a given NetObject. This is only
    /// meaningful on the server side.
    S32 getGhostIndex(NetObject *object);
+
+   /// Whether the object is in scope for this connection, so that it will be
+   /// ghosted to it on a coming packet. Only meaningful on the server side.
+   bool isInScope(NetObject *object);
 
    /// Move a GhostInfo into the nonzero portion of the list (so that we know to update it).
    void ghostPushNonZero(GhostInfo *gi);

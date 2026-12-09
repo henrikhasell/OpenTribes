@@ -120,6 +120,7 @@ class HoverVehicleData : public VehicleData
    bool preload(bool server, String &errorStr);
    // HH: Added for Tribes 2 compatibility.
    bool unpackData(BitStream *stream, U32 classId) override;
+   void publishT2Data() override;
 
    DECLARE_CONOBJECT(HoverVehicleData);
    static void initPersistFields();
@@ -146,6 +147,8 @@ class HoverVehicle : public Vehicle
    void updateMove(const Move *move);
    // HH: Added for Tribes 2 compatibility.
    void onT2BodyRead(const T2Layout::Body &body) override;
+   void getT2Body(T2Layout::Body *body, bool isInitial, U32 mask,
+                  NetConnection *conn) const override;
 
    // Physics
   protected:

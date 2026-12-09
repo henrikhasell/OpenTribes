@@ -296,6 +296,43 @@ bool FlyingVehicleData::unpackData(BitStream *stream, U32 classId)
    return true;
 }
 
+// HH: Added for Tribes 2 compatibility. The fields FlyingVehicleData::unpackData
+// reads after VehicleData's, which a client cannot fly without: its hover and
+// thrust forces are divided by some of them.
+void FlyingVehicleData::publishT2Data()
+{
+   Parent::publishT2Data();
+
+   static const struct { U32 field; F32 FlyingVehicleData::*member; } sFields[] =
+   {
+      { T2Layout::T2DbManeuveringForce,       &FlyingVehicleData::maneuveringForce       },
+      { T2Layout::T2DbHorizontalSurfaceForce, &FlyingVehicleData::horizontalSurfaceForce },
+      { T2Layout::T2DbVerticalSurfaceForce,   &FlyingVehicleData::verticalSurfaceForce   },
+      { T2Layout::T2DbAutoInputDamping,       &FlyingVehicleData::autoInputDamping       },
+      { T2Layout::T2DbSteeringForce,          &FlyingVehicleData::steeringForce          },
+      { T2Layout::T2DbSteeringRollForce,      &FlyingVehicleData::steeringRollForce      },
+      { T2Layout::T2DbRollForce,              &FlyingVehicleData::rollForce              },
+      { T2Layout::T2DbAutoAngularForce,       &FlyingVehicleData::autoAngularForce       },
+      { T2Layout::T2DbRotationalDrag,         &FlyingVehicleData::rotationalDrag         },
+      { T2Layout::T2DbAutoLinearForce,        &FlyingVehicleData::autoLinearForce        },
+      { T2Layout::T2DbMaxAutoSpeed,           &FlyingVehicleData::maxAutoSpeed           },
+      { T2Layout::T2DbHoverHeight,            &FlyingVehicleData::hoverHeight            },
+      { T2Layout::T2DbCreateHoverHeight,      &FlyingVehicleData::createHoverHeight      },
+      { T2Layout::T2DbMinTrailSpeed,          &FlyingVehicleData::minTrailSpeed          },
+      { T2Layout::T2DbVertThrustMultiple,     &FlyingVehicleData::vertThrustMultiple     },
+      { T2Layout::T2DbMaxForwardSpeed,        &FlyingVehicleData::maxForwardSpeed        },
+   };
+
+   for (U32 i = 0; i < sizeof(sFields) / sizeof(sFields[0]); i++)
+      T2Layout::publishDataBlockWhole(sFields[i].field, this->*sFields[i].member);
+
+   for (U32 i = 0; i < MaxSounds; i++)
+      publishDataBlockId(T2Layout::T2DbVehicleSound + i, sound[i], soundID[i]);
+   for (U32 i = 0; i < MaxJetEmitters; i++)
+      publishDataBlockId(T2Layout::T2DbVehicleJetEmitter + i, jetEmitter[i],
+                         jetEmitterID[i]);
+}
+
 
 
 
@@ -771,6 +808,19 @@ void FlyingVehicle::onT2BodyRead(const T2Layout::Body &body)
       createHeightOn = body.vehicle.createHeightOn;
    if (body.vehicle.hasThrust)
       mThrustDirection = ThrustDirection(body.vehicle.thrust);
+}
+
+// HH: Added for Tribes 2 compatibility. A flyer's tail carries its create-
+// height flag ahead of the thrust, and both go out in every body.
+void FlyingVehicle::getT2Body(T2Layout::Body *body, bool isInitial, U32 mask,
+                              NetConnection *conn) const
+{
+   Parent::getT2Body(body, isInitial, mask, conn);
+
+   body->vehicle.hasCreateHeight = true;
+   body->vehicle.createHeightOn = createHeightOn;
+   body->vehicle.hasThrust = true;
+   body->vehicle.thrust = U32(mThrustDirection);
 }
 
 

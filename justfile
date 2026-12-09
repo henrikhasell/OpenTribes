@@ -15,17 +15,23 @@ install config="release": (build config)
 
 opentribes config="debug" telnet_port="2323": (install config)
     PYTHONPATH="{{justfile_directory()}}/scripts" \
-    python -m launch --telnet-port "{{telnet_port}}" opentribes
+    python -m launch --telnet-port "{{telnet_port}}" --connect local opentribes
 
 retail telnet_port="2324":
     PYTHONPATH="{{justfile_directory()}}/scripts" \
-    python -m launch --telnet-port "{{telnet_port}}" retail
+    python -m launch --telnet-port "{{telnet_port}}" --connect local retail
 
 dedicated telnet_port="2325":
     PYTHONPATH="{{justfile_directory()}}/scripts" \
-    python -m launch --telnet-port "{{telnet_port}}" --dedicated retail
+    python -m launch --telnet-port "{{telnet_port}}" --dedicated opentribes
 
 [positional-arguments]
 telnet telnet_port *commands:
     PYTHONPATH="{{justfile_directory()}}/scripts" \
     python -m probe "$@"
+
+# Test the Wireshark dissector: fixtures, the Lua tests, and tshark when installed.
+wireshark-test:
+    python3 -I tools/wireshark/tests/make_fixtures.py
+    lua tools/wireshark/tests/run.lua
+    sh tools/wireshark/tests/smoke_tshark.sh

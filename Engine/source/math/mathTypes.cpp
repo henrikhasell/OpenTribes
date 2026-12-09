@@ -432,11 +432,20 @@ ConsoleSetType( TypeTransformF )
    TransformF* aa = ( TransformF* ) dptr;
    if( argc == 1 )
    {
-      U32 count = dSscanf( argv[ 0 ], "%g %g %g %g %g %g %g",
+      S32 count = dSscanf( argv[ 0 ], "%g %g %g %g %g %g %g",
                &aa->mPosition.x, &aa->mPosition.y, &aa->mPosition.z,
                &aa->mOrientation.axis.x, &aa->mOrientation.axis.y, &aa->mOrientation.axis.z, &aa->mOrientation.angle );
 
+      // dSscanf returns -1 for an empty string, which names no components.
+      if( count < 0 )
+         count = 0;
+
       aa->mHasRotation = ( count == 7 );
+
+      // Only the position components the string named are set; the rest keep
+      // the object's own position.
+      for( S32 i = 0; i < 3; i++ )
+         aa->mHasPosition[i] = ( count > i );
    }
    else if( argc == 7 )
    {
@@ -447,6 +456,7 @@ ConsoleSetType( TypeTransformF )
       aa->mOrientation.axis.y = dAtof( argv[ 4 ] );
       aa->mOrientation.axis.z = dAtof( argv[ 5 ] );
       aa->mOrientation.angle = dAtof( argv[ 6 ] );
+      aa->mHasPosition[0] = aa->mHasPosition[1] = aa->mHasPosition[2] = true;
    }
    else
       Con::errorf( "TransformF must be set as { px, py, pz, x, y, z, angle } or \"px py pz x y z angle\"");

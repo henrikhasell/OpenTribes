@@ -62,6 +62,7 @@ struct ItemData: public ShapeBaseData {
    static void initPersistFields();
 
    // HH: Added for Tribes 2 compatibility.
+   void publishT2Data() override;
    bool unpackData(BitStream *stream, U32 classId) override;
 };
 
@@ -182,6 +183,8 @@ class Item: public ShapeBase
    ShapeBase* getCollisionObject()   { return mCollisionObject; };
 
    void onT2BodyRead( const T2Layout::Body &body ) override;
+   void getT2Body( T2Layout::Body *body, bool isInitial, U32 mask,
+                   NetConnection *conn ) const override;
 
    void processTick(const Move *move);
    void interpolateTick(F32 delta);
