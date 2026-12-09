@@ -288,6 +288,30 @@ DefineConsoleFunction( getMin, F32, ( F32 v1, F32 v2 ),,
    return getMin( v1, v2 );
 }
 
+// Added by the 2025 Tribes 2 QoL patch (IFC22.dll), which the QoL login scripts
+// call. The vanilla game does not have this function.
+DefineConsoleFunction( mMin, F32, ( F32 a, F32 b ),,
+    "Calculate the lesser of two specified numbers.\n"
+    "@param a Input value."
+    "@param b Input value."
+    "@returns The lesser value of the two specified values."
+    "@ingroup Math" )
+{
+   return getMin( a, b );
+}
+
+// Added by the 2025 Tribes 2 QoL patch (IFC22.dll), which the QoL login scripts
+// call. The vanilla game does not have this function.
+DefineConsoleFunction( mMax, F32, ( F32 a, F32 b ),,
+    "Calculate the greater of two specified numbers.\n"
+    "@param a Input value."
+    "@param b Input value."
+    "@returns The greater value of the two specified values."
+    "@ingroup Math" )
+{
+   return getMax( a, b );
+}
+
 DefineConsoleFunction( mLerp, F32, ( F32 v1, F32 v2, F32 time ),,
     "Calculate linearly interpolated value between two specified numbers using specified normalized time.\n"
     "@param v1 Interpolate From Input value."

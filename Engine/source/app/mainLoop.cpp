@@ -45,6 +45,7 @@
 #include "console/debugOutputConsumer.h"
 #include "console/consoleTypes.h"
 #include "console/engineAPI.h"
+#include "app/net/t2csri.h"
 #include "sfx/sfxSystem.h"
 
 #include "gfx/bitmap/gBitmap.h"
@@ -274,6 +275,7 @@ void StandardMainLoop::init()
 	   "@ingroup platform");
 
    Con::setVariable( "defaultGame", StringTable->insert("scripts") );
+   T2csri::init();
 
    Con::addVariable( "_forceAllMainThread", TypeBool, &ThreadPool::getForceAllMainThread(), "Force all work items to execute on main thread. turns this into a single-threaded system. Primarily useful to find whether malfunctions are caused by parallel execution or not.\n"
 	   "@ingroup platform" );
@@ -554,6 +556,39 @@ bool StandardMainLoop::handleCommandLine( S32 argc, const char **argv )
    // HH: Added for Tribes 2 compatibility.
    if( SFX )
       SFX->createDefaultDevice();
+
+   // Added by the 2025 Tribes 2 QoL patch. It has to run before console_start.cs:
+   // console_start.cs starts the login at once when the intro is skipped, and the
+   // patch replaces that login screen with the TribesNext one. The file is only
+   // present when the patch is installed, and the script returns early unless the
+   // game is 25034.
+   Con::evaluate("if (isFile(\"console_client_patches.cs\")) exec(\"console_client_patches.cs\");", false, "console_client_patches.cs");
+
+   // Added by the 2025 Tribes 2 QoL patch. IFC22.dll runs the scripts below after
+   // the renderer starts, and only when the game was not started with -nologin.
+   // serverList.cs defines ServerList, the TribesNext master-server client, and
+   // overrides queryMasterServer and startHeartbeat to use it. Without it the
+   // browser calls the engine's C++ query, which has no $pref::Master entries and
+   // reports "No master servers found!". A dedicated server also runs serverGlue.cs
+   // (the server side of the QoL login), console_end.cs, and defines
+   // dedCheckLoginDone, which clears the stored login fields.
+   bool noLogin = false;
+   bool dedicated = false;
+   for ( S32 i = 0; i < argc; i++ )
+   {
+      if ( dStrcmp( argv[ i ], "-nologin" ) == 0 )
+         noLogin = true;
+      else if ( dStrcmp( argv[ i ], "-dedicated" ) == 0 )
+         dedicated = true;
+   }
+
+   if ( !noLogin )
+   {
+      Con::evaluate("if (isFile(\"t2csri/serverList.cs\")) exec(\"t2csri/serverList.cs\");", false, "t2csri/serverList.cs");
+
+      if ( dedicated )
+         Con::evaluate("if (isFile(\"t2csri/serverGlue.cs\")) exec(\"t2csri/serverGlue.cs\"); exec(\"console_end.cs\"); function dedCheckLoginDone() { $LoginName = \"\"; $LoginPassword = \"\"; }", false, "t2csri/serverGlue.cs");
+   }
 
    Con::evaluate(script, false, useDefaultScript ? defaultScriptName : argv[1]);
    delete[] script;

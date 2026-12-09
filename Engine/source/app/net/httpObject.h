@@ -23,6 +23,8 @@
 #ifndef _HTTPOBJECT_H_
 #define _HTTPOBJECT_H_
 
+#include <string>
+
 #ifndef _TVECTOR_H_
 #include "core/util/tVector.h"
 #endif
@@ -58,10 +60,14 @@ protected:
    char *mPost;
    U8 *mBufferSave;
    U32 mBufferSaveSize;
+   // The header lines setHeader adds to the next request.
+   std::string mExtraHeaders;
 public:
    static void expandPath(char *dest, const char *path, U32 destSize);
    void get(const char *hostName, const char *urlName, const char *query);
    void post(const char *host, const char *path, const char *query, const char *post);
+   void setHeader(const char *name, const char *value);
+   void connectHost(const char *host);
    HTTPObject();
    ~HTTPObject();
 
@@ -72,7 +78,7 @@ public:
    virtual void onConnected();
    virtual void onConnectFailed();
    virtual void onDisconnect();
-   bool processLine(U8 *line);
+   bool processLine(UTF8 *line);
 
    DECLARE_CONOBJECT(HTTPObject);
 };
