@@ -391,7 +391,17 @@ void TSMesh::innerRender( TSMaterialList *materials, const TSRenderState &rdata,
       // HH: Added for Tribes 2 compatibility.
       // Tribes 2 blended on an object's own animated visibility the same way
       // it blended on a whole shape's fade (0x006a70aa).
-      else if ( ( rdata.isFadeAlpha() || mVisibility < 1.0f ||
+      //
+      // The blend changes the state, not the pass: an opaque material that
+      // is only faded for its own visibility stays in the mesh pass, where
+      // Tribes 2 drew it, so a force field drawn after the meshes still
+      // tints it.  Only a whole shape's fade or blend-always sorts it with
+      // the translucent pass.
+      bool blendedInMeshPass = false;
+      BaseMatInstance *srcInst = materials->getMaterialInst( matIndex );
+      const bool srcTranslucent = srcInst && srcInst->getMaterial() &&
+                                  srcInst->getMaterial()->isTranslucent();
+      if ( ( rdata.isFadeAlpha() || mVisibility < 1.0f ||
                   mVisFaded ) && matInst )
       {
          const bool translucent =
@@ -399,6 +409,8 @@ void TSMesh::innerRender( TSMaterialList *materials, const TSRenderState &rdata,
          matInst = TSGetFadedMatInstance( matInst, mVertexFormat,
             translucent || rdata.isBlendAlways(),
             translucent && !rdata.isFadeAlpha() && !rdata.isBlendAlways() );
+         blendedInMeshPass = !srcTranslucent && !rdata.isFadeAlpha() &&
+                             !rdata.isBlendAlways();
       }
       else if ( rdata.isBlendAlways() && matInst )
          matInst = TSGetBlendedMatInstance( matInst, mVertexFormat );
@@ -453,7 +465,7 @@ void TSMesh::innerRender( TSMaterialList *materials, const TSRenderState &rdata,
       ri->visibility = visibility;
 
       // Translucent materials need the translucent type.
-      if ( matInst->getMaterial()->isTranslucent() )
+      if ( matInst->getMaterial()->isTranslucent() && !blendedInMeshPass )
       {
          ri->type = RenderPassManager::RIT_Translucent;
          ri->translucentSort = true;
