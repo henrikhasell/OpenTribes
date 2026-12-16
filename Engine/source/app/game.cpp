@@ -41,6 +41,7 @@
 #else
 #include "T3D/gameBase/gameConnection.h"
 #include "T3D/gameBase/clientTargetT2.h"   // HH: Added for Tribes 2 compatibility.
+#include "T3D/gameBase/targetManagerT2.h"  // HH: Added for Tribes 2 compatibility.
 #include "T3D/gameFunctions.h"
 #include "T3D/gameBase/gameProcess.h"
 #endif
@@ -288,6 +289,19 @@ bool clientProcess(U32 timeDelta)
 bool serverProcess(U32 timeDelta)
 {
    bool ret = true;
+
+   // HH: Added for Tribes 2 compatibility. Sensing runs a few times a second,
+   // not every tick: the turrets and the team's HUD read its result, which
+   // does not change faster than a sensor's pulse. Four times a second is the
+   // rate this port chose; retail's is not established.
+   static U32 sNextSenseMS = 0;
+   const U32 now = Sim::getCurrentTime();
+   if(now >= sNextSenseMS)
+   {
+      sNextSenseMS = now + 250;
+      TargetManagerT2::server()->updateSensors();
+   }
+
 #ifndef TORQUE_TGB_ONLY
    ret =  ServerProcessList::get()->advanceTime(timeDelta);
 #else

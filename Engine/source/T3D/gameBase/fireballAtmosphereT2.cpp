@@ -65,6 +65,16 @@ bool FireballAtmosphereData::unpackData(BitStream *stream, U32 classId)
    return true;
 }
 
+/// 0x0069afc0: the debris, behind the flag that says there is one.
+void FireballAtmosphereData::publishT2Data()
+{
+   Parent::publishT2Data();
+
+   if(fireball)
+      T2Layout::publishDataBlockWord(T2Layout::T2DbFireballDebris,
+                                     fireball->getId() - DataBlockObjectIdFirst);
+}
+
 IMPLEMENT_CO_NETOBJECT_V1(FireballAtmosphere);
 
 ConsoleDocClass( FireballAtmosphere,

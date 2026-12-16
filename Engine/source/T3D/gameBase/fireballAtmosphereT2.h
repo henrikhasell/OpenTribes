@@ -23,6 +23,7 @@ public:
    bool onAdd();
    bool preload(bool server, String &errorStr);
    bool unpackData(BitStream *stream, U32 classId);
+   void publishT2Data();
 
    DECLARE_CONOBJECT(FireballAtmosphereData);
 };
