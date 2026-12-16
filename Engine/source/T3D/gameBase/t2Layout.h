@@ -804,6 +804,9 @@ namespace T2Layout
       T2DbSplashRingTime,
       T2DbSplashRingEmitter,
 
+      // The debris a FireballAtmosphere throws.
+      T2DbFireballDebris,
+
       T2DbFieldCount
    };
 

@@ -730,6 +730,9 @@ namespace T2Protocol
       { "StationFXPersonalData",  7, OpRaw,   32, T2DbStationLeftRadius    },
       { "StationFXPersonalData",  8, OpRaw,   32, T2DbStationRightRadius   },
       { "StationFXPersonalData",  9, OpRaw,   32, T2DbStationNumArcSegments },
+
+   // FireballAtmosphereData::packData (0x0069afc0): the debris, behind a flag.
+      { "FireballAtmosphereData", 2, OpDataBlockId, 11, T2DbFireballDebris },
    };
 }
 
