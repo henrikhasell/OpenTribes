@@ -125,8 +125,7 @@ GuiCanvas::GuiCanvas(): GuiControl(),
                         mMiddleMouseLast(false),
                         mRightMouseLast(false),
                         mPlatformWindow(NULL),
-                        mLastRenderMs(0),
-                        mLastRenderTargetSize(0, 0)
+                        mLastRenderMs(0)
 {
    setBounds(0, 0, 640, 480);
    mAwake = true;
@@ -1643,16 +1642,6 @@ void GuiCanvas::renderFrame(bool preRenderOnly, bool bufferSwap /* = true */)
    RectI screenRect(0, 0, size.x, size.y);
 
    maintainSizing();
-
-   // Signal the scripts when the render target changes size. This runs after
-   // maintainSizing, so the controls already have their new size.
-   if (size != mLastRenderTargetSize)
-   {
-      mLastRenderTargetSize = size;
-
-      if (Con::isFunction("onUpdateRenderTargets"))
-         Con::executef("onUpdateRenderTargets");
-   }
 
    //preRender (recursive) all controls
    preRender();
