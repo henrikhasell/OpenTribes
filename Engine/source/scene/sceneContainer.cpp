@@ -30,6 +30,13 @@
 #include "console/engineAPI.h"
 #include "math/util/frustum.h"
 
+#ifdef TRIBESNEXT_QOL
+#include "console/sim.h"
+
+#include <cmath>
+#include <cstdlib>
+#endif
+
 
 // [rene, 02-Mar-11]
 //  - *Loads* of copy&paste sin in this file (among its many other sins); all the findObjectXXX methods
@@ -1302,6 +1309,72 @@ void SceneContainer::initTypeSearch(const U32      searchMask)
 
 //-----------------------------------------------------------------------------
 
+#ifdef TRIBESNEXT_QOL
+
+namespace
+{
+   struct PlaneSearch
+   {
+      const PlaneF* planes;
+      U32 planeCount;
+      Vector<SceneObject*> found;
+   };
+
+   /// IFC22.dll 0x1005bb61: an object passes a plane when the corner of its
+   /// world box furthest along the plane's normal is on the inner side.
+   void planeSearchCallback(SceneObject* object, void* key)
+   {
+      PlaneSearch* search = static_cast<PlaneSearch*>(key);
+      if (!object->isCollisionEnabled())
+         return;
+
+      const Box3F& box = object->getWorldBox();
+      for (U32 i = 0; i < search->planeCount; i++)
+      {
+         const PlaneF& plane = search->planes[i];
+         const F32 x = plane.x > 0.0f ? box.maxExtents.x : box.minExtents.x;
+         const F32 y = plane.y > 0.0f ? box.maxExtents.y : box.minExtents.y;
+         const F32 z = plane.z > 0.0f ? box.maxExtents.z : box.minExtents.z;
+         if (-plane.d > (plane.x * x + plane.y * y) + plane.z * z)
+            return;
+      }
+
+      search->found.push_back(object);
+   }
+}
+
+void SceneContainer::initPlaneSearch(const Point3F& searchPoint,
+                                     const Box3F&   box,
+                                     const PlaneF*  planes,
+                                     const U32      planeCount,
+                                     const U32      searchMask)
+{
+   cleanupSearchVectors();
+
+   mSearchReferencePoint = searchPoint;
+
+   PlaneSearch search;
+   search.planes = planes;
+   search.planeCount = planeCount;
+   findObjects(box, searchMask, planeSearchCallback, &search);
+
+   for (U32 i = 0; i < search.found.size(); i++)
+   {
+      mSearchList.push_back(new SimObjectPtr<SceneObject>);
+      *(mSearchList.last()) = search.found[i];
+   }
+   if (mSearchList.size() != 0)
+   {
+      sgSortReferencePoint = mSearchReferencePoint;
+      dQsort(mSearchList.address(), mSearchList.size(),
+             sizeof(SimObjectPtr<SceneObject>*), cmpSearchPointers);
+   }
+}
+
+#endif // TRIBESNEXT_QOL
+
+//-----------------------------------------------------------------------------
+
 SceneObject* SceneContainer::containerSearchNextObject()
 {
    if (mCurrSearchPos >= mSearchList.size())
@@ -1591,6 +1664,199 @@ DefineEngineFunction( containerSearchCurrRadiusDist, F32, ( bool useClientContai
 
    return pContainer->containerSearchCurrRadiusDist();
 }
+
+//-----------------------------------------------------------------------------
+
+#ifdef TRIBESNEXT_QOL
+
+// HH: Added for Tribes 2 compatibility. The container searches the TribesNext
+// QoL patch (IFC22.dll) adds under "Physics/Math". Each fills the same search
+// list as initContainerRadiusSearch, so ContainerSearchNext and the distance
+// functions work after it, nearest to startPos first.
+//
+// The DLL builds the volume as an OpenGL look-at and projection matrix, with
+// +Z up, and takes the planes and corners from it; the planes and corners
+// below are the same ones worked out directly. Only the server container is
+// searched, and objects with collision disabled are left out, which is how the
+// exempt object is skipped.
+namespace
+{
+   /// The type mask: strtol base 0 as the DLL reads it, clamped to 32 bits.
+   U32 qolSearchMask(const char* text)
+   {
+      long long value = std::strtoll(text, NULL, 0);
+      if (value < S32_MIN)
+         value = S32_MIN;
+      else if (value > S32_MAX)
+         value = S32_MAX;
+      return U32(S32(value));
+   }
+
+   SceneObject* qolSearchExempt(const char* text)
+   {
+      return dynamic_cast<SceneObject*>(Sim::findObject(SimObjectId(std::strtol(text, NULL, 10))));
+   }
+
+   /// gluLookAt's axes for an eye looking at center with +Z up: forward f,
+   /// side s = f x up and up u = s x f, each a unit vector or zero.
+   void qolLookAt(const Point3F& eye, const Point3F& center, Point3F& f, Point3F& s, Point3F& u)
+   {
+      const F32 epsilon = 1.1920928955078125e-07f;
+
+      f = center - eye;
+      F32 len = F32(mSqrtD(F64(f.y * f.y + f.x * f.x + f.z * f.z)));
+      f = epsilon > len ? Point3F(0.0f, 0.0f, 0.0f) : f * (1.0f / len);
+
+      s.set(f.y, -f.x, 0.0f);
+      len = F32(mSqrtD(F64(s.x * s.x + s.y * s.y + s.z * s.z)));
+      s = epsilon > len ? Point3F(0.0f, 0.0f, 0.0f) : s * (1.0f / len);
+
+      u.set(s.y * f.z - s.z * f.y, s.z * f.x - s.x * f.z, s.x * f.y - s.y * f.x);
+   }
+
+   /// The plane n . p + d >= 0 through point with normal n.
+   PlaneF qolPlane(const Point3F& n, const Point3F& point)
+   {
+      return PlaneF(n.x, n.y, n.z, -mDot(n, point));
+   }
+
+   void qolExtendBox(Box3F& box, const Point3F& p)
+   {
+      box.minExtents.setMin(p);
+      box.maxExtents.setMax(p);
+   }
+
+   /// Searches the server container inside the volume, with exempt's
+   /// collision disabled meanwhile.
+   void qolPlaneSearch(const Point3F& searchPoint, const Box3F& box, const PlaneF* planes,
+                       U32 mask, SceneObject* exempt)
+   {
+      if (exempt)
+         exempt->disableCollision();
+
+      gServerContainer.initPlaneSearch(searchPoint, box, planes, 6, mask);
+
+      if (exempt)
+         exempt->enableCollision();
+   }
+}
+
+// A box radius to each side of the line from startPos to endPos (IFC22.dll
+// 0x1000aea0): an orthographic view from endPos looking at startPos.
+ConsoleFunction( InitContainerRayBoxSearch, void, 5, 6,
+   "InitContainerRayBoxSearch(\"x y z\", \"x y z\", radius, mask[, exempt object])" )
+{
+   Point3F start(0.0f, 0.0f, 0.0f), end(0.0f, 0.0f, 0.0f);
+   dSscanf(argv[1], "%g %g %g", &start.x, &start.y, &start.z);
+   dSscanf(argv[2], "%g %g %g", &end.x, &end.y, &end.z);
+   const F32 radius = F32(dAtof(argv[3]));
+   const U32 mask = qolSearchMask(argv[4]);
+
+   const Point3F delta = start - end;
+   const F32 length = F32(mSqrtD(F64(delta.y * delta.y + delta.x * delta.x + delta.z * delta.z)));
+   if (0.1 > F64(radius) || 0.1 > F64(length))
+   {
+      Con::errorf("Container box search too small!");
+      return;
+   }
+
+   SceneObject* exempt = argc > 5 ? qolSearchExempt(argv[5]) : NULL;
+
+   Point3F f, s, u;
+   qolLookAt(end, start, f, s, u);
+
+   const PlaneF planes[6] =
+   {
+      qolPlane(s, end - s * radius),
+      qolPlane(-s, end + s * radius),
+      qolPlane(u, end - u * radius),
+      qolPlane(-u, end + u * radius),
+      qolPlane(f, end),
+      qolPlane(-f, end + f * length),
+   };
+
+   Box3F box(end, end);
+   for (U32 i = 0; i < 8; i++)
+   {
+      const Point3F corner = end + f * ((i & 1) ? length : 0.0f)
+                                 + s * ((i & 2) ? radius : -radius)
+                                 + u * ((i & 4) ? radius : -radius);
+      qolExtendBox(box, corner);
+   }
+
+   qolPlaneSearch(start, box, planes, mask, exempt);
+}
+
+// A perspective view from startPos looking at endPos (IFC22.dll 0x10009bd0):
+// fov is the vertical angle in radians, at least 1, aspect its width over its
+// height, at least 1, and the view reaches from 0.01 to endPos.
+ConsoleFunction( InitContainerFrustumSearch, void, 5, 7,
+   "InitContainerFrustumSearch(startPos, endPos, fov, mask[, exclude [, aspect=4/3]])" )
+{
+   Point3F start(0.0f, 0.0f, 0.0f), end(0.0f, 0.0f, 0.0f);
+   dSscanf(argv[1], "%g %g %g", &start.x, &start.y, &start.z);
+   dSscanf(argv[2], "%g %g %g", &end.x, &end.y, &end.z);
+   const F32 fov = F32(dAtof(argv[3]));
+   const U32 mask = qolSearchMask(argv[4]);
+
+   const Point3F delta = end - start;
+   const F32 length = F32(mSqrtD(F64(delta.y * delta.y + delta.x * delta.x + delta.z * delta.z)));
+   if (1.0f > fov || 1.0f > length)
+   {
+      Con::errorf("Container search too small!");
+      return;
+   }
+
+   SceneObject* exempt = NULL;
+   F32 aspect = 1.33333337f;
+   if (argc > 5)
+   {
+      exempt = qolSearchExempt(argv[5]);
+      if (argc > 6)
+      {
+         aspect = F32(dAtof(argv[6]));
+         if (1.0f > aspect)
+         {
+            Con::errorf("Frustum aspect too low!");
+            return;
+         }
+      }
+   }
+
+   const F32 nearDistance = 0.01f;
+   const F32 tanHalf = F32(std::tan(F64(fov * 0.5f)));
+   const F32 scaleY = 1.0f / tanHalf;
+   const F32 scaleX = scaleY / aspect;
+
+   Point3F f, s, u;
+   qolLookAt(start, end, f, s, u);
+
+   // A side plane holds the points whose distance along f is at least their
+   // offset along s (or u) times scaleX (or scaleY).
+   const PlaneF planes[6] =
+   {
+      qolPlane(f + s * scaleX, start),
+      qolPlane(f - s * scaleX, start),
+      qolPlane(f + u * scaleY, start),
+      qolPlane(f - u * scaleY, start),
+      qolPlane(f, start + f * nearDistance),
+      qolPlane(-f, start + f * length),
+   };
+
+   Box3F box(start, start);
+   for (U32 i = 0; i < 8; i++)
+   {
+      const F32 distance = (i & 1) ? length : nearDistance;
+      const Point3F corner = start + f * distance
+                                   + s * ((i & 2) ? distance / scaleX : -distance / scaleX)
+                                   + u * ((i & 4) ? distance / scaleY : -distance / scaleY);
+      qolExtendBox(box, corner);
+   }
+
+   qolPlaneSearch(start, box, planes, mask, exempt);
+}
+
+#endif // TRIBESNEXT_QOL
 
 //-----------------------------------------------------------------------------
 

@@ -27,6 +27,7 @@
 #include "math/mRandom.h"
 
 #include "console/engineAPI.h"
+#include <cmath>
 
 
 DefineConsoleFunction( mSolveQuadratic, const char*, ( F32 a, F32 b, F32 c ),,
@@ -97,7 +98,16 @@ DefineConsoleFunction( mRound, S32, ( F32 v ),,
     "@returns Number converted to integer."
     "@ingroup Math" )
 {
+#ifdef TRIBESNEXT_QOL
+   // HH: The QoL patch's mRound (IFC22.dll 0x100056d0) rounds halves away
+   // from zero, so -2.5 gives -3 rather than -2.
+   const F64 rounded = std::round( F64( v ) );
+   if ( !( rounded >= -2147483648.0 && rounded < 2147483648.0 ) )
+      return S32_MIN;
+   return (S32)rounded;
+#else
    return (S32)mFloor( v + 0.5f );
+#endif
 }
 
 DefineConsoleFunction( mCeil, S32, ( F32 v ),,
