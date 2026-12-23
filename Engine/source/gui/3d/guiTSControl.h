@@ -118,7 +118,9 @@ public:
    // HH: Added for Tribes 2 compatibility.
    /// Tribes 2 takes a camera's fov as the angle across the view
    /// (GuiTSCtrl::onRender, 0x4d0cf0), where a CameraQuery's is the angle up
-   /// it.  These convert between the two at this control's shape.
+   /// it.  These convert between the two at this control's shape.  With
+   /// TRIBESNEXT_QOL the camera's fov is the angle up the view, as the QoL
+   /// patch has it, and fovFromHorizontal returns it unchanged.
    F32 fovFromHorizontal( F32 horizontalFov ) const;
    F32 horizontalFromFov( F32 fov ) const;
    

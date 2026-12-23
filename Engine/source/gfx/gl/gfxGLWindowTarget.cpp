@@ -25,6 +25,7 @@
 #include "gfx/gl/gfxGLWindowTarget.h"
 #include "gfx/gl/gfxGLTextureObject.h"
 #include "gfx/gl/gfxGLUtils.h"
+#include "gfx/gl/gfxGLReversedDepth.h"
 
 GFXGLWindowTarget::GFXGLWindowTarget(PlatformWindow *win, GFXDevice *d)
       : GFXWindowTarget(win), mDevice(d), mContext(NULL), mFullscreenContext(NULL)
@@ -68,7 +69,8 @@ void GFXGLWindowTarget::resolveTo(GFXTextureObject* obj)
    glBindFramebufferEXT(GL_DRAW_FRAMEBUFFER_EXT, dest);
    glFramebufferTexture2DEXT(GL_DRAW_FRAMEBUFFER_EXT, GL_COLOR_ATTACHMENT0_EXT, GL_TEXTURE_2D, glTexture->getHandle(), 0);
    
-   glBindFramebufferEXT(GL_READ_FRAMEBUFFER_EXT, 0);
+   glBindFramebufferEXT(GL_READ_FRAMEBUFFER_EXT, GFXGLReversedDepth::windowFramebuffer());
+   glReadBuffer(GFXGLReversedDepth::windowBuffer());
    
    glBlitFramebufferEXT(0, 0, getSize().x, getSize().y,
       0, 0, glTexture->getWidth(), glTexture->getHeight(), GL_COLOR_BUFFER_BIT, GL_NEAREST);

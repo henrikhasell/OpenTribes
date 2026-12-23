@@ -27,6 +27,7 @@
 #include "math/mRandom.h"
 
 #include "console/engineAPI.h"
+#include <cmath>
 
 
 DefineConsoleFunction( mSolveQuadratic, const char*, ( F32 a, F32 b, F32 c ),,
@@ -97,7 +98,16 @@ DefineConsoleFunction( mRound, S32, ( F32 v ),,
     "@returns Number converted to integer."
     "@ingroup Math" )
 {
+#ifdef TRIBESNEXT_QOL
+   // HH: The QoL patch's mRound (IFC22.dll 0x100056d0) rounds halves away
+   // from zero, so -2.5 gives -3 rather than -2.
+   const F64 rounded = std::round( F64( v ) );
+   if ( !( rounded >= -2147483648.0 && rounded < 2147483648.0 ) )
+      return S32_MIN;
+   return (S32)rounded;
+#else
    return (S32)mFloor( v + 0.5f );
+#endif
 }
 
 DefineConsoleFunction( mCeil, S32, ( F32 v ),,
@@ -287,6 +297,32 @@ DefineConsoleFunction( getMin, F32, ( F32 v1, F32 v2 ),,
 {
    return getMin( v1, v2 );
 }
+
+#ifdef TRIBESNEXT_QOL
+// Added by the 2025 Tribes 2 QoL patch (IFC22.dll), which the QoL login scripts
+// call. The vanilla game does not have this function.
+DefineConsoleFunction( mMin, F32, ( F32 a, F32 b ),,
+    "Calculate the lesser of two specified numbers.\n"
+    "@param a Input value."
+    "@param b Input value."
+    "@returns The lesser value of the two specified values."
+    "@ingroup Math" )
+{
+   return getMin( a, b );
+}
+
+// Added by the 2025 Tribes 2 QoL patch (IFC22.dll), which the QoL login scripts
+// call. The vanilla game does not have this function.
+DefineConsoleFunction( mMax, F32, ( F32 a, F32 b ),,
+    "Calculate the greater of two specified numbers.\n"
+    "@param a Input value."
+    "@param b Input value."
+    "@returns The greater value of the two specified values."
+    "@ingroup Math" )
+{
+   return getMax( a, b );
+}
+#endif // TRIBESNEXT_QOL
 
 DefineConsoleFunction( mLerp, F32, ( F32 v1, F32 v2, F32 time ),,
     "Calculate linearly interpolated value between two specified numbers using specified normalized time.\n"

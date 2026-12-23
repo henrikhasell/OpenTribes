@@ -126,6 +126,9 @@ GuiCanvas::GuiCanvas(): GuiControl(),
                         mRightMouseLast(false),
                         mPlatformWindow(NULL),
                         mLastRenderMs(0)
+#ifdef TRIBESNEXT_QOL
+                        , mLastRenderTargetSize(0, 0)
+#endif
 {
    setBounds(0, 0, 640, 480);
    mAwake = true;
@@ -1642,6 +1645,19 @@ void GuiCanvas::renderFrame(bool preRenderOnly, bool bufferSwap /* = true */)
    RectI screenRect(0, 0, size.x, size.y);
 
    maintainSizing();
+
+#ifdef TRIBESNEXT_QOL
+   // onUpdateRenderTargets, a callback the QoL patch adds: signal the scripts
+   // when the render target changes size. This runs after maintainSizing, so
+   // the controls already have their new size.
+   if (size != mLastRenderTargetSize)
+   {
+      mLastRenderTargetSize = size;
+
+      if (Con::isFunction("onUpdateRenderTargets"))
+         Con::executef("onUpdateRenderTargets");
+   }
+#endif
 
    //preRender (recursive) all controls
    preRender();

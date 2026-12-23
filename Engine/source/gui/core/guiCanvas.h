@@ -94,6 +94,11 @@ protected:
    RectI      mOldUpdateRects[2];
    RectI      mCurUpdateRect;
    U32        mLastRenderMs;
+#ifdef TRIBESNEXT_QOL
+   /// Render target size last signalled to the scripts as onUpdateRenderTargets.
+   /// It starts at zero, so the first frame signals.
+   Point2I    mLastRenderTargetSize;
+#endif
    /// @}
 
    /// @name Cursor Properties

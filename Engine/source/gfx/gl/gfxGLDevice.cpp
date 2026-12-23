@@ -21,6 +21,7 @@
 //-----------------------------------------------------------------------------
 
 #include "platform/platform.h"
+#include "gfx/gl/gfxGLReversedDepth.h"
 #include "gfx/gl/gfxGLDevice.h"
 
 #include "gfx/gfxCubemap.h"
@@ -296,7 +297,7 @@ void GFXGLDevice::clear(U32 flags, ColorI color, F32 z, U32 stencil)
    glDepthMask(true);
    ColorF c = color;
    glClearColor(c.red, c.green, c.blue, c.alpha);
-   glClearDepth(z);
+   glClearDepth(GFXGLReversedDepth::clearDepth(z));
    glClearStencil(stencil);
 
    GLbitfield clearflags = 0;
@@ -523,6 +524,15 @@ void GFXGLDevice::setClipRect( const RectI &inRect )
    mProjectionMatrix.setColumn(2, pt);
    
    pt.set(tx, ty, tz, 1.0f);
+
+   // HH: Clipped to [0, 1], the GUI's depth of -1 would be cut away. It draws
+   // without a depth test, so put all of it at 0.5.
+   if (GFXGLReversedDepth::isActive())
+   {
+      mProjectionMatrix.setColumn(2, Point4F(0.0f, 0.0f, 0.0f, 0.0f));
+      pt.z = 0.5f;
+   }
+
    mProjectionMatrix.setColumn(3, pt);
    
    // Translate projection matrix.

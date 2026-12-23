@@ -279,6 +279,19 @@ class SceneContainer
          const F32      searchRadius,
          const U32      searchMask);
       void initTypeSearch(const U32      searchMask);
+#ifdef TRIBESNEXT_QOL
+      /// HH: Added for Tribes 2 compatibility. Starts a search for the objects
+      /// in mask whose world box lies at least partly inside every plane (the
+      /// side where PlaneF::distToPlane is positive) and inside box, skipping
+      /// objects with collision disabled, nearest to searchPoint first. It is
+      /// the search the QoL patch's InitContainerRayBoxSearch and
+      /// InitContainerFrustumSearch run.
+      void initPlaneSearch(const Point3F& searchPoint,
+         const Box3F&   box,
+         const PlaneF*  planes,
+         const U32      planeCount,
+         const U32      searchMask);
+#endif
       SceneObject* containerSearchNextObject();
       U32  containerSearchNext();
       F32  containerSearchCurrDist();

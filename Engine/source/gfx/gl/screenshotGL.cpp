@@ -1,3 +1,4 @@
+#include "gfx/gl/gfxGLReversedDepth.h"
 #include "platform/platform.h"
 #include "gfx/gl/screenshotGL.h"
 
@@ -19,7 +20,7 @@ GBitmap* ScreenShotGL::_captureBackBuffer()
 
    GBitmap *bitmap = new GBitmap( size.x, size.y, false, GFXFormatR8G8B8 );
 
-   glReadBuffer( GL_BACK );
+   glReadBuffer( GFXGLReversedDepth::windowBuffer() );
    glPixelStorei( GL_PACK_ALIGNMENT, 1 );
    glReadPixels( 0, 0, size.x, size.y, GL_RGB, GL_UNSIGNED_BYTE, bitmap->getWritableBits() );
 

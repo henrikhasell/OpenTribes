@@ -5,6 +5,7 @@
 #include "gfx/gl/gfxGLDevice.h"
 #include "gfx/gl/gfxGLWindowTarget.h"
 #include "gfx/gl/gfxGLEnumTranslate.h"
+#include "gfx/gl/gfxGLReversedDepth.h"
 #include "gfx/gfxCardProfile.h"
 #include "gfx/gfxStringEnumTranslate.h"
 #include "windowManager/platformWindowMgr.h"
@@ -100,6 +101,7 @@ void GFXGLDevice::init(const GFXVideoMode& mode, PlatformWindow* window)
 
    loadGLCore();
    loadGLExtensions(context);
+   GFXGLReversedDepth::init();
 
    SDL_GL_SetSwapInterval(0);
 
@@ -146,6 +148,8 @@ void GFXGLWindowTarget::makeActive()
    PlatformWindowSDL* window = dynamic_cast<PlatformWindowSDL*>(getWindow());
    if (window && mContext)
       SDL_GL_MakeCurrent(window->getSDLWindow(), static_cast<SDL_GLContext>(mContext));
+
+   GFXGLReversedDepth::bindWindow(getSize());
 }
 
 bool GFXGLWindowTarget::present()
@@ -154,7 +158,9 @@ bool GFXGLWindowTarget::present()
    if (!window)
       return false;
 
+   GFXGLReversedDepth::blitToWindow(getSize());
    SDL_GL_SwapWindow(window->getSDLWindow());
+   GFXGLReversedDepth::bindWindow(getSize());
    return true;
 }
 

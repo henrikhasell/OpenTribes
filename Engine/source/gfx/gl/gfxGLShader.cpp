@@ -21,6 +21,7 @@
 //-----------------------------------------------------------------------------
 
 #include "platform/platform.h"
+#include "gfx/gl/gfxGLReversedDepth.h"
 #include "gfx/gl/gfxGLShader.h"
 
 #include "core/frameAllocator.h"
@@ -841,7 +842,8 @@ char* GFXGLShader::_handleIncludes( const Torque::Path& path, FileStream *s )
 bool GFXGLShader::_loadShaderFromStream(  GLuint shader, 
                                           const Torque::Path &path, 
                                           FileStream *s, 
-                                          const Vector<GFXShaderMacro> &macros )
+                                          const Vector<GFXShaderMacro> &macros,
+                                          bool isVertex )
 {
    Vector<char*> buffers;
    Vector<U32> lengths;
@@ -859,6 +861,13 @@ bool GFXGLShader::_loadShaderFromStream(  GLuint shader,
       lengths.push_back( define.length() );
    }
    
+   // HH: Wrap a vertex shader's main so its depth comes out reversed.
+   if ( isVertex && GFXGLReversedDepth::isActive() )
+   {
+      buffers.push_back( dStrdup( GFXGLReversedDepth::vertexPrologue() ) );
+      lengths.push_back( dStrlen( GFXGLReversedDepth::vertexPrologue() ) );
+   }
+
    // Now finally add the shader source.
    U32 shaderLen = s->getStreamSize();
    char *buffer = _handleIncludes(path, s);
@@ -867,6 +876,12 @@ bool GFXGLShader::_loadShaderFromStream(  GLuint shader,
    
    buffers.push_back(buffer);
    lengths.push_back(shaderLen);
+
+   if ( isVertex && GFXGLReversedDepth::isActive() )
+   {
+      buffers.push_back( dStrdup( GFXGLReversedDepth::vertexEpilogue() ) );
+      lengths.push_back( dStrlen( GFXGLReversedDepth::vertexEpilogue() ) );
+   }
    
    glShaderSource(shader, buffers.size(), (const GLchar**)const_cast<const char**>(buffers.address()), NULL);
 
@@ -904,7 +919,7 @@ bool GFXGLShader::initShader( const Torque::Path &file,
       return false;
    }
    
-   if ( !_loadShaderFromStream( activeShader, file, &stream, macros ) )
+   if ( !_loadShaderFromStream( activeShader, file, &stream, macros, isVertex ) )
       return false;
    
    GLint compile;
