@@ -17,6 +17,14 @@ option(TORQUE_TOOLS    "Build the in-engine world/GUI editors" ON)
 # ColladaUtils::ImportOptions and colladaUtils.h pulls in the whole COLLADA DOM.
 option(TORQUE_COLLADA  "Build in-engine COLLADA import (pulls collada_dom, pcre, tinyxml)" ON)
 option(TORQUE_TESTS    "Build the engine's in-tree unit tests" OFF)
+# TribesNext: the login, its account natives and the QoL patch's startup
+# scripts.  TRIBESNEXT_QOL adds the general natives the 2025 QoL patch lists
+# under Physics/Math and Commands, and needs TRIBESNEXT.
+option(TRIBESNEXT      "Build the TribesNext login" ON)
+include(CMakeDependentOption)
+cmake_dependent_option(TRIBESNEXT_QOL
+    "Build the natives the TribesNext QoL patch adds (Physics/Math, Commands)" ON
+    "TRIBESNEXT" OFF)
 
 set(CMAKE_CXX_STANDARD 11)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -66,7 +74,9 @@ target_compile_definitions(${TORQUE_APP_NAME} PRIVATE
     # through.  Without it the editors are compiled in but unreachable.
     $<$<BOOL:${TORQUE_TOOLS}>:TORQUE_TOOLS>
     $<$<NOT:$<BOOL:${TORQUE_TOOLS}>>:TORQUE_PLAYER>
-    $<$<BOOL:${TORQUE_COLLADA}>:TORQUE_COLLADA>)
+    $<$<BOOL:${TORQUE_COLLADA}>:TORQUE_COLLADA>
+    $<$<BOOL:${TRIBESNEXT}>:TRIBESNEXT>
+    $<$<BOOL:${TRIBESNEXT_QOL}>:TRIBESNEXT_QOL>)
 
 target_compile_options(${TORQUE_APP_NAME} PRIVATE
     -Wno-multichar
