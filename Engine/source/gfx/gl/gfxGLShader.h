@@ -85,7 +85,8 @@ protected:
    static bool _loadShaderFromStream(  GLuint shader, 
                                        const Torque::Path& path, 
                                        FileStream* s, 
-                                       const Vector<GFXShaderMacro>& macros );
+                                       const Vector<GFXShaderMacro>& macros,
+                                       bool isVertex );
 
    /// @name Internal GL handles
    /// @{

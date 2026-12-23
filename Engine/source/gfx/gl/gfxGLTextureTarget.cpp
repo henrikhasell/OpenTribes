@@ -21,6 +21,7 @@
 //-----------------------------------------------------------------------------
 
 #include "console/console.h"
+#include "gfx/gl/gfxGLReversedDepth.h"
 #include "gfx/gl/gfxGLDevice.h"
 #include "gfx/gl/gfxGLTextureTarget.h"
 #include "gfx/gl/gfxGLTextureObject.h"
@@ -201,7 +202,7 @@ void _GFXGLTextureTargetFBOImpl::applyState()
       glFramebufferTexture2DEXT(GL_FRAMEBUFFER_EXT, GL_DEPTH_ATTACHMENT_EXT, GL_TEXTURE_2D, 0, 0);
    }
    
-   glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, 0);
+   glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, GFXGLReversedDepth::windowFramebuffer());
 }
 
 void _GFXGLTextureTargetFBOImpl::makeActive()
@@ -212,8 +213,8 @@ void _GFXGLTextureTargetFBOImpl::makeActive()
 
 void _GFXGLTextureTargetFBOImpl::finish()
 {
-   glBindFramebufferEXT(GL_DRAW_FRAMEBUFFER_EXT, 0);
-   glBindFramebufferEXT(GL_READ_FRAMEBUFFER_EXT, 0);
+   glBindFramebufferEXT(GL_DRAW_FRAMEBUFFER_EXT, GFXGLReversedDepth::windowFramebuffer());
+   glBindFramebufferEXT(GL_READ_FRAMEBUFFER_EXT, GFXGLReversedDepth::windowFramebuffer());
    
    _GFXGLTargetDesc* color0 = mTarget->getTargetDesc(GFXTextureTarget::Color0);
    if(!color0 || !(color0->hasMips()))
@@ -253,8 +254,8 @@ void _GFXGLTextureTargetAUXBufferImpl::makeActive()
    // This path renders alongside the window's own depth buffer and copies the
    // result out in finish(). It used AUX0, which GL 3.1 removed and current
    // drivers report none of, so it draws to the back buffer instead.
-   glDrawBuffer(GL_BACK);
-   glReadBuffer(GL_BACK);
+   glDrawBuffer(GFXGLReversedDepth::windowBuffer());
+   glReadBuffer(GFXGLReversedDepth::windowBuffer());
 }
 
 void _GFXGLTextureTargetAUXBufferImpl::finish()
@@ -268,8 +269,8 @@ void _GFXGLTextureTargetAUXBufferImpl::finish()
    glBindTexture(color0->getBinding(), color0->getHandle());
    glCopyTexSubImage2D(color0->getBinding(), 0, 0, 0, 0, 0, color0->getWidth(), color0->getHeight());
    
-   glDrawBuffer(GL_BACK);
-   glReadBuffer(GL_BACK);
+   glDrawBuffer(GFXGLReversedDepth::windowBuffer());
+   glReadBuffer(GFXGLReversedDepth::windowBuffer());
 }
 
 // Actual GFXGLTextureTarget interface
@@ -433,8 +434,8 @@ void GFXGLTextureTarget::resolveTo(GFXTextureObject* obj)
    glBlitFramebufferEXT(0, 0, mTargets[Color0]->getWidth(), mTargets[Color0]->getHeight(),
       0, 0, glTexture->getWidth(), glTexture->getHeight(), GL_COLOR_BUFFER_BIT, GL_NEAREST);
    
-   glBindFramebufferEXT(GL_DRAW_FRAMEBUFFER_EXT, 0);
-   glBindFramebufferEXT(GL_READ_FRAMEBUFFER_EXT, 0);
+   glBindFramebufferEXT(GL_DRAW_FRAMEBUFFER_EXT, GFXGLReversedDepth::windowFramebuffer());
+   glBindFramebufferEXT(GL_READ_FRAMEBUFFER_EXT, GFXGLReversedDepth::windowFramebuffer());
    
    glDeleteFramebuffersEXT(1, &dest);
    glDeleteFramebuffersEXT(1, &src);

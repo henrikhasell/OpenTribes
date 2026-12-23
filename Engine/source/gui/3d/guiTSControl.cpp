@@ -239,6 +239,12 @@ F32 GuiTSCtrl::projectRadius( F32 dist, F32 radius ) const
 // HH: Added for Tribes 2 compatibility.
 F32 GuiTSCtrl::fovFromHorizontal( F32 horizontalFov ) const
 {
+#ifdef TRIBESNEXT_QOL
+   // The QoL patch takes the fov as the angle up the view instead
+   // (0x10042a20), so a wider view sees more to the sides and keeps its height.
+   return horizontalFov;
+#endif
+
    if ( getWidth() <= 0 || getHeight() <= 0 )
       return horizontalFov;
 
@@ -319,6 +325,12 @@ void GuiTSCtrl::onRender(Point2I offset, const RectI &updateRect)
       return;
    }
 
+#ifdef TRIBESNEXT_QOL
+   // The QoL patch draws every view from 0.05 in front of the camera
+   // (0x10042ac7), which its float depth buffer has the precision for.
+   mLastCameraQuery.nearPlane = 0.05f;
+#endif
+
    if ( mReflectPriority > 0 )
    {
       // Get the total reflection priority.
@@ -334,6 +346,13 @@ void GuiTSCtrl::onRender(Point2I offset, const RectI &updateRect)
 
    if(mForceFOV != 0)
       mLastCameraQuery.fov = mDegToRad(mForceFOV);
+
+#ifdef TRIBESNEXT_QOL
+   // The QoL patch's fov stops at 120 degrees (0x10042bb7). An ortho view's
+   // fov is its width, so it is left alone.
+   if ( !mLastCameraQuery.ortho )
+      mLastCameraQuery.fov = getMin( mLastCameraQuery.fov, mDegToRad( 120.0f ) );
+#endif
 
    if(mCameraZRot)
    {

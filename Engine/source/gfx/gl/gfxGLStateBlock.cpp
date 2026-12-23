@@ -20,6 +20,7 @@
 // IN THE SOFTWARE.
 //-----------------------------------------------------------------------------
 
+#include "gfx/gl/gfxGLReversedDepth.h"
 #include "gfx/gl/gfxGLStateBlock.h"
 #include "gfx/gl/gfxGLDevice.h"
 #include "gfx/gl/gfxGLEnumTranslate.h"
@@ -90,7 +91,7 @@ void GFXGLStateBlock::activate(const GFXGLStateBlock* oldState)
    CHECK_TOGGLE_STATE(zEnable, GL_DEPTH_TEST);
    
    if(STATE_CHANGE(zFunc))
-      glDepthFunc(GFXGLCmpFunc[mDesc.zFunc]);
+      glDepthFunc(GFXGLReversedDepth::depthFunc(GFXGLCmpFunc[mDesc.zFunc]));
    
    if(STATE_CHANGE(zBias))
    {
@@ -100,6 +101,7 @@ void GFXGLStateBlock::activate(const GFXGLStateBlock* oldState)
       } else {
          F32 bias = mDesc.zBias * 10000.0f;
          glEnable(GL_POLYGON_OFFSET_FILL);
+         bias = GFXGLReversedDepth::polygonOffset(bias);
          glPolygonOffset(bias, bias);
       } 
    }
