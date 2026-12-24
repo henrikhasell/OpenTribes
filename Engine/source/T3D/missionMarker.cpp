@@ -250,6 +250,35 @@ void WayPoint::onT2BodyRead(const T2Layout::Body &body)
       mWayPointHidden = body.wayPointHidden;
 }
 
+// HH: Added for Tribes 2 compatibility.
+/// The name, team and hidden flag, as retail's WayPoint::packUpdate sends
+/// them: on a first body, and each again when it changes.
+void WayPoint::getT2Body(T2Layout::Body *body, bool isInitial, U32 mask,
+                         NetConnection *conn) const
+{
+   Parent::getT2Body(body, isInitial, mask, conn);
+
+   if(isInitial || (mask & UpdateNameMask))
+   {
+      body->hasWayPointName = true;
+      dStrncpy(body->wayPointName, mName ? mName : "",
+               sizeof(body->wayPointName) - 1);
+      body->wayPointName[sizeof(body->wayPointName) - 1] = 0;
+   }
+
+   if(isInitial || (mask & UpdateTeamMask))
+   {
+      body->hasWayPointTeam = true;
+      body->wayPointTeam = mTeam.mTeamId;
+   }
+
+   if(isInitial || (mask & UpdateHiddenMask))
+   {
+      body->hasWayPointHidden = true;
+      body->wayPointHidden = isHidden();
+   }
+}
+
 void WayPoint::inspectPostApply()
 {
    Parent::inspectPostApply();
@@ -292,6 +321,9 @@ void WayPoint::initPersistFields()
 {
    addGroup("Misc");	
    addField("markerName", TypeCaseString, Offset(mName, WayPoint), "Unique name representing this waypoint");
+   // HH: Added for Tribes 2 compatibility. Retail names the same field "name"
+   // (WayPoint::initPersistFields, 0x66ad73), which missions set.
+   addField("name", TypeCaseString, Offset(mName, WayPoint), "The text the waypoint is marked with");
    addField("team", TypeWayPointTeam, Offset(mTeam, WayPoint), "Unique numerical ID assigned to this waypoint, or set of waypoints");
    endGroup("Misc");
    
