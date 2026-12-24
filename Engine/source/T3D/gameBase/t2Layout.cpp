@@ -3116,6 +3116,11 @@ static bool writeBodyWord(const T2DataBlockLayout *layout, S32 at, U32 *word)
       case T2FieldSourceObject:
          *word = sWriteBody.hasSourceObject ? sWriteBody.sourceObject : 0;
          return true;
+      // HH: Added for Tribes 2 compatibility. The ghost index of what a repair
+      // or ELF beam has hold of, its far end.
+      case T2FieldBeamTarget:
+         *word = sWriteBody.hasBeamTarget ? sWriteBody.beamTarget : 0;
+         return true;
       // HH: Added for Tribes 2 compatibility. The ghost index of the station a
       // station effect plays on, which the client resolves to draw its arms.
       case T2FieldStationObject:

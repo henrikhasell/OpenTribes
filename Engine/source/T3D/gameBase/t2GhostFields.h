@@ -425,9 +425,11 @@ namespace T2Protocol
       { cls, 14, OpFlag,    1, T2FieldBeamFollow    },
 
    // RepairProjectile's eleven nodes: GameBase's datablock at 10, its target
-   // at 9, then the source and the slot the beam leaves by. Node 7 carries
-   // the object being held, but only for a slot other than zero, and the
-   // repair gun is in zero -- so nothing here can say what it is.
+   // at 9, then RepairProjectile::packUpdate's (0x006453f0): a flag for the
+   // initial body at 2, a flag at 4 set when the connection has ghosted both
+   // ends, then the source, the slot the beam leaves by and the object being
+   // held, whatever the slot.
+      { "RepairProjectile",  2, OpFlag,    1, T2FieldBeamInitial  },
       { "RepairProjectile",  9, OpReadBr,  9, T2FieldTarget       },
       { "RepairProjectile",  5, OpInt,    11, T2FieldSourceObject },
       { "RepairProjectile",  6, OpSelect,  3, T2FieldSourceSlot   },
