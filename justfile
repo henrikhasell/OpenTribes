@@ -25,6 +25,11 @@ dedicated telnet_port="2325":
     PYTHONPATH="{{justfile_directory()}}/scripts" \
     python -m launch --telnet-port "{{telnet_port}}" --dedicated opentribes
 
+# Retail and OpenTribes dedicated servers on Firestorm, each with a retail client: up, status, down.
+[positional-arguments]
+harness *args:
+    python3 "{{justfile_directory()}}/scripts/harness.py" "$@"
+
 [positional-arguments]
 telnet telnet_port *commands:
     PYTHONPATH="{{justfile_directory()}}/scripts" \
