@@ -183,6 +183,7 @@ def configure(inst: Instance, gamedata: Path, args, opentribes_bin: Path) -> Non
             f'$pref::Player0 = "{inst.player}\\tHuman Male\\tswolf\\tMale1";',
             "$pref::Player::Count = 1;",
             '$pref::Player::Current = "0";',
+            "$pref::Audio::musicEnabled = 0;",
             "$pref::Video::fullScreen = 0;",
             '$pref::Video::resolution = "800 600 32";',
             '$pref::SkipIntro = "1";',
