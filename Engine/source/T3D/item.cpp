@@ -54,9 +54,14 @@ static S32 sMaxWarpTicks = 3;           // Max warp duration in ticks
 // HH: Modified for Tribes 2 compatibility.
 F32 &Item::mGravity = gWorldGravity;
 
+// HH: Modified for Tribes 2 compatibility.
+// Retail's Item::updatePos (0x00604a60) collides with force fields too, and
+// never asks a field whether it is permeable, so an item bounces off a closed
+// field whatever its team (masks set at 0x00604c81).
 const U32 sClientCollisionMask = (TerrainObjectType     |
                                   InteriorObjectType    |  StaticShapeObjectType |
-                                  VehicleObjectType     |  PlayerObjectType);
+                                  VehicleObjectType     |  PlayerObjectType      |
+                                  ForceFieldObjectType);
 
 const U32 sServerCollisionMask = (sClientCollisionMask);
 
