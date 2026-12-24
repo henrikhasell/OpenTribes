@@ -1417,8 +1417,13 @@ void ProjectileT2::explode()
 
    // The explosion goes to the ghosts in a body of its own. Without it a
    // client flies on with its own copy past the point the server stopped it.
+   // A server's goes off a centimetre out of what stopped it (0x0062dc9f), so
+   // the splash's sight lines do not start inside that surface.
    if(isServerObject())
+   {
+      mPosition += mImpactNormal * 0.01f;
       setMaskBits(ExplodeMask);
+   }
 
    // HH: Added for Tribes 2 compatibility. The damage is the script's, and a
    // server is the only end that deals it: ProjectileData::onExplode calls
