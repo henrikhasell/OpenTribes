@@ -2358,9 +2358,12 @@ static bool planTakesSet(S32 at)
    // A projectile's body names every flag it sends, and a flag it does not
    // name clears. The defaults below are the datablock write's table, which
    // a ghost walk inherits from whichever layout that write last resolved, so
-   // a flight could take an impact arm by accident.
+   // a flight could take an impact arm by accident. An item flies too, and
+   // its gates still open on the shape parts it carries (its damage and
+   // threads), as a mine's deploy thread and its blast need.
    if(writingFlight())
-      return false;
+      return Plan::bodyGate((const T2DataBlockLayout *)sFieldsLayout, at,
+                            &set) && set;
 
    // A body that carries a shield is planned from its gates alone, as a flight
    // is: the plan is the last datablock write's, which does not name a ghost's
