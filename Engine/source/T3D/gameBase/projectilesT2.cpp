@@ -3368,9 +3368,12 @@ protected:
 public:
    RepairProjectileT2();
 
+   static void initPersistFields();
    bool onAdd();
    void onRemove();
    bool onNewDataBlock(GameBaseData *dptr, bool reload);
+   void getT2Body(T2Layout::Body *body, bool isInitial, U32 mask,
+                  NetConnection *conn) const;
    void onT2BodyRead(const T2Layout::Body &body);
    virtual void advanceTime(F32 dt);
    void prepRenderImage(SceneRenderState *state);
@@ -3405,6 +3408,60 @@ RepairProjectileT2::RepairProjectileT2()
       mBlur[i].life  = 0.0f;
       mBlur[i].alpha = 0.0f;
    }
+}
+
+// HH: Added for Tribes 2 compatibility. A server's scripts make a repair beam
+// with `new RepairProjectile() { dataBlock = DefaultRepairBeam;
+// initialDirection = ...; initialPosition = ...; sourceObject = %player;
+// sourceSlot = $WeaponSlot; targetObject = %player.repairing; }`
+// (repairpack.cs). Without these the beam had no ends to send, and no client
+// drew it. Its start and aim are left out: a client places both ends from
+// the objects every frame.
+void RepairProjectileT2::initPersistFields()
+{
+   Parent::initPersistFields();
+
+   addField("sourceObject", TYPEID< S32 >(),
+      Offset(mSourceObject, RepairProjectileT2),
+      "What the beam leaves from.");
+   addField("sourceSlot",   TYPEID< S32 >(),
+      Offset(mSourceSlot, RepairProjectileT2),
+      "The image slot on the source the beam leaves by.");
+   addField("targetObject", TYPEID< S32 >(),
+      Offset(mTargetObject, RepairProjectileT2),
+      "What the beam has hold of.");
+}
+
+// HH: Added for Tribes 2 compatibility. RepairProjectile::packUpdate
+// (0x006453f0): an initial body names the source, its slot and the target by
+// their ghost indices, and only when the connection has ghosted both;
+// otherwise it says neither and the client draws nothing.
+void RepairProjectileT2::getT2Body(T2Layout::Body *body, bool isInitial,
+                                   U32 mask, NetConnection *conn) const
+{
+   Parent::getT2Body(body, isInitial, mask, conn);
+
+   body->hasRotation = false;
+   body->hasScale = false;
+
+   if(!isInitial)
+      return;
+
+   body->beamInitial = true;
+
+   const S32 source = launchSourceGhost(mSourceObject, conn);
+   const S32 target = launchSourceGhost(mTargetObject, conn);
+   if(source < 0 || target < 0)
+      return;
+
+      // The flag in front of the source is the one a flight's source sits
+      // behind, which goes out only with a flight's words.
+   body->flightWords = true;
+   body->hasSourceObject = true;
+   body->sourceObject = U32(source);
+   body->sourceSlot = getMin(mSourceSlot, U32(ShapeBase::MaxMountedImages - 1));
+   body->hasBeamTarget = true;
+   body->beamTarget = U32(target);
 }
 
 bool RepairProjectileT2::onAdd()
