@@ -14,6 +14,7 @@
 #include "scene/sceneManager.h"
 #include "scene/sceneRenderState.h"
 #include "T3D/gameBase/t2Layout.h"
+#include "T3D/gameBase/targetManagerT2.h"
 #include "T3D/gameBase/targetsT2.h"
 #include "T3D/objectTypes.h"
 #include "T3D/player.h"
@@ -405,17 +406,31 @@ void ForceFieldBare::close()
    setMaskBits(StateMask);
 }
 
+/// GameBase::getSensorGroup (0x005e3490): the group of the target the object
+/// holds, or 0 for none. A server object holds one of the server's targets,
+/// and a ghost one of the targets the server sent its client.
+static U32 sensorGroupOf(const GameBase *obj, S32 clientTarget)
+{
+   if(obj->isServerObject())
+   {
+      const S32 target = obj->getTarget();
+      return target == -1 ? 0
+                          : TargetManagerT2::server()->getTarget(target).sensorGroup;
+   }
+   return T2Targets::sensorGroup(clientTarget);
+}
+
 U32 ForceFieldBare::getSensorGroup() const
 {
-   return T2Targets::sensorGroup(mT2Target);
+   return sensorGroupOf(this, mT2Target);
 }
 
 static U32 sensorGroupOf(SceneObject *obj)
 {
-   if(Player *player = dynamic_cast<Player *>(obj))
-      return T2Targets::sensorGroup(player->getT2Target());
    if(ForceFieldBare *field = dynamic_cast<ForceFieldBare *>(obj))
       return field->getSensorGroup();
+   if(GameBase *gameBase = dynamic_cast<GameBase *>(obj))
+      return sensorGroupOf(gameBase, gameBase->getT2Target());
    return 0;
 }
 
