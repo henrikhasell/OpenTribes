@@ -2252,6 +2252,24 @@ void ShapeBase::getT2Body(T2Layout::Body *body, bool isInitial, U32 mask,
                            ? mClampF(mEnergy / maxEnergy, 0.0f, 1.0f) : 0.0f;
    }
 
+   // The cloak block, as retail's packUpdate writes it (0x5eeeb2): whether
+   // the shape is cloaked, then a fade once its delay is up (its direction
+   // and length), or else whether the shape shows at all. A first body that
+   // would only say "uncloaked and shown" leaves it out, which a ghost reads
+   // the same way.
+   const bool cloakDefault = !mCloaked && !mFading && mFadeVal == 1.0f;
+   if (isInitial ? !cloakDefault : (mask & CloakMask) != 0)
+   {
+      body->hasCloaked = true;
+      body->cloaked = mCloaked;
+      body->cloakControlled = getControllingClient() != NULL;
+      body->hasFade = true;
+      body->fading = mFading && mFadeElapsedTime >= mFadeDelay;
+      body->fadeOut = mFadeOut;
+      body->fadeTime = mFadeTime;
+      body->fadeVisible = mFadeVal == 1.0f;
+   }
+
    const U32 imageSlots = getMin((U32)MaxMountedImages, (U32)T2Layout::MaxImages);
    if (isInitial || (mask & ImageMask))
    {

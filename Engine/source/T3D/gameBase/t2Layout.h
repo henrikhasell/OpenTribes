@@ -156,6 +156,7 @@ namespace T2Layout
       bool    zoneActive;
       bool    hasCloaked;
       bool    cloaked;
+      bool    cloakControlled;      ///< some client controls the shape
       bool    hasFade;
       bool    fading;
       bool    fadeVisible;

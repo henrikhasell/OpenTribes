@@ -1887,8 +1887,11 @@ static bool isBodyMask(const T2DataBlockLayout *layout, S32 at)
 
    // The look block has no flag of its own that a body could set; its head
    // pitch is the first word under it, sent whenever the body carries a head.
+   // The cloak block's first flag is whether the shape is cloaked, which a
+   // body carries along with the fade behind it.
    const T2GhostFieldRow *row = fieldAt(layout, at);
-   return row && row->field == T2FieldHeadPitch;
+   return row && (row->field == T2FieldHeadPitch ||
+                  row->field == T2FieldCloaked);
 }
 
 /// Whether a body carries the part a node is, for the gate in front of it.
@@ -2337,6 +2340,7 @@ static bool writeStateFlag(S32 at, bool *set)
 
 static bool writingFlight();
 static bool writingShield();
+static bool writingCloak();
 
 /// Whether a flag goes out set: the value the body keeps there if it keeps
 /// one, or whether the run behind it holds anything published.
@@ -2368,7 +2372,10 @@ static bool planTakesSet(S32 at)
    // A body that carries a shield is planned from its gates alone, as a flight
    // is: the plan is the last datablock write's, which does not name a ghost's
    // nodes, and it would set a flag on the way to the shield's block.
-   const S16 field = writingShield() ? S16(-1) : Plan::fieldAt(at);
+   // A cloak's block shares its outer gate with the shield's (Player's node
+   // 64), so a body that carries one is planned the same way.
+   const S16 field = writingShield() || writingCloak() ? S16(-1)
+                                                       : Plan::fieldAt(at);
    if(field >= 0)
       return sDbHas[field] && writeWord(at) != 0;
 
@@ -2405,6 +2412,13 @@ static bool writingFlight()
 static bool writingShield()
 {
    return sGhostWalk && sWriteBody.hasShield;
+}
+
+/// HH: Added for Tribes 2 compatibility. Whether the ghost being written
+/// carries its cloak block, which is planned from its gates as a shield is.
+static bool writingCloak()
+{
+   return sGhostWalk && sWriteBody.hasCloaked;
 }
 
 /// The words a multi-word field still owes, in the order the body carries
@@ -2684,6 +2698,11 @@ static bool bodyPartCarried(const T2DataBlockLayout *layout, S32 at,
       *carried = sWriteBody.hasHead;
       return true;
    }
+   if(row && row->field == T2FieldCloaked)
+   {
+      *carried = sWriteBody.hasCloaked;
+      return true;
+   }
    return writeBodyFlag(layout, at, carried);
 }
 
@@ -2870,6 +2889,24 @@ static bool writeBodyFlag(const T2DataBlockLayout *layout, S32 at, bool *set)
       // HH: Added for Tribes 2 compatibility. Whether a waypoint is hidden.
       case T2FieldWayPointHidden:
          *set = sWriteBody.hasWayPointHidden && sWriteBody.wayPointHidden;
+         return true;
+      // HH: Added for Tribes 2 compatibility. The cloak block: whether the
+      // shape is cloaked, then whether a fade is running, and either whether
+      // the shape shows at all or which way the fade goes.
+      case T2FieldCloaked:
+         *set = sWriteBody.hasCloaked && sWriteBody.cloaked;
+         return true;
+      case T2FieldCloakControlled:
+         *set = sWriteBody.hasCloaked && sWriteBody.cloakControlled;
+         return true;
+      case T2FieldFading:
+         *set = sWriteBody.hasFade && sWriteBody.fading;
+         return true;
+      case T2FieldFadeVisible:
+         *set = sWriteBody.hasFade && sWriteBody.fadeVisible;
+         return true;
+      case T2FieldFadeOut:
+         *set = sWriteBody.hasFade && sWriteBody.fadeOut;
          return true;
       default:                                                            return false;
    }
@@ -3126,6 +3163,12 @@ static bool writeBodyWord(const T2DataBlockLayout *layout, S32 at, U32 *word)
          if(!sWriteBody.hasWayPointTeam)
             return false;
          *word = U32(sWriteBody.wayPointTeam);
+         return true;
+      // HH: Added for Tribes 2 compatibility. A fade's length, a raw float.
+      case T2FieldFadeTime:
+         if(!sWriteBody.hasFade)
+            return false;
+         *word = floatWord(sWriteBody.fadeTime);
          return true;
       default:                                                     return false;
    }
@@ -5205,6 +5248,7 @@ static bool matchCloak(const T2DataBlockLayout *layout, S32 top, S16 *nodes)
    nodes[2] = S16(fading->a);
    nodes[3] = S16(fading->b);
    nodes[4] = S16(out->a);
+   nodes[5] = S16(cloaked->a);
    return true;
 }
 
@@ -5217,13 +5261,13 @@ static const T2CloakRows *resolveCloak(const T2DataBlockLayout *layout)
    T2CloakRows *map = new T2CloakRows;
    map->layout = layout;
 
-   static const T2GhostField sFields[5] =
+   static const T2GhostField sFields[6] =
    {
       T2FieldCloaked, T2FieldFading, T2FieldFadeVisible, T2FieldFadeOut,
-      T2FieldFadeTime,
+      T2FieldFadeTime, T2FieldCloakControlled,
    };
 
-   S16 nodes[5];
+   S16 nodes[6];
    U32 blocks = 0;
    for(U32 i = 0; i < layout->count; i++)
    {
@@ -5232,7 +5276,7 @@ static const T2CloakRows *resolveCloak(const T2DataBlockLayout *layout)
       if(!matchCloak(layout, S32(i), nodes) || blocks++)
          continue;
 
-      for(U32 f = 0; f < 5; f++)
+      for(U32 f = 0; f < 6; f++)
       {
          const T2DataNode &n = layout->nodes[nodes[f]];
          T2GhostFieldRow row = { layout->name, nodes[f], n.op, n.bits,
@@ -5529,6 +5573,7 @@ void clearBody(Body *body)
    body->zoneActive = false;
    body->hasCloaked = false;
    body->cloaked = false;
+   body->cloakControlled = false;
    body->hasFade = false;
    body->fading = false;
    body->fadeVisible = false;
