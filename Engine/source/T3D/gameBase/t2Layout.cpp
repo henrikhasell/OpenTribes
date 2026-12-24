@@ -2864,6 +2864,10 @@ static bool writeBodyFlag(const T2DataBlockLayout *layout, S32 at, bool *set)
       case T2FieldShapeBaseHere:      *set = true;                        return true;
       // Nothing the class sends sits behind this flag, so it goes out clear.
       case T2FieldUnnamedBlock:       *set = false;                       return true;
+      // HH: Added for Tribes 2 compatibility. Whether a waypoint is hidden.
+      case T2FieldWayPointHidden:
+         *set = sWriteBody.hasWayPointHidden && sWriteBody.wayPointHidden;
+         return true;
       default:                                                            return false;
    }
 }
@@ -3113,6 +3117,13 @@ static bool writeBodyWord(const T2DataBlockLayout *layout, S32 at, U32 *word)
             return false;
          *word = t2FloatWord(sWriteBody.beamEnergy, n.bits);
          return true;
+      // HH: Added for Tribes 2 compatibility. A waypoint's team, which the
+      // client colours its marker by.
+      case T2FieldWayPointTeam:
+         if(!sWriteBody.hasWayPointTeam)
+            return false;
+         *word = U32(sWriteBody.wayPointTeam);
+         return true;
       default:                                                     return false;
    }
 }
@@ -3264,6 +3275,18 @@ static bool ghostFlagAt(S32 at, bool *set)
             case T2FieldStationObject:
                *set = sWriteBody.hasStationObject;
                return true;
+            // HH: Added for Tribes 2 compatibility. A waypoint's name, team
+            // and hidden flag each sit behind a flag of their own, set when
+            // the body carries them.
+            case T2FieldWayPointName:
+               *set = sWriteBody.hasWayPointName;
+               return true;
+            case T2FieldWayPointTeam:
+               *set = sWriteBody.hasWayPointTeam;
+               return true;
+            case T2FieldWayPointHidden:
+               *set = sWriteBody.hasWayPointHidden;
+               return true;
             // An item's tail (rotate, then static, then scale) sits behind this
             // flag. Without this arm a flight clears it, which drops the static
             // flag too, and a placed item never reads as static on the client.
@@ -3313,6 +3336,14 @@ static const char *writeText(S32 at)
    if(sGhostWalk && layout && imageAt(layout, at, &slot, &part) &&
       part == T2ImageSkinName)
       return sWriteBody.images[slot].skinName.c_str();
+
+   // HH: Added for Tribes 2 compatibility. A waypoint's name.
+   if(sGhostWalk && layout && sWriteBody.hasWayPointName)
+   {
+      const T2GhostFieldRow *row = fieldAt(layout, at);
+      if(row && row->field == T2FieldWayPointName)
+         return sWriteBody.wayPointName;
+   }
 
    // A string of a body whose reader takes them in the order they came.
    if(sWriteBodyStringsTaken < U32(sWriteBodyStrings.size()))
