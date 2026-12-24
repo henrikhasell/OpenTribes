@@ -66,8 +66,10 @@ def kill_game(proc: subprocess.Popen) -> None:
         os.killpg(proc.pid, signal.SIGKILL)
     except ProcessLookupError:
         pass
-    subprocess.run("pkill -9 -x Tribes2.exe", shell=True)
-    subprocess.run("wineserver -k", shell=True)
+    # Only this game's own Wine prefix: other games (harness slots) may share
+    # the default one.
+    if os.environ.get("WINEPREFIX"):
+        subprocess.run("wineserver -k", shell=True)
 
 
 def run_supervised(args: list[str]) -> int:

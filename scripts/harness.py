@@ -20,6 +20,10 @@ under --root on first use. Player names are cut to 16 characters by the game
     python3 scripts/harness.py up --only retail
     python3 scripts/harness.py status
     python3 scripts/harness.py down [--only opentribes]
+
+--slot N runs a separate copy beside slot 0: ports moved up by 10*N, its own
+root (~/.cache/opentribes-harness-N) and a Wine prefix for each client. --bin
+picks the OpenTribes binary, e.g. a saved "before" build.
 """
 import argparse
 import os
@@ -283,7 +287,7 @@ def up(args) -> None:
     pairs = ("retail", "opentribes") if args.only is None else (args.only,)
     chosen = [i for i in INSTANCES if i.pair in pairs]
 
-    opentribes_bin = REPO / "build" / args.config / "game" / "OpenTribes"
+    opentribes_bin = args.bin or REPO / "build" / args.config / "game" / "OpenTribes"
     if "opentribes" in pairs and not opentribes_bin.is_file():
         sys.exit(f"no OpenTribes binary at {opentribes_bin}; build it first")
     for path in (args.vanilla, *args.vl2):
@@ -339,7 +343,10 @@ def main() -> None:
     parser.add_argument("action", nargs="?", default="up", choices=["up", "down", "status"])
     parser.add_argument("--only", choices=["retail", "opentribes"], help="start one pair")
     parser.add_argument("--config", default="debug", help="OpenTribes build directory under build/")
-    parser.add_argument("--root", type=Path, default=DEFAULT_ROOT)
+    parser.add_argument("--slot", type=int, default=0,
+                        help="run beside other copies: ports +10*N, own root and Wine prefixes")
+    parser.add_argument("--root", type=Path, help="default ~/.cache/opentribes-harness[-N]")
+    parser.add_argument("--bin", type=Path, help="OpenTribes binary (default build/<config>/game/OpenTribes)")
     parser.add_argument("--vanilla", type=Path, default=DEFAULT_VANILLA,
                         help="vanilla GameData without the QoL patch")
     parser.add_argument("--vl2", type=Path, action="append", default=[],
@@ -347,6 +354,15 @@ def main() -> None:
     parser.add_argument("--mission", default="Firestorm")
     parser.add_argument("--mission-type", default="CTF")
     args = parser.parse_args()
+    if args.root is None:
+        args.root = DEFAULT_ROOT if args.slot == 0 else Path(f"{DEFAULT_ROOT}-{args.slot}")
+    for inst in INSTANCES:
+        inst.telnet += 10 * args.slot
+        if inst.game_port:
+            inst.game_port += 10 * args.slot
+        if args.slot and not inst.server:
+            # Slot 0's first client already holds the default prefix.
+            inst.own_prefix = True
 
     names = None if args.only is None else {i.name for i in INSTANCES if i.pair == args.only}
     if args.action == "down":
