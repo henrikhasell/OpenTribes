@@ -133,6 +133,8 @@ namespace T2Protocol
                                     ///< body, which every such body carries
       T2FieldUnnamedBlock,          ///< a flag over a block the class never
                                     ///< names, which therefore goes out clear
+      T2FieldCloakControlled,       ///< the cloak block's flag for a shape
+                                    ///< some client controls
    };
 
    inline U32 t2FieldWords(U32 field)
@@ -203,6 +205,7 @@ namespace T2Protocol
    // flag 63 for the block, then whether it is cloaked (0x005ef937), then the
    // controlled flag and the fade.
       { "Player", 62, OpFlag,  1,  T2FieldCloaked           },
+      { "Player", 61, OpFlag,  1,  T2FieldCloakControlled   },
    // After the controlled flag at 61, the fade (0x005ef9b6): whether one has
    // begun; if not, whether the shape shows at all; if so, whether it goes
    // out and over how long.
