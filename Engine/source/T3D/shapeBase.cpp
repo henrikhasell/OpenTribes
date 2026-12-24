@@ -4653,6 +4653,17 @@ DefineEngineMethod( ShapeBase, setHidden, void, ( bool show ),,
    object->setHidden( show );
 }
 
+// HH: Added for Tribes 2 compatibility. Retail's scripts hide a shape with
+// hide(bool): cleanNonType hides the objects of other mission types, and CTF
+// hides a flag while it is carried. Retail's hide (0x5f0b70) calls the virtual
+// setHidden with its argument.
+DefineEngineMethod( ShapeBase, hide, void, ( bool hide ),,
+   "@brief Hide or show this shape, as setHidden does.\n\n"
+   "@param hide True to hide the shape, false to show it again\n\n" )
+{
+   object->setHidden( hide );
+}
+
 DefineEngineMethod( ShapeBase, isHidden, bool, (),,
    "Check if the object is hidden.\n"
    "@return true if the object is hidden, false if visible.\n\n" )
