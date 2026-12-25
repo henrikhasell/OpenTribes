@@ -1135,6 +1135,10 @@ protected:
    // 0x005f1d50, ShapeBase+0x82c): only sensors that detect passive jamming,
    // cloaking or active jamming can see the shape.
    bool mPassiveJammed;
+   // HH: Added for Tribes 2 compatibility. Set by setJammerFX (retail
+   // 0x005f2620, ShapeBase+0x774) and cleared by the next body that carries
+   // it (0x005eefae).
+   mutable bool mJammerFXPending;
 //   TextureHandle mCloakTexture;
    /// @}
 
@@ -1654,6 +1658,7 @@ public:
 
    /// Returns true if object is cloaked
    void setPassiveJammed(bool jammed) { mPassiveJammed = jammed; }
+   void setJammerFX() { mJammerFXPending = true; setMaskBits(ShieldMask); }
    bool isPassiveJammed() const;
    bool getCloakedState();
 

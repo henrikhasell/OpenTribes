@@ -842,6 +842,9 @@ enum T2ShieldPart
    T2ShieldTheta,
    T2ShieldEnergy,
    T2ShieldFlag,                    ///< set when a shield turned a hit away
+   // HH: Added for Tribes 2 compatibility.
+   T2ShieldJammer,                  ///< picks the jammer's arm over the flash
+   T2ShieldJammerOn,                ///< the jammer arm's one flag
 
    T2ShieldParts
 };
@@ -901,6 +904,8 @@ static bool matchShield(const T2DataBlockLayout *layout, S32 top, S16 *parts)
       }
    }
    parts[T2ShieldFlag]   = outer;
+   parts[T2ShieldJammer] = S16(top);
+   parts[T2ShieldJammerOn] = S16(pick->b);
    parts[T2ShieldNormal] = S16(pick->a);
    parts[T2ShieldTheta]  = theta;
    parts[T2ShieldEnergy] = theta >= 0 ? S16(nodeAt(layout, theta)->a)
@@ -2411,7 +2416,7 @@ static bool writingFlight()
 /// from its gates alone (see planTakesSet).
 static bool writingShield()
 {
-   return sGhostWalk && sWriteBody.hasShield;
+   return sGhostWalk && (sWriteBody.hasShield || sWriteBody.hasJammerFX);
 }
 
 /// HH: Added for Tribes 2 compatibility. Whether the ghost being written
@@ -2804,11 +2809,30 @@ static bool writeBodyFlag(const T2DataBlockLayout *layout, S32 at, bool *set)
    }
 
    // The shield's flag goes out on the body of a hit it turned away.
+   // HH: Modified for Tribes 2 compatibility. ShapeBase::packUpdate
+   // (0x005eef7e) sends the same block, under the same mask, for setJammerFX
+   // (0x005f2620): the flag after it picks the jammer's arm, whose one flag is
+   // the server's jammer effect state (ShapeBase+0x740, +0x2c). Nothing on a
+   // retail server ever sets that state (only the client's unpack does,
+   // 0x005efb60), so it goes out clear, and a client stops the effect.
    U32 shieldPart;
-   if(shieldAt(layout, at, &shieldPart) && shieldPart == T2ShieldFlag)
+   if(shieldAt(layout, at, &shieldPart))
    {
-      *set = sWriteBody.hasShield;
-      return true;
+      if(shieldPart == T2ShieldFlag)
+      {
+         *set = sWriteBody.hasShield || sWriteBody.hasJammerFX;
+         return true;
+      }
+      if(shieldPart == T2ShieldJammer)
+      {
+         *set = sWriteBody.hasJammerFX;
+         return true;
+      }
+      if(shieldPart == T2ShieldJammerOn)
+      {
+         *set = false;
+         return true;
+      }
    }
 
    // The damage block goes out when the body has damage to send, and its
@@ -3000,7 +3024,8 @@ static bool writeBodyWord(const T2DataBlockLayout *layout, S32 at, U32 *word)
    // The shield's words, in the order the reader takes them: the normal, then
    // the energy left. They go out only on a body that carries a shield.
    U32 shieldPart;
-   if(shieldAt(layout, at, &shieldPart) && shieldPart != T2ShieldFlag)
+   if(shieldAt(layout, at, &shieldPart) && shieldPart != T2ShieldFlag &&
+      shieldPart != T2ShieldJammer && shieldPart != T2ShieldJammerOn)
    {
       if(!sWriteBody.hasShield)
          return false;
@@ -5525,6 +5550,7 @@ void clearBody(Body *body)
    body->blowApart = false;
    body->hasDamageDir = false;
    body->hasShield = false;
+   body->hasJammerFX = false;
    body->shieldNormal.set(0.0f, 0.0f, 1.0f);
    body->shieldEnergy = 0.0f;
    body->hasExplodePoint = false;

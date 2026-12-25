@@ -1240,6 +1240,7 @@ ShapeBase::ShapeBase()
    mLastRenderDistance( 0.0f ),
    mCloaked( false ),
    mPassiveJammed( false ),
+   mJammerFXPending( false ),
    mCloakLevel( 0.0f ),
    mDamageFlash( 0.0f ),
    mWhiteOut( 0.0f ),
@@ -2243,9 +2244,18 @@ void ShapeBase::getT2Body(T2Layout::Body *body, bool isInitial, U32 mask,
       body->damageDir = damageDir;
    }
 
+   // HH: Added for Tribes 2 compatibility. setJammerFX's mark goes out on the
+   // next body under the shield's mask, in place of a flash, and is cleared
+   // there, so only the first connection written gets it (0x005eef9c).
+   if (!isInitial && (mask & ShieldMask) && mJammerFXPending)
+   {
+      body->hasJammerFX = true;
+      mJammerFXPending = false;
+   }
+
    // The flash goes out once, on the body after the shield turned a hit away.
    // The energy is the share left, which the ghost reads as its strength.
-   if (mDataBlock && !isInitial && (mask & ShieldMask))
+   if (mDataBlock && !isInitial && (mask & ShieldMask) && !body->hasJammerFX)
    {
       const F32 maxEnergy = mDataBlock->maxEnergy;
       body->hasShield = true;
@@ -5655,6 +5665,17 @@ DefineEngineMethod( ShapeBase, canCloak, const char*, (),,
 // HH: Added for Tribes 2 compatibility. ShapeBase::setPassiveJammed
 // (0x005f1d50): on the server, whether the shape is passively jammed, which
 // cloakingpack.cs sets while the pack is worn.
+// HH: Added for Tribes 2 compatibility. ShapeBase::setJammerFX (0x005f2620)
+// takes a bool but never reads it: it marks the shape (ShapeBase+0x774) and
+// its shield mask (0x80), and the next body carries the jammer's arm of the
+// shield block. sensorjammerpack.cs calls it when the pack goes on and off.
+DefineEngineMethod( ShapeBase, setJammerFX, void, ( bool on ),,
+   "@brief Mark the jammer effect for the next update.\n\n")
+{
+   TORQUE_UNUSED(on);
+   object->setJammerFX();
+}
+
 DefineEngineMethod( ShapeBase, setPassiveJammed, void, ( bool jammed ),,
    "@brief Set whether the object is passively jammed.\n\n")
 {

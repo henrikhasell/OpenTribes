@@ -406,17 +406,16 @@ static Point3F sensorCentre(GameBase *obj)
 ///  - a jammer of its own group actively jams it; another group's jammer
 ///    jams it, and actively jams it unless jamsOnlyGroup (0x00672a5b).
 /// A jammed shape that is cloaked is told to uncloak (0x00672bf7).
-void TargetManagerT2::updateJamming()
+void TargetManagerT2::updateJamming(S32 t)
 {
    const U32 losMask = TerrainObjectType | InteriorObjectType |
                        ShapeBaseObjectType;
 
-   for(S32 t = 0; t < MaxTargets; t++)
    {
       Target &target = mTargets[t];
       target.jamFlags = 0;
       if(!target.allocated || !target.object)
-         continue;
+         return;
 
       GameBase *targetObj = target.object;
       const Point3F at = sensorCentre(targetObj);
@@ -533,25 +532,55 @@ static U32 kindsThatSee(const TargetManagerT2::Target &target)
    return SenseActive | SenseCloaked | SensePassive | SensePlain;
 }
 
+// HH: Added for Tribes 2 compatibility. Retail runs its sensor pass once a
+// tick, before the objects tick (0x006023aa, in the server process list's
+// advance), and each pass covers only part of the targets (0x00671ef0): it
+// goes on from the target after the last one it reached, and stops once it
+// has done allocated / 32 + 1 targets that have objects, or has been round
+// all of them. Each target is so refreshed about once every 32 ticks.
 void TargetManagerT2::updateSensors()
 {
-   updateJamming();
+   const U32 allocated = MaxTargets - freeCount();
+   const U32 perPass = (allocated >> 5) + 1;
+   const U32 start = mBlock[BlockCursor];
+   U32 last = start;
+   U32 done = 0;
+   for(U32 i = start + 1; i - start < U32(MaxTargets) && done < perPass; i++)
+   {
+      const S32 t = S32(i & (MaxTargets - 1));
+      if(!mTargets[t].allocated || !mTargets[t].object)
+         continue;
 
-   // HH: Added for Tribes 2 compatibility. A target is sensed by a group when an
-   // allocated target of that group carries a SensorData which reaches it:
-   // within detectRadius, moving fast enough, inside the field of view when the
-   // sensor only sees there, and with a clear line of sight when it uses one.
-   // Friends are not sensed. The line of sight is the turret's (LOSMask), and
-   // the two targets' own collision is off for it, as the turret's is.
-   const U32 losMask = TerrainObjectType | InteriorObjectType | VehicleObjectType;
+      updateJamming(t);
+      updateSensing(t);
+      last = i;
+      done++;
+   }
+   mBlock[BlockCursor] = last;
+}
 
-   for(S32 t = 0; t < MaxTargets; t++)
-      mTargets[t].sensedMask = 0;
+// HH: Added for Tribes 2 compatibility. Which sensor groups sense one target.
+// A target is sensed by a group when an allocated target of that group
+// carries a SensorData which reaches it: within detectRadius, moving fast
+// enough, inside the field of view when the sensor only sees there, and with
+// a clear line of sight when it uses one. Friends are not sensed. The line of
+// sight is retail's (0x00672804): terrain, interiors and shapes stop it, and
+// the two targets and the target's mount are left out of it. Both ends are
+// measured from where the sensor pass measures them (sensorCentre).
+void TargetManagerT2::updateSensing(S32 t)
+{
+   const U32 losMask = TerrainObjectType | InteriorObjectType |
+                       ShapeBaseObjectType;
+
+   Target &target = mTargets[t];
+   target.sensedMask = 0;
+   if(!target.allocated || !target.object)
+      return;
 
    for(S32 o = 0; o < MaxTargets; o++)
    {
       const Target &observer = mTargets[o];
-      if(!observer.allocated || !observer.object ||
+      if(o == t || !observer.allocated || !observer.object ||
          observer.sensorGroup <= 0 || observer.sensorGroup >= SensorGroups)
          continue;
 
@@ -561,56 +590,56 @@ void TargetManagerT2::updateSensors()
          continue;
 
       const U32 bit = 1u << observer.sensorGroup;
-      const Point3F eye = observer.object->getWorldBox().getCenter();
+      if(target.sensorGroup == observer.sensorGroup ||
+         (target.friendlyMask & bit) || (target.sensedMask & bit))
+         continue;
+
+      const Point3F eye = sensorCentre(observer.object);
       MatrixF xf = observer.object->getTransform();
       Point3F forward;
       xf.getColumn(1, &forward);
 
-      for(S32 t = 0; t < MaxTargets; t++)
+      const Point3F at = sensorCentre(target.object);
+      const Point3F delta = at - eye;
+      const F32 dist = delta.len();
+      if(dist > sensor->detectRadius)
+         continue;
+      if(target.object->getVelocity().len() < sensor->detectMinVelocity)
+         continue;
+
+      if(sensor->detectsFOVOnly && dist > 0.0f)
       {
-         Target &target = mTargets[t];
-         if(t == o || !target.allocated || !target.object)
+         const F32 cosHalf = mCos(mDegToRad(sensor->detectFOV * 0.5f));
+         if(mDot(forward, delta) / dist < cosHalf)
             continue;
-         if(target.sensorGroup == observer.sensorGroup ||
-            (target.friendlyMask & bit) || (target.sensedMask & bit))
-            continue;
-
-         const Point3F at = target.object->getWorldBox().getCenter();
-         const Point3F delta = at - eye;
-         const F32 dist = delta.len();
-         if(dist > sensor->detectRadius)
-            continue;
-         if(target.object->getVelocity().len() < sensor->detectMinVelocity)
-            continue;
-
-         if(sensor->detectsFOVOnly && dist > 0.0f)
-         {
-            const F32 cosHalf = mCos(mDegToRad(sensor->detectFOV * 0.5f));
-            if(mDot(forward, delta) / dist < cosHalf)
-               continue;
-         }
-
-         if(sensor->detectsUsingLOS)
-         {
-            observer.object->disableCollision();
-            target.object->disableCollision();
-            RayInfo ray;
-            const bool blocked =
-               gServerContainer.castRay(eye, at, losMask, &ray);
-            observer.object->enableCollision();
-            target.object->enableCollision();
-            if(blocked)
-               continue;
-         }
-
-         // HH: Added for Tribes 2 compatibility. Jamming, cloaking and
-         // passive jamming hide a target from the kinds of sensor that do
-         // not detect them.
-         if(!(sensorKind(sensor) & kindsThatSee(target)))
-            continue;
-
-         target.sensedMask |= bit;
       }
+
+      if(sensor->detectsUsingLOS)
+      {
+         SceneObject *mount =
+            (target.object->getTypeMask() & ShapeBaseObjectType)
+            ? target.object->getObjectMount() : NULL;
+         observer.object->disableCollision();
+         target.object->disableCollision();
+         if(mount)
+            mount->disableCollision();
+         RayInfo ray;
+         const bool blocked =
+            gServerContainer.castRay(eye, at, losMask, &ray);
+         observer.object->enableCollision();
+         target.object->enableCollision();
+         if(mount)
+            mount->enableCollision();
+         if(blocked)
+            continue;
+      }
+
+      // Jamming, cloaking and passive jamming hide a target from the kinds
+      // of sensor that do not detect them.
+      if(!(sensorKind(sensor) & kindsThatSee(target)))
+         continue;
+
+      target.sensedMask |= bit;
    }
 }
 
@@ -747,6 +776,19 @@ ConsoleFunction(resetTargets, void, 1, 1, "resetTargets()")
    // 0x66e2c0.  The scripts' resetTargetManager, at every mission load and
    // when the server goes down.
    TargetManagerT2::server()->resetTargets();
+}
+
+// HH: Added for Tribes 2 compatibility. isTargetVisible (0x0066f6b0): whether
+// a sensor group sees a target, which ai.cs asks of cloaked players.
+ConsoleFunction(isTargetVisible, bool, 3, 3, "isTargetVisible(target, sensorGroup)")
+{
+   const S32 id = validateTarget(dAtoi(argv[1]), "cIsTargetVisible", false);
+   if(id == -1)
+      return false;
+   const S32 group = validateSensorGroup(dAtoi(argv[2]), "cIsTargetVisible");
+   if(group == -1)
+      return false;
+   return TargetManagerT2::server()->isTargetVisible(id, group);
 }
 
 ConsoleFunction(getTargetSensorGroup, S32, 2, 2, "getTargetSensorGroup(targetId)")

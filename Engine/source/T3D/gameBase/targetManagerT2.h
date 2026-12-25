@@ -46,7 +46,8 @@ public:
    enum Block
    {
       BlockFreeCount  = 0,                             // +0x180c
-      BlockZero       = 1,                             // +0x1810
+      BlockCursor     = 1,                             // +0x1810, the last target
+                                                       // the sensor pass reached
       BlockGroupCount = 2,                             // +0x1814
       BlockAlwaysVis  = 3,                             // +0x1818
       BlockNeverVis   = BlockAlwaysVis + SensorGroups, // +0x1898
@@ -162,12 +163,14 @@ public:
    bool isTargetVisible(S32 id, S32 group) const;
    bool isTargetFriendly(S32 id, S32 group) const;
 
-   /// Works out which sensor groups sense each target, from the SensorData
-   /// the targets carry. The server runs it a few times a second.
+   /// Works out, for the next few targets, their jamming and which sensor
+   /// groups sense them, from the SensorData the targets carry. The server
+   /// runs it once a tick (retail's sensor pass, 0x00671ef0).
    void updateSensors();
-   /// HH: Added for Tribes 2 compatibility. Works out each target's jamFlags
-   /// (retail's sensor pass, 0x00671ef0). updateSensors runs it first.
-   void updateJamming();
+   /// HH: Added for Tribes 2 compatibility. One target's jamFlags.
+   void updateJamming(S32 t);
+   /// HH: Added for Tribes 2 compatibility. One target's sensedMask.
+   void updateSensing(S32 t);
 
    Target &getTarget(S32 id) { return mTargets[id]; }
 
