@@ -33,9 +33,11 @@ void TimeManager::_updateTime()
 {
    // HH: Modified for Tribes 2 compatibility. Retail's main loop (0x00560b81)
    // and timer (0x005618d0): no sleep during journal playback, Sleep(0) with
-   // a window, Sleep(1) without; an event only after more than 2 whole ms,
-   // with the leftover fraction dropped. That spacing sets retail's packet
-   // rate.
+   // a window, Sleep(1) without; an event only after more than 2 whole ms.
+   // That spacing sets retail's packet rate. Retail also drops the leftover
+   // fraction of a millisecond, which slows its clock by an amount that
+   // depends on the frame rate; counting whole ms from a fixed origin keeps
+   // the fraction and the clock in step with real time.
    if(!Journal::IsPlaying())
    {
       if(WindowManager && WindowManager->getFirstWindow())
@@ -44,18 +46,18 @@ void TimeManager::_updateTime()
          Platform::sleep(1);
    }
 
-   const U64 now = SDL_GetPerformanceCounter();
-   const S32 delta = S32(((now - mLastCount) * 1000) / SDL_GetPerformanceFrequency());
+   const U64 now = SDL_GetTicks();
+   const S32 delta = S32(now - mLastMs);
    if(delta <= 2)
       return;
 
-   mLastCount = now;
+   mLastMs = now;
    timeEvent.trigger(delta);
 }
 
 TimeManager::TimeManager()
 {
-   mLastCount = SDL_GetPerformanceCounter();
+   mLastMs = SDL_GetTicks();
    Process::notify(this, &TimeManager::_updateTime, PROCESS_TIME_ORDER);
 }
 

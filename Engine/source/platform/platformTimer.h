@@ -59,8 +59,8 @@ public:
 /// whether or not the window has focus (see _updateTime).
 class TimeManager
 {
-   /// Performance counter value when the last event was posted.
-   U64 mLastCount;
+   /// SDL_GetTicks() when the last event was posted.
+   U64 mLastMs;
    
    void _updateTime();
 
