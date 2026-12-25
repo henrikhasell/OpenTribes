@@ -168,7 +168,7 @@ Trigger::~Trigger()
    SAFE_DELETE( mPhysicsRep );
 }
 
-bool Trigger::castRay(const Point3F &start, const Point3F &end, RayInfo* info)
+bool Trigger::castRayRendered(const Point3F &start, const Point3F &end, RayInfo* info)
 {
    // Collide against bounding box
    F32 st,et,fst = 0,fet = 1;
