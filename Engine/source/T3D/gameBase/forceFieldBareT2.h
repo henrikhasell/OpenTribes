@@ -115,6 +115,8 @@ public:
    bool buildPolyList(PolyListContext context, AbstractPolyList *polyList,
                       const Box3F &box, const SphereF &sphere);
    bool castRay(const Point3F &start, const Point3F &end, RayInfo *info);
+   bool entryFaceNormal(const Point3F &start, const Point3F &end,
+                        VectorF *normal) const;
 
    void prepRenderImage(SceneRenderState *state);
 
