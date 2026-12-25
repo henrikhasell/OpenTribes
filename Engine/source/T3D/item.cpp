@@ -57,13 +57,19 @@ F32 &Item::mGravity = gWorldGravity;
 // HH: Modified for Tribes 2 compatibility.
 // Retail's Item::updatePos (0x00604a60) collides with force fields too, and
 // never asks a field whether it is permeable, so an item bounces off a closed
-// field whatever its team (masks set at 0x00604c81).
+// field whatever its team (masks set at 0x00604c81). Its masks also take
+// StaticTS (0x1000000), which a TSStatic carries here as
+// StaticShapeObjectType.
 const U32 sClientCollisionMask = (TerrainObjectType     |
                                   InteriorObjectType    |  StaticShapeObjectType |
                                   VehicleObjectType     |  PlayerObjectType      |
                                   ForceFieldObjectType);
 
-const U32 sServerCollisionMask = (sClientCollisionMask);
+// HH: Modified for Tribes 2 compatibility.
+// A server's item also collides with triggers (0x20 in 0x0101612c, against
+// 0x0101610c on a client), so it comes to rest on top of a station's or a
+// flag stand's trigger and bounces off its sides.
+const U32 sServerCollisionMask = (sClientCollisionMask | TriggerObjectType);
 
 const S32 Item::csmAtRestTimer = 64;
 
@@ -130,7 +136,10 @@ ItemData::ItemData()
 
    sticky = false;
    gravityMod = 1.0;
-   maxVelocity = 25.0f;
+   // HH: Modified for Tribes 2 compatibility.
+   // No speed limit unless the datablock sets one (-1 at 0x006033db), so a
+   // thrown item keeps the speed it was given.
+   maxVelocity = -1.0f;
 
    density = 2;
    drag = 0.5;
