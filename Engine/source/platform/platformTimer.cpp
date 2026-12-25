@@ -23,8 +23,22 @@
 #include "platform/platformTimer.h"
 #include "core/util/journal/process.h"
 
+#ifdef TRIBESNEXT_QOL
+#include "platform/platformTimerQoL.h"
+#endif
+
 void TimeManager::_updateTime()
 {
+#ifdef TRIBESNEXT_QOL
+   // HH: Added for Tribes 2 compatibility. The 2025 QoL patch's IFC22.dll
+   // replaces the main loop's sleep and this time event with its own event
+   // loop (0x1005fc90, and 0x005618d0 hooked to 0x1005f140); see
+   // platformTimerQoL.cpp.
+   if(const S32 delta = QoLTiming::updateTime())
+      timeEvent.trigger(delta);
+   return;
+#endif
+
    // Calculate & filter time delta since last event.
 
    // How long since last update?

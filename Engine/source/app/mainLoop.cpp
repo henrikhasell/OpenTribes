@@ -155,10 +155,18 @@ void processTimeEvent(S32 elapsedTime)
       elapsedTime = 1024;
    
    U32 timeDelta;
+#ifdef TRIBESNEXT_QOL
+   // HH: Added for Tribes 2 compatibility. The 2025 QoL patch's IFC22.dll
+   // patches retail's time event (0x005c480e, at 0x10011c18) so the
+   // simulation advances by the elapsed time as it is, without $timeAdvance
+   // or $timeScale.
+   timeDelta = elapsedTime;
+#else
    if(ATTS(gTimeAdvance))
       timeDelta = ATTS(gTimeAdvance);
    else
       timeDelta = (U32) (elapsedTime * ATTS(gTimeScale));
+#endif
    
    Platform::advanceTime(elapsedTime);
    

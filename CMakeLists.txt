@@ -21,7 +21,8 @@ option(TORQUE_TESTS    "Build the engine's in-tree unit tests" OFF)
 # scripts.  TRIBESNEXT_QOL adds the general natives the 2025 QoL patch lists
 # under Physics/Math and Commands, its projection, its packet send
 # ($pref::Net::PacketRateToLoadingClient) and its timer settings
-# ($Host::TimerPeriod, setConsoleInterval), and needs TRIBESNEXT.
+# ($Host::TimerPeriod, setConsoleInterval, setFramerateLimit) and event loop,
+# and needs TRIBESNEXT.
 option(TRIBESNEXT      "Build the TribesNext login" ON)
 include(CMakeDependentOption)
 cmake_dependent_option(TRIBESNEXT_QOL

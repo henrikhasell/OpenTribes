@@ -141,6 +141,13 @@ struct Net
    static Error setBroadcast(NetSocket socket, bool broadcastEnable);
    static Error setBlocking(NetSocket socket, bool blockingIO);
 
+#ifdef TRIBESNEXT_QOL
+   // HH: Added for Tribes 2 compatibility. Waits up to timeoutMs for a packet
+   // on the game socket, for the QoL patch's dedicated event loop. When one
+   // comes it is taken at once, as the DLL's libuv receive callback runs
+   // inside its uv_run. Returns true when there was one.
+   static bool waitForInput(S32 timeoutMs);
+#endif
 
 private:
    static void process();
