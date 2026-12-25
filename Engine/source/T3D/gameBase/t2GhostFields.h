@@ -135,6 +135,9 @@ namespace T2Protocol
                                     ///< names, which therefore goes out clear
       T2FieldCloakControlled,       ///< the cloak block's flag for a shape
                                     ///< some client controls
+      T2FieldBodyWordsHere,         ///< a flag over a run of words the class
+                                    ///< publishes in order: set when it has
+                                    ///< published words still to go
    };
 
    inline U32 t2FieldWords(U32 field)
@@ -423,6 +426,12 @@ namespace T2Protocol
       { cls, 12, OpInt,    11, T2FieldSourceObject  },                 \
       { cls, 13, OpSelect,  3, T2FieldSourceSlot    },                 \
       { cls, 14, OpFlag,    1, T2FieldBeamFollow    },
+
+   // HH: Added for Tribes 2 compatibility. FireballAtmosphere::packUpdate
+   // (0x0069b5a0) writes a flag for the initial body, then nine floats behind
+   // it: dropRadius, dropsPerMinute, maxDropAngle, minDropAngle,
+   // startVelocity, dropHeight and dropDir.
+      { "FireballAtmosphere", 2, OpFlag,   1, T2FieldBodyWordsHere },
 
    // RepairProjectile's eleven nodes: GameBase's datablock at 10, its target
    // at 9, then RepairProjectile::packUpdate's (0x006453f0): a flag for the

@@ -2886,6 +2886,12 @@ static bool writeBodyFlag(const T2DataBlockLayout *layout, S32 at, bool *set)
       case T2FieldShapeBaseHere:      *set = true;                        return true;
       // Nothing the class sends sits behind this flag, so it goes out clear.
       case T2FieldUnnamedBlock:       *set = false;                       return true;
+      // HH: Added for Tribes 2 compatibility. The words behind this flag are
+      // the ones the class published in order, so it goes out set while any
+      // are still to go.
+      case T2FieldBodyWordsHere:
+         *set = sWriteBodyWordsTaken < U32(sWriteBodyWords.size());
+         return true;
       // HH: Added for Tribes 2 compatibility. Whether a waypoint is hidden.
       case T2FieldWayPointHidden:
          *set = sWriteBody.hasWayPointHidden && sWriteBody.wayPointHidden;
