@@ -1163,7 +1163,19 @@ bool ProjectileT2::onAdd()
    if(isServerObject() && !mInitialDirection.isZero())
    {
       mStart = mPosition = mInitialPosition;
-      mTrailAt = mEmitAt = mInitialPosition;
+
+      // HH: Added for Tribes 2 compatibility.
+      // A grenade's family starts 15 cm back along the line it was aimed
+      // (0x006343a0), so its first tick reaches 15 cm short of a linear
+      // projectile's.
+      if(mGrenadeFamily && mInitialDirection.len() > 0.0001f)
+      {
+         VectorF back = mInitialDirection;
+         back.normalize();
+         mStart = mPosition = mInitialPosition - back * 0.15f;
+      }
+
+      mTrailAt = mEmitAt = mStart;
       mVelocity = mInitialDirection;
       mNeedsSpeed = true;
       mBounces = mGrenadeFamily;
