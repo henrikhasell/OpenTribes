@@ -38,7 +38,11 @@
 
 extern void wireCube(F32 size,Point3F pos);
 
-static const U32 sgAllowedDynamicTypes = 0xffffff;
+// HH: Modified for Tribes 2 compatibility. The scripts give sensors,
+// stations, generators and deployed items their type through dynamicType
+// (staticShape.cs, station.cs, deployables.cs), so those bits are allowed too.
+static const U32 sgAllowedDynamicTypes = 0xffffff | SensorObjectType |
+   StationObjectType | GeneratorObjectType | DamagableItemObjectType;
 
 //----------------------------------------------------------------------------
 

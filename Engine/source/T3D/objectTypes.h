@@ -158,6 +158,15 @@ enum SceneObjectTypes
    /// A Tribes 2 turret, which the scripts search for by this name.
    TurretObjectType = BIT( 25 ),
 
+   // HH: Added for Tribes 2 compatibility. The types a Tribes 2 StaticShape
+   // takes from its datablock's dynamicType (sensors, stations, generators
+   // and deployed items), which an ELF beam can hold and the scripts search
+   // for by these names.
+   SensorObjectType = BIT( 26 ),
+   StationObjectType = BIT( 27 ),
+   GeneratorObjectType = BIT( 28 ),
+   DamagableItemObjectType = BIT( 29 ),
+
    /// @}
 };
 
