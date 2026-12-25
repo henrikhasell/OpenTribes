@@ -5634,13 +5634,16 @@ DefineEngineMethod( ShapeBase, getControllingObject, S32, (),,
    return 0;
 }
 
-DefineEngineMethod( ShapeBase, canCloak, bool, (),,
+// HH: Modified for Tribes 2 compatibility. Retail's canCloak (0x005f1cc0)
+// returns the string "true", or "jammed" when the object's sensor target is
+// jammed, and cloakingpack.cs compares it with $= "true". A bool came back as
+// "1", so the pack always took the jammed path and switched itself off. This
+// engine keeps no jamming state on a target yet, so the answer is "true".
+DefineEngineMethod( ShapeBase, canCloak, const char*, (),,
    "@brief Check if this object can cloak.\n\n"
-   "@return true\n"
-   
-   "@note Not implemented as it always returns true.")
+   "@return \"true\", or the reason it cannot (\"jammed\").\n")
 {
-   return true;
+   return "true";
 }
 
 DefineEngineMethod( ShapeBase, setCloaked, void, ( bool cloak ),,
