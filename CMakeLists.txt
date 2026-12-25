@@ -19,11 +19,13 @@ option(TORQUE_COLLADA  "Build in-engine COLLADA import (pulls collada_dom, pcre,
 option(TORQUE_TESTS    "Build the engine's in-tree unit tests" OFF)
 # TribesNext: the login, its account natives and the QoL patch's startup
 # scripts.  TRIBESNEXT_QOL adds the general natives the 2025 QoL patch lists
-# under Physics/Math and Commands, and needs TRIBESNEXT.
+# under Physics/Math and Commands, its projection, its packet send
+# ($pref::Net::PacketRateToLoadingClient) and its timer settings
+# ($Host::TimerPeriod, setConsoleInterval), and needs TRIBESNEXT.
 option(TRIBESNEXT      "Build the TribesNext login" ON)
 include(CMakeDependentOption)
 cmake_dependent_option(TRIBESNEXT_QOL
-    "Build the natives the TribesNext QoL patch adds (Physics/Math, Commands)" ON
+    "Build what the TribesNext QoL patch adds (Physics/Math, Commands, projection, packet send, timers)" ON
     "TRIBESNEXT" OFF)
 
 set(CMAKE_CXX_STANDARD 11)
@@ -97,6 +99,11 @@ target_link_libraries(${TORQUE_APP_NAME} PRIVATE
     OpenAL::OpenAL
     ${CMAKE_DL_LIBS}
     Threads::Threads)
+
+# The QoL timer period goes through timeGetDevCaps and timeBeginPeriod.
+if(WIN32 AND TRIBESNEXT_QOL)
+    target_link_libraries(${TORQUE_APP_NAME} PRIVATE winmm)
+endif()
 
 configure_file(
     "${CMAKE_CURRENT_SOURCE_DIR}/cmake/torqueConfig.h.in"
