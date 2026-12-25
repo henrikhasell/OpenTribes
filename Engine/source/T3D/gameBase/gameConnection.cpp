@@ -44,11 +44,7 @@
 #include "console/engineAPI.h"
 #include "math/mTransform.h"
 
-#ifdef TORQUE_HIFI_NET
-   #include "T3D/gameBase/hifi/hifiMoveList.h"
-#else
-   #include "T3D/gameBase/std/stdMoveList.h"
-#endif
+#include "T3D/gameBase/std/stdMoveList.h"
 
 //----------------------------------------------------------------------------
 #define MAX_MOVE_PACKET_SENDS 4
@@ -220,11 +216,7 @@ GameConnection::GameConnection()
    mControlObject = NULL;
    mCameraObject = NULL;
 
-#ifdef TORQUE_HIFI_NET
-   mMoveList = new HifiMoveList();
-#else
    mMoveList = new StdMoveList();
-#endif
 
    mMoveList->setConnection( this );
 
