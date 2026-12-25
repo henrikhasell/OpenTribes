@@ -2607,7 +2607,11 @@ void Player::updateMove(const Move* move)
 
    // Is waterCoverage high enough to be 'swimming'?
    {
-      bool swimming = mWaterCoverage > 0.65f && canSwim();      
+      // HH: Modified for Tribes 2 compatibility.
+      // Tribes 2 has no swimming: a player in a liquid keeps its gravity and
+      // only gains buoyancy and drag (0x005d46c0 to 0x005d47e2), so it sinks
+      // through water and lava to the floor.
+      bool swimming = false;
 
       if ( swimming != mSwimming )
       {
@@ -2718,9 +2722,13 @@ void Player::updateMove(const Move* move)
       moveVec += tv * move->y;
 
       // Clamp water movement
+      // HH: Modified for Tribes 2 compatibility.
+      // The underwater speeds hold once the liquid covers 0.9 of the body
+      // (0x005d326e, 0x005d3320).
+      const bool underwater = mWaterCoverage >= 0.9f;
       if (move->y > 0.0f)
       {
-         if ( mSwimming )
+         if ( underwater )
             moveSpeed = getMax(mDataBlock->maxUnderwaterForwardSpeed * move->y,
                                mDataBlock->maxUnderwaterSideSpeed * mFabs(move->x));
          else if ( mPose == PronePose )
@@ -2735,7 +2743,7 @@ void Player::updateMove(const Move* move)
       }
       else
       {
-         if ( mSwimming )
+         if ( underwater )
             moveSpeed = getMax(mDataBlock->maxUnderwaterBackwardSpeed * mFabs(move->y),
                                mDataBlock->maxUnderwaterSideSpeed * mFabs(move->x));
          else if ( mPose == PronePose )
@@ -3231,36 +3239,18 @@ void Player::updateMove(const Move* move)
       mVelocity.z -= mDataBlock->upResistFactor * TickSec * (mVelocity.z - mDataBlock->upResistSpeed);
    }
 
-   // Container buoyancy & drag
-   if (mBuoyancy != 0)
-   {     
-      // Applying buoyancy when standing still causing some jitters-
-      if (mBuoyancy > 1.0 || !mVelocity.isZero() || !runSurface)
-      {
-         // A little hackery to prevent oscillation
-         // based on http://reinot.blogspot.com/2005/11/oh-yes-they-float-georgie-they-all.html
-
-         F32 buoyancyForce = mBuoyancy * mGravity * mGravityMod * TickSec;
-         F32 currHeight = getPosition().z;
-         const F32 C = 2.0f;
-         const F32 M = 0.1f;
-         
-         if ( currHeight + mVelocity.z * TickSec * C > mLiquidHeight )
-            buoyancyForce *= M;
-                  
-         //mVelocity.z -= buoyancyForce;
-      }
-   }
-
    // HH: Modified for Tribes 2 compatibility.
-   // Retail drags a swimmer and a body on its feet; a body in the air it
-   // leaves alone, and a recording of one falling bears that out -- twenty-two
-   // packets of it gaining a flat 0.84 m/s a tick from 21 m/s to 55 m/s, where
-   // any share of the speed would have shown up as the gain tailing off.
-   if ( mSwimming )
-      mVelocity -= mVelocity * mDrag * TickSec * ( mVelocity.len() / mDataBlock->maxUnderwaterForwardSpeed );
-   else if ( runSurface )
-      mVelocity -= mVelocity * mDrag * TickSec;
+   // Container buoyancy & drag (0x005d46c0). Buoyancy lifts against the
+   // world's gravity (0x007a1a20), with nothing taken off near the surface,
+   // and spares a body at rest on the ground unless it would float. Drag
+   // then takes its share of every component, in the air as well, where the
+   // container leaves it at zero: a recording of a fall shows a flat
+   // 0.84 m/s a tick from 21 m/s to 55 m/s.
+   if ( mBuoyancy != 0.0f &&
+        ( mBuoyancy > 1.0f || !mVelocity.isZero() || !runSurface ) )
+      mVelocity.z -= mBuoyancy * mGravity * mGravityMod * TickSec;
+
+   mVelocity -= mVelocity * mDrag * TickSec;
 
    // HH: Added for Tribes 2 compatibility.
    // And it keeps no way on: retail zeroes the horizontal velocity every tick
