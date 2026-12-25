@@ -176,6 +176,11 @@ protected:
    PacketNotify *allocNotify();
 
    bool mControlForceMismatch;
+#ifdef TRIBESNEXT_QOL
+   // HH: Added for Tribes 2 compatibility. The hash of the control object
+   // the client last sent (retail's 0x8408).
+   U32 mLastClientChecksum;
+#endif
 
    Vector<SimDataBlock *> mDataBlockLoadList;
 

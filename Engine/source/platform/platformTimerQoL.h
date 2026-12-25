@@ -20,8 +20,13 @@ namespace QoLTiming
 
    /// One pass of the DLL's event loop: on a dedicated server, waits for a
    /// packet or the console timer; on a client, holds to the frame limit.
-   /// Returns the whole milliseconds to post as a time event, or 0 for none.
+   /// Returns the whole milliseconds to post as a time event (which can be
+   /// 0), or -1 for none.
    S32 updateTime();
+
+   /// Set when updateTime posts a time event. Retail draws a frame in each
+   /// time event, so the canvas draws only after one (and clears it).
+   extern bool gTimeEventPosted;
 }
 
 #endif // TRIBESNEXT_QOL

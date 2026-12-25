@@ -43,6 +43,10 @@
 
 #include <SDL3/SDL_hints.h>
 #include <SDL3/SDL_timer.h>
+#include <SDL3/SDL_mutex.h>
+#include <SDL3/SDL_video.h>
+
+#include <cmath>
 
 #if defined(_WIN32)
 #include <windows.h>
@@ -73,11 +77,6 @@ namespace
    U64 sLastCount = 0;
    U64 sCarry = 0;
 
-   /// The frame limit: the frame interval in nanoseconds (0x10471288), 0 when
-   /// off, and when the next frame is due.
-   U64 sFrameInterval = 0;
-   U64 sNextFrame = 0;
-
    void waitForDedicatedEvent()
    {
       // The console timer's first wait and its repeat (0x1006176c). libuv
@@ -97,24 +96,55 @@ namespace
          sNextConsoleTimer = now + U64(sConsoleInterval);
    }
 
-   void waitForFrame()
+   /// The performance counter as the DLL sees it on Windows, where
+   /// QueryPerformanceFrequency is 10 MHz. The frame limiter compares counter
+   /// ticks with nanoseconds (0x1005f1a3), so the counter's rate matters.
+   const U64 kCounterFrequency = 10000000;
+   U64 counter() { return SDL_GetTicksNS() / 100; }
+
+   // setFramerateLimit's state.
+   SDL_Mutex *sLimitMutex = NULL;          ///< 0x1047127c
+   SDL_Condition *sLimitCondition = NULL;  ///< 0x10471280
+   bool sLimitOn = false;                  ///< 0x1046ce6d
+   U64 sLimitInterval = 0;                 ///< 0x10471288, nanoseconds
+   U64 sLimitTimerCount = 0;               ///< 0x10471290, counter at the last timer call
+   bool sLimitFrameDue = true;             ///< 0x101d6882
+   S64 sLimitWaitTimeout = 0;              ///< 0x1046ced8, passed as milliseconds
+
+   /// The display's frame period in microseconds, rounded (0x10045c20). The
+   /// DLL takes it from SDL's current display mode, refresh denominator
+   /// times 1000000 over numerator. Without a mode it asks Windows' display
+   /// configuration instead, which is not ported; the period is then 0.
+   S64 displayFramePeriod()
    {
-      // An approximation of setFramerateLimit's pacing: the DLL wakes its
-      // loop from an SDL timer of the frame interval (SDL_AddTimerNS at
-      // 0x1005f04c, callback 0x1005ee10) through a condition variable
-      // (0x1005f1cf). Here the loop sleeps to the next frame of the same
-      // interval.
-      if(!sFrameInterval)
-         return;
-      U64 now = SDL_GetTicksNS();
-      if(now < sNextFrame)
-      {
-         SDL_DelayPrecise(sNextFrame - now);
-         now = SDL_GetTicksNS();
-      }
-      sNextFrame += sFrameInterval;
-      if(sNextFrame < now)
-         sNextFrame = now + sFrameInterval;
+      const SDL_DisplayMode *mode = SDL_GetCurrentDisplayMode(SDL_GetPrimaryDisplay());
+      if(!mode || !mode->refresh_rate_numerator)
+         return 0;
+      const F64 period = F64(S64(mode->refresh_rate_denominator) * 1000000) / F64(mode->refresh_rate_numerator);
+      return S64(std::round(period));
+   }
+
+   /// The frame limit's SDL timer (0x1005ee10). It marks a frame due, wakes
+   /// the loop, and shortens its next wait by what this one overran.
+   Uint64 SDLCALL limitTimer(void *, SDL_TimerID, Uint64)
+   {
+      if(!sLimitMutex)
+         return 0;
+
+      const U64 now = counter();
+      const U64 elapsedCounts = now - sLimitTimerCount;
+      sLimitTimerCount = now;
+      const F64 elapsedNs = F64(elapsedCounts) / (F64(kCounterFrequency) / 1000000000.0);
+      const U64 elapsed = U64(elapsedNs);
+
+      SDL_LockMutex(sLimitMutex);
+      U64 next = sLimitInterval;
+      if(elapsed > next)
+         next = 2 * next - elapsed;
+      sLimitFrameDue = true;
+      SDL_SignalCondition(sLimitCondition);
+      SDL_UnlockMutex(sLimitMutex);
+      return next;
    }
 
    // HH: Added for Tribes 2 compatibility. From the 2025 QoL patch's
@@ -123,19 +153,52 @@ namespace
    void cSetFramerateLimit(SimObject *, S32, const char **argv)
    {
       const F32 fps = F32(dAtof(argv[1]));
-      if(fps >= 1000.0f || fps <= 0.0f)
+      if(fps >= 1000.0f || !(fps > 0.0f))
       {
-         sFrameInterval = 0;
+         sLimitOn = false;
+         if(sLimitMutex)
+         {
+            SDL_DestroyMutex(sLimitMutex);
+            sLimitMutex = NULL;
+         }
+         if(sLimitCondition)
+         {
+            SDL_DestroyCondition(sLimitCondition);
+            sLimitCondition = NULL;
+         }
+         sLimitFrameDue = true;
+         sLimitInterval = 0;
          return;
       }
-      if(!sFrameInterval)
-         sNextFrame = SDL_GetTicksNS();
-      sFrameInterval = U64(S64(1000000000.0f / fps));
+
+      sLimitWaitTimeout = displayFramePeriod();
+      const U64 interval = U64(S64(1000000000.0f / fps));
+
+      if(sLimitOn)
+      {
+         SDL_LockMutex(sLimitMutex);
+         sLimitInterval = interval;
+         SDL_UnlockMutex(sLimitMutex);
+         return;
+      }
+
+      sLimitOn = false;
+      sLimitFrameDue = true;
+      sLimitInterval = interval;
+      if(!sLimitMutex)
+         sLimitMutex = SDL_CreateMutex();
+      if(!sLimitCondition)
+         sLimitCondition = SDL_CreateCondition();
+      sLimitTimerCount = counter();
+      SDL_AddTimerNS(sLimitInterval, limitTimer, NULL);
+      sLimitOn = true;
+      sLimitFrameDue = false;
    }
 }
 
 namespace QoLTiming
 {
+   bool gTimeEventPosted = false;
    void init(bool dedicated)
    {
       // The smallest period the system timer offers. Linux has no system
@@ -185,32 +248,8 @@ namespace QoLTiming
          Con::addCommand("setFramerateLimit", cSetFramerateLimit, "setFramerateLimit(cpu_fps);", 2, 2);
 
       sNextConsoleTimer = SDL_GetTicks() + 128;
-      sLastCount = SDL_GetPerformanceCounter();
+      sLastCount = counter();
       sCarry = 0;
-   }
-
-   S32 updateTime()
-   {
-      if(sDedicated)
-         waitForDedicatedEvent();
-      else
-         waitForFrame();
-
-      // Whole milliseconds of the performance counter, the rest carried over
-      // (0x1005f1ff to 0x1005f30f). The DLL divides by the counts in a
-      // millisecond, worked out once as the frequency over 1000 (0x1005f277).
-      static const U64 sCountsPerMs = SDL_GetPerformanceFrequency() >= 1000
-                                        ? SDL_GetPerformanceFrequency() / 1000 : 1;
-      const U64 now = SDL_GetPerformanceCounter();
-      const U64 elapsed = now - sLastCount + sCarry;
-      sLastCount = now;
-      if(elapsed < sCountsPerMs)
-      {
-         sCarry = elapsed;
-         return 0;
-      }
-      sCarry = elapsed % sCountsPerMs;
-      return S32(elapsed / sCountsPerMs);
    }
 
    void shutdown()
@@ -220,6 +259,69 @@ namespace QoLTiming
          timeEndPeriod(sTimerPeriod);
       sTimerPeriodBegun = false;
 #endif
+   }
+
+   S32 updateTime()
+   {
+      if(sDedicated)
+         waitForDedicatedEvent();
+
+      // The DLL's time event (0x1005f140).
+      U64 now = counter();
+
+      // With a frame limit the loop waits for the limit's timer unless a
+      // frame is already due. The DLL compares the counter ticks since the
+      // timer last ran with the interval in nanoseconds (0x1005f18f).
+      bool frameDue = false;
+      if(sLimitOn && sLimitMutex)
+      {
+         if(SDL_TryLockMutex(sLimitMutex))
+         {
+            if(now - sLimitTimerCount >= sLimitInterval || sLimitFrameDue)
+               frameDue = true;
+            else
+            {
+               frameDue = SDL_WaitConditionTimeout(sLimitCondition, sLimitMutex, S32(sLimitWaitTimeout));
+               now = counter();
+            }
+            SDL_UnlockMutex(sLimitMutex);
+         }
+         else
+            frameDue = true;
+      }
+
+      // Whole milliseconds, the rest carried over (0x1005f1ff to 0x1005f30f).
+      // The DLL divides by the counts in a millisecond, the frequency over
+      // 1000 (0x1005f277).
+      const U64 countsPerMs = kCounterFrequency / 1000;
+      const U64 elapsed = now - sLastCount + sCarry;
+      sLastCount = now;
+      if(elapsed >= countsPerMs)
+      {
+         sCarry = elapsed % countsPerMs;
+         if(frameDue && SDL_TryLockMutex(sLimitMutex))
+         {
+            sLimitFrameDue = false;
+            SDL_UnlockMutex(sLimitMutex);
+         }
+         gTimeEventPosted = true;
+         return S32(elapsed / countsPerMs);
+      }
+
+      // Under a millisecond: a frame that is due still gets a time event, of
+      // 0 ms (0x1005f31b to 0x1005f34a). The flag stays set.
+      sCarry = elapsed;
+      if(!frameDue)
+      {
+         if(!sLimitMutex || !SDL_TryLockMutex(sLimitMutex))
+            return -1;
+         const bool due = sLimitFrameDue;
+         SDL_UnlockMutex(sLimitMutex);
+         if(!due)
+            return -1;
+      }
+      gTimeEventPosted = true;
+      return 0;
    }
 }
 

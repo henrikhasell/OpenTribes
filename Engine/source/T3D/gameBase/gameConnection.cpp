@@ -230,6 +230,9 @@ GameConnection::GameConnection()
    mMaxDataBlockModifiedKey = 0;
    mAuthInfo = NULL;
    mControlForceMismatch = false;
+#ifdef TRIBESNEXT_QOL
+   mLastClientChecksum = 0;
+#endif
    mConnectArgc = 0;
 
    for(U32 i = 0; i < MaxConnectArgs; i++)
@@ -1414,8 +1417,16 @@ void GameConnection::readPacket(BitStream *bstream)
 
       U32 checksum;
       bstream->read(&checksum);
+#ifdef TRIBESNEXT_QOL
+      // HH: Added for Tribes 2 compatibility. Retail keeps the hash
+      // (0x005fc3dd) and compares it when it writes its next packet
+      // (0x005fcabf), where the 2025 QoL patch's IFC22.dll changes what the
+      // compare sees (see writePacket).
+      mLastClientChecksum = checksum;
+#else
       if(mControlObject.isNull() || checksum != mControlObject->getPacketDataChecksum(this))
          mControlForceMismatch = true;
+#endif
 
       mMoveList->serverReadMovePacket(bstream);
 
@@ -1530,7 +1541,32 @@ void GameConnection::writePacket(BitStream *bstream, PacketNotify *note)
       if (bstream->writeFlag(gIndex != -1))
       {
          // assume that the control object will write in a compression point
+#ifdef TRIBESNEXT_QOL
+         // HH: Added for Tribes 2 compatibility. Retail sends the control
+         // object unless the client's last hash is set and equals the
+         // object's hash now (0x005fcab8 to 0x005fcadf). The 2025 QoL patch's
+         // IFC22.dll replaces getPacketDataChecksum in the four classes that
+         // use it (0x100274f0, at 0x1002800f to 0x1002806f): once this
+         // connection has sent a packet since the last server tick it returns
+         // the client's hash instead of hashing again, so a second packet in
+         // the same tick never carries the control object. A new control
+         // object is still sent.
+         bool sendControl = mControlForceMismatch;
+         if(!sendControl)
+         {
+            sendControl = true;
+            if(mLastClientChecksum != 0)
+            {
+               const U32 sum = sentSinceServerTickQoL() ? mLastClientChecksum
+                                                        : mControlObject->getPacketDataChecksum(this);
+               if(sum == mLastClientChecksum)
+                  sendControl = false;
+            }
+         }
+         if(bstream->writeFlag(sendControl))
+#else
          if(bstream->writeFlag(mMoveList->isMismatch() || mControlForceMismatch))
+#endif
          {
 #ifdef TORQUE_DEBUG_NET
             if (mMoveList->isMismatch())

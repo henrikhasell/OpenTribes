@@ -413,6 +413,9 @@ NetConnection::NetConnection()
 #endif
    mEstablished = false;
    mLastUpdateTime = 0;
+#ifdef TRIBESNEXT_QOL
+   mQoLLastUpdateBeforeSend = 0;
+#endif
    mRoundTripTime = 0;
    mPacketLoss = 0;
    mNextTableHash = NULL;
@@ -1067,13 +1070,22 @@ bool NetConnection::checkPacketSendQoL(bool force)
       mMaxRate.changed = false;
    }
 
-   // The DLL stores the send time after the packet has gone. Nothing reads
-   // it in between, and sending to a local connection can delete this one.
+   // The DLL stores the send time after the packet has gone, so while the
+   // packet is written its checksum hook still sees the previous send.
+   // Sending to a local connection can delete this one, so the time is
+   // stored now and the previous one kept for sentSinceServerTickQoL.
+   mQoLLastUpdateBeforeSend = mLastUpdateTime;
    mLastUpdateTime = curTime;
 
    writePacket(stream, note);
    sendPacket(stream);
    return true;
+}
+
+bool NetConnection::sentSinceServerTickQoL() const
+{
+   const SimTime lastTime = ServerProcessList::get()->getLastTime();
+   return mQoLLastUpdateBeforeSend >= lastTime - (lastTime % TickMs);
 }
 #endif
 

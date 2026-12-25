@@ -34,9 +34,12 @@ void TimeManager::_updateTime()
    // replaces the main loop's sleep and this time event with its own event
    // loop (0x1005fc90, and 0x005618d0 hooked to 0x1005f140); see
    // platformTimerQoL.cpp.
-   if(const S32 delta = QoLTiming::updateTime())
-      timeEvent.trigger(delta);
-   return;
+   {
+      const S32 qolDelta = QoLTiming::updateTime();
+      if(qolDelta >= 0)
+         timeEvent.trigger(qolDelta);
+      return;
+   }
 #endif
 
    // Calculate & filter time delta since last event.
