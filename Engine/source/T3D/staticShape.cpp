@@ -38,11 +38,12 @@
 
 extern void wireCube(F32 size,Point3F pos);
 
-// HH: Modified for Tribes 2 compatibility. The scripts give sensors,
-// stations, generators and deployed items their type through dynamicType
-// (staticShape.cs, station.cs, deployables.cs), so those bits are allowed too.
-static const U32 sgAllowedDynamicTypes = 0xffffff | SensorObjectType |
-   StationObjectType | GeneratorObjectType | DamagableItemObjectType;
+// HH: Modified for Tribes 2 compatibility. Retail's StaticShape::onAdd
+// (0x00602ad1) takes only the sensor, station and generator bits from the
+// datablock's dynamicType (staticShape.cs, station.cs, deployables.cs give
+// them); any other bit a script names is dropped.
+static const U32 sgAllowedDynamicTypes = SensorObjectType |
+   StationObjectType | GeneratorObjectType;
 
 //----------------------------------------------------------------------------
 

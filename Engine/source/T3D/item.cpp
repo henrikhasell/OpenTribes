@@ -127,6 +127,7 @@ ItemData::ItemData()
 
    friction = 0;
    elasticity = 0;
+   dynamicTypeField = 0;
 
    sticky = false;
    gravityMod = 1.0;
@@ -155,6 +156,10 @@ EndImplementEnumType;
 void ItemData::initPersistFields()
 {
    addField("friction",          TypeF32,       Offset(friction,           ItemData), "A floating-point value specifying how much velocity is lost to impact and sliding friction.");
+   // HH: Added for Tribes 2 compatibility.
+   addField("dynamicType",       TypeS32,       Offset(dynamicTypeField,   ItemData),
+      "The type mask bits the item takes on, of which Tribes 2 keeps only "
+      "DamagableItemObjectType.");
    addField("elasticity",        TypeF32,       Offset(elasticity,         ItemData), "A floating-point value specifying how 'bouncy' this ItemData is.");
    addField("sticky",            TypeBool,      Offset(sticky,             ItemData), 
       "@brief If true, ItemData will 'stick' to any surface it collides with.\n\n"
@@ -409,6 +414,10 @@ bool Item::onAdd()
 {
    if (!Parent::onAdd() || !mDataBlock)
       return false;
+
+   // HH: Added for Tribes 2 compatibility. Retail's Item::onAdd (0x00603b66)
+   // takes only DamagableItemObjectType from the datablock's dynamicType.
+   mTypeMask |= (mDataBlock->dynamicTypeField & DamagableItemObjectType);
 
    if (mStatic)
       mAtRest = true;
