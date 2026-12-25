@@ -3937,8 +3937,11 @@ static bool runGraph(BitStream *stream, const T2DataBlockLayout *layout,
                sBody.images[slot].hasDataBlock = true;
                sBody.images[slot].dataBlockId = dbId + DataBlockObjectIdFirst;
             }
+            // HH: Modified for Tribes 2 compatibility. A sound slot's profile
+            // comes less DataBlockObjectIdFirst, as every datablock id does.
             if(isSound)
-               sBody.sounds[soundSlot].profile = S32(dbId);
+               sBody.sounds[soundSlot].profile =
+                  S32(dbId + DataBlockObjectIdFirst);
             if(!write)
                sDataBlockIds.push_back(dbId + DataBlockObjectIdFirst);
             break;
@@ -4202,8 +4205,11 @@ static bool runGraph(BitStream *stream, const T2DataBlockLayout *layout,
                if(shieldAt(layout, at, &part))
                   noteShield(part, word, n.bits);
 
+               // HH: Modified for Tribes 2 compatibility. Less
+               // DataBlockObjectIdFirst on the wire, as above.
                if(soundAt(layout, at, &slot, &part) && part == T2SoundProfile)
-                  sBody.sounds[slot].profile = S32(word);
+                  sBody.sounds[slot].profile =
+                     S32(word + DataBlockObjectIdFirst);
 
                if(shapeAt(layout, at, &part))
                   switch(part)
