@@ -1131,6 +1131,10 @@ protected:
    /// @{
    bool mCloaked;
    F32  mCloakLevel;
+   // HH: Added for Tribes 2 compatibility. Set by setPassiveJammed (retail
+   // 0x005f1d50, ShapeBase+0x82c): only sensors that detect passive jamming,
+   // cloaking or active jamming can see the shape.
+   bool mPassiveJammed;
 //   TextureHandle mCloakTexture;
    /// @}
 
@@ -1649,6 +1653,8 @@ public:
    void setCloakedState(bool cloaked);
 
    /// Returns true if object is cloaked
+   void setPassiveJammed(bool jammed) { mPassiveJammed = jammed; }
+   bool isPassiveJammed() const;
    bool getCloakedState();
 
    /// Returns level of cloaking, as it's not an instant "now you see it, now you don't"
@@ -2149,6 +2155,12 @@ protected:
 inline bool ShapeBase::getCloakedState()
 {
    return(mCloaked);
+}
+
+// HH: Added for Tribes 2 compatibility.
+inline bool ShapeBase::isPassiveJammed() const
+{
+   return mPassiveJammed;
 }
 
 inline F32 ShapeBase::getCloakLevel()

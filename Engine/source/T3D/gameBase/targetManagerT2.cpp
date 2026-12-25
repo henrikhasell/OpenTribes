@@ -44,6 +44,7 @@ void TargetManagerT2::clearTarget(Target &target)
    target.neverVisMask  = 0;
    target.friendlyMask  = 0;
    target.sensedMask    = 0;
+   target.jamFlags      = 0;
    target.renderMask    = 0;
    target.sensorData    = NULL;
 }
@@ -302,8 +303,7 @@ void TargetManagerT2::setGroupColours(S32 group, U32 mask, const ColorI &colour)
 
 // HH: Added for Tribes 2 compatibility. The SensorData a target senses with,
 // given to it by setTargetSensorData. These are the stock script's fields with
-// retail's defaults (0x66a180). Jamming, cloaking and pings are read but not
-// yet acted on.
+// retail's defaults (0x66a180). Pings are read but not yet acted on.
 class SensorData : public DataBlockT2
 {
    typedef DataBlockT2 Parent;
@@ -381,8 +381,162 @@ void SensorData::initPersistFields()
 
 //----------------------------------------------------------------------------
 
+// HH: Added for Tribes 2 compatibility. Where retail's sensor pass measures a
+// target from (0x00672068): a player's eye, anything else the middle of its
+// world box.
+static Point3F sensorCentre(GameBase *obj)
+{
+   if(obj->getTypeMask() & PlayerObjectType)
+   {
+      MatrixF eye;
+      static_cast<ShapeBase *>(obj)->getEyeTransform(&eye);
+      return eye.getPosition();
+   }
+   return obj->getWorldBox().getCenter();
+}
+
+/// HH: Added for Tribes 2 compatibility. The jamming half of retail's sensor
+/// pass (0x00671ef0). For each target it walks every other allocated target
+/// whose SensorData jams, in index order:
+///  - a target whose own sensor jams is actively jammed;
+///  - only a shape that is enabled jams;
+///  - the jammer reaches it within jamRadius, and with a clear line from
+///    centre to centre when jamsUsingLOS (terrain, interiors and shapes stop
+///    it; the two objects and the target's mount are left out, 0x006729b0);
+///  - a jammer of its own group actively jams it; another group's jammer
+///    jams it, and actively jams it unless jamsOnlyGroup (0x00672a5b).
+/// A jammed shape that is cloaked is told to uncloak (0x00672bf7).
+void TargetManagerT2::updateJamming()
+{
+   const U32 losMask = TerrainObjectType | InteriorObjectType |
+                       ShapeBaseObjectType;
+
+   for(S32 t = 0; t < MaxTargets; t++)
+   {
+      Target &target = mTargets[t];
+      target.jamFlags = 0;
+      if(!target.allocated || !target.object)
+         continue;
+
+      GameBase *targetObj = target.object;
+      const Point3F at = sensorCentre(targetObj);
+      bool active = false;
+      bool jammed = false;
+
+      for(S32 o = 0; o < MaxTargets; o++)
+      {
+         const Target &jammer = mTargets[o];
+         if(!jammer.allocated || !jammer.object)
+            continue;
+         const SensorData *sensor =
+            dynamic_cast<const SensorData *>(jammer.sensorData.getObject());
+         if(!sensor)
+            continue;
+
+         if(o == t)
+         {
+            if(sensor->jams)
+               active = true;
+            continue;
+         }
+
+         ShapeBase *jammerShape = dynamic_cast<ShapeBase *>(
+            (GameBase *)jammer.object);
+         if(!jammerShape ||
+            jammerShape->getDamageState() != ShapeBase::Enabled)
+            continue;
+         if(!sensor->jams)
+            continue;
+         if(active && jammed)
+            continue;
+
+         const bool sameGroup = jammer.sensorGroup == target.sensorGroup;
+         if(sameGroup && active)
+            continue;
+         if(!sameGroup && jammed && sensor->jamsOnlyGroup)
+            continue;
+
+         const Point3F from = sensorCentre(jammerShape);
+         if((at - from).lenSquared() > sensor->jamRadius * sensor->jamRadius)
+            continue;
+
+         if(sensor->jamsUsingLOS)
+         {
+            SceneObject *mount = (targetObj->getTypeMask() & ShapeBaseObjectType)
+                                 ? targetObj->getObjectMount() : NULL;
+            targetObj->disableCollision();
+            jammerShape->disableCollision();
+            if(mount)
+               mount->disableCollision();
+            RayInfo ray;
+            const bool blocked =
+               gServerContainer.castRay(from, at, losMask, &ray);
+            targetObj->enableCollision();
+            jammerShape->enableCollision();
+            if(mount)
+               mount->enableCollision();
+            if(blocked)
+               continue;
+         }
+
+         if(sameGroup)
+            active = true;
+         else
+         {
+            active = !sensor->jamsOnlyGroup;
+            jammed = true;
+         }
+      }
+
+      if(active)
+         target.jamFlags |= JamActive;
+      if(jammed)
+      {
+         target.jamFlags |= JamJammed;
+         if(ShapeBase *shape = dynamic_cast<ShapeBase *>(targetObj))
+            shape->forceUncloak("jammed");
+      }
+   }
+}
+
+/// HH: Added for Tribes 2 compatibility. Which of retail's four detection
+/// lists a sensor adds a target's group to (0x0067236f): one that detects
+/// active jamming, else one that detects cloaking, else one that detects
+/// passive jamming, else a plain one.
+enum SensorKind { SenseActive = 1, SenseCloaked = 2, SensePassive = 4,
+                  SensePlain = 8 };
+
+static U32 sensorKind(const SensorData *sensor)
+{
+   if(sensor->detectsActiveJammed)
+      return SenseActive;
+   if(sensor->detectsCloaked)
+      return SenseCloaked;
+   if(sensor->detectsPassiveJammed)
+      return SensePassive;
+   return SensePlain;
+}
+
+/// HH: Added for Tribes 2 compatibility. Which lists count for a target
+/// (0x00672b02): an actively jammed one only shows to the first, a cloaked
+/// one to the first two, a passively jammed one to the first three, and
+/// anything else to all four.
+static U32 kindsThatSee(const TargetManagerT2::Target &target)
+{
+   if(target.jamFlags & TargetManagerT2::JamActive)
+      return SenseActive;
+   ShapeBase *shape = dynamic_cast<ShapeBase *>((GameBase *)target.object);
+   if(shape && shape->getCloakedState())
+      return SenseActive | SenseCloaked;
+   if(shape && shape->isPassiveJammed())
+      return SenseActive | SenseCloaked | SensePassive;
+   return SenseActive | SenseCloaked | SensePassive | SensePlain;
+}
+
 void TargetManagerT2::updateSensors()
 {
+   updateJamming();
+
    // HH: Added for Tribes 2 compatibility. A target is sensed by a group when an
    // allocated target of that group carries a SensorData which reaches it:
    // within detectRadius, moving fast enough, inside the field of view when the
@@ -448,6 +602,12 @@ void TargetManagerT2::updateSensors()
             if(blocked)
                continue;
          }
+
+         // HH: Added for Tribes 2 compatibility. Jamming, cloaking and
+         // passive jamming hide a target from the kinds of sensor that do
+         // not detect them.
+         if(!(sensorKind(sensor) & kindsThatSee(target)))
+            continue;
 
          target.sensedMask |= bit;
       }

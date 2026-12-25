@@ -22,6 +22,7 @@
 
 #include "platform/platform.h"
 #include "T3D/shapeBase.h"
+#include "T3D/gameBase/targetManagerT2.h"
 #include "T3D/gameBase/targetsT2.h"
 
 #include "core/dnet.h"
@@ -1238,6 +1239,7 @@ ShapeBase::ShapeBase()
    mLastRenderFrame( 0 ),
    mLastRenderDistance( 0.0f ),
    mCloaked( false ),
+   mPassiveJammed( false ),
    mCloakLevel( 0.0f ),
    mDamageFlash( 0.0f ),
    mWhiteOut( 0.0f ),
@@ -5635,15 +5637,29 @@ DefineEngineMethod( ShapeBase, getControllingObject, S32, (),,
 }
 
 // HH: Modified for Tribes 2 compatibility. Retail's canCloak (0x005f1cc0)
-// returns the string "true", or "jammed" when the object's sensor target is
-// jammed, and cloakingpack.cs compares it with $= "true". A bool came back as
-// "1", so the pack always took the jammed path and switched itself off. This
-// engine keeps no jamming state on a target yet, so the answer is "true".
+// returns the string "jammed" when the object's target is jammed (bit 0x8 of
+// the flags the sensor pass leaves on it), and "true" otherwise or when it
+// has no target. cloakingpack.cs compares the result with $= "true".
 DefineEngineMethod( ShapeBase, canCloak, const char*, (),,
    "@brief Check if this object can cloak.\n\n"
-   "@return \"true\", or the reason it cannot (\"jammed\").\n")
+   "@return \"true\", or \"jammed\" when a jammer reaches it.\n")
 {
+   const S32 target = object->getTarget();
+   if(target >= 0 && target < TargetManagerT2::MaxTargets &&
+      (TargetManagerT2::server()->getTarget(target).jamFlags &
+       TargetManagerT2::JamJammed))
+      return "jammed";
    return "true";
+}
+
+// HH: Added for Tribes 2 compatibility. ShapeBase::setPassiveJammed
+// (0x005f1d50): on the server, whether the shape is passively jammed, which
+// cloakingpack.cs sets while the pack is worn.
+DefineEngineMethod( ShapeBase, setPassiveJammed, void, ( bool jammed ),,
+   "@brief Set whether the object is passively jammed.\n\n")
+{
+   if(object->isServerObject())
+      object->setPassiveJammed(jammed);
 }
 
 DefineEngineMethod( ShapeBase, setCloaked, void, ( bool cloak ),,
