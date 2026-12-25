@@ -821,12 +821,14 @@ void NetConnection::checkPacketSend(bool force)
 
    if(!force)
    {
-      if(curTime < mLastUpdateTime + delay - mSendDelayCredit)
+      // HH: Modified for Tribes 2 compatibility. Retail's checkPacketSend
+      // (0x005877e0) sends once the update delay has passed since the last
+      // packet, and keeps no credit for the time it overshot. With the
+      // credit, a server checked once a tick sent every 64 ms at a 64 ms
+      // delay; retail, checked at the same ticks, waits for the next tick
+      // whenever the delay has not quite passed.
+      if(curTime < mLastUpdateTime + delay)
          return;
-
-      mSendDelayCredit = curTime - (mLastUpdateTime + delay - mSendDelayCredit);
-      if(mSendDelayCredit > 1000)
-         mSendDelayCredit = 1000;
 
       if(mDemoWriteStream)
          recordBlock(BlockTypeSendPacket, 0, 0);
