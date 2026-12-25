@@ -182,6 +182,12 @@ protected:
 
    bool mControlForceMismatch;
 
+   // HH: Added for Tribes 2 compatibility. The hash of the control object the
+   // client sent in its last packet (retail's +0x8408, stored at 0x005fc3dd),
+   // and the test writePacket makes against it.
+   U32  mClientControlChecksum;
+   bool controlBodyNeeded();
+
    Vector<SimDataBlock *> mDataBlockLoadList;
 
 public:
