@@ -32,15 +32,10 @@
 void TimeManager::_updateTime()
 {
    // HH: Modified for Tribes 2 compatibility. Retail's main loop (0x00560b81)
-   // skips its sleep while a journal plays back, and otherwise calls
-   // Sleep(0) once a window has been opened (0x0083bfd8, set at 0x005616fa)
-   // and Sleep(1) on a dedicated server. Its timer (0x005618d0), the same on
-   // both, posts a time event only once more than 2 ms have gone by, as
-   // whole milliseconds truncated from the performance counter, and restarts
-   // the count so the part of a millisecond left over is dropped. Ticks
-   // therefore land a few milliseconds apart in virtual time, which is what
-   // spaces a 64 ms packet delay to two or three ticks, and the dropped
-   // fractions run the game clock a little slow.
+   // and timer (0x005618d0): no sleep during journal playback, Sleep(0) with
+   // a window, Sleep(1) without; an event only after more than 2 whole ms,
+   // with the leftover fraction dropped. That spacing sets retail's packet
+   // rate.
    if(!Journal::IsPlaying())
    {
       if(WindowManager && WindowManager->getFirstWindow())

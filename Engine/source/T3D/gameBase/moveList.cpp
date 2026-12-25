@@ -26,7 +26,6 @@
 
 MoveList::MoveList()
 {
-   mControlMismatch = false;
    reset();
 }
 
@@ -111,12 +110,11 @@ U32 MoveList::getMoves(Move** movePtr,U32* numMoves)
 
 void MoveList::collectMove()
 {
-   Move mv;   
+   Move mv = NullMove;
    if (mConnection)
    {
       if(!mConnection->isPlayingBack() && getNextMove(mv))
       {
-         mv.checksum=Move::ChecksumMismatch;
          pushMove(mv);
          mConnection->recordBlock(GameConnection::BlockTypeMove, sizeof(Move), &mv);
       }
@@ -125,7 +123,6 @@ void MoveList::collectMove()
    {
       if(getNextMove(mv))
       {
-         mv.checksum=Move::ChecksumMismatch;
          pushMove(mv);
       }
    }
@@ -145,11 +142,6 @@ void MoveList::clearMoves(U32 count)
    else 
    {
       AssertFatal(count <= mMoveVec.size(),"GameConnection: Clearing too many moves");
-      for (S32 i=0; i<count; i++)
-         if (mMoveVec[i].checksum == Move::ChecksumMismatch)
-            mControlMismatch = true;
-         else 
-            mControlMismatch = false;
       if (count == mMoveVec.size())
          mMoveVec.clear();
       else

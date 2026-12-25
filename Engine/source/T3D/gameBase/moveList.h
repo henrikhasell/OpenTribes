@@ -83,8 +83,6 @@ public:
    virtual void clearMoves( U32 count );
 
    virtual void markControlDirty() { mLastClientMove = mLastMoveAck; }
-   bool isMismatch() { return mControlMismatch; }
-   void clearMismatch() { mControlMismatch = false; }
    
    /// Clear out all moves in the list and reset to initial state.
    void reset();
@@ -114,7 +112,6 @@ protected:
    U32 mLastMoveAck;
    U32 mLastClientMove;
    U32 mFirstMoveIndex;
-   bool mControlMismatch;
 
    GameConnection *mConnection;
 

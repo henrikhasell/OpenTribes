@@ -1353,7 +1353,7 @@ void GameConnection::readPacket(BitStream *bstream)
 
       if ( bstream->readFlag() ) // gIndex != -1
       {
-         if ( bstream->readFlag() ) // mMoveList->isMismatch() || mControlForceMismatch
+         if ( bstream->readFlag() ) // controlBodyNeeded()
          {
             // the control object is dirty...so we get an update:
             bool callScript = false;
