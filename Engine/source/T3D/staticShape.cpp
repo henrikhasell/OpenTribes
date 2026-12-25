@@ -102,6 +102,60 @@ StaticShapeData::StaticShapeData()
    noIndividualDamage = false;
 }
 
+// HH: Added for Tribes 2 compatibility. A script's $TypeMasks value is in this
+// engine's bits; retail sends and reads them in its own (the values its
+// $TypeMasks variables hold). Bits retail has no type for are dropped.
+static U32 t2TypeBits(U32 mask)
+{
+   static const struct { U32 ours; U32 retail; } sMap[] =
+   {
+      { StaticObjectType,          0x00000001 },
+      { EnvironmentObjectType,     0x00000002 },
+      { TerrainObjectType,         0x00000004 },
+      { InteriorObjectType,        0x00000008 },
+      { WaterObjectType,           0x00000010 },
+      { TriggerObjectType,         0x00000020 },
+      { MarkerObjectType,          0x00000040 },
+      { ForceFieldObjectType,      0x00000100 },
+      { GameBaseObjectType,        0x00000400 },
+      { ShapeBaseObjectType,       0x00000800 },
+      { CameraObjectType,          0x00001000 },
+      { StaticShapeObjectType,     0x00002000 },
+      { PlayerObjectType,          0x00004000 },
+      { ItemObjectType,            0x00008000 },
+      { VehicleObjectType,         0x00010000 },
+      { VehicleBlockerObjectType,  0x00020000 },
+      { ProjectileObjectType,      0x00040000 },
+      { ExplosionObjectType,       0x00080000 },
+      { CorpseObjectType,          0x00100000 },
+      { TurretObjectType,          0x00200000 },
+      { DebrisObjectType,          0x00400000 },
+      { PhysicalZoneObjectType,    0x00800000 },
+      { DamagableItemObjectType,   0x08000000 },
+      { SensorObjectType,          0x10000000 },
+      { StationObjectType,         0x20000000 },
+      { GeneratorObjectType,       0x40000000 },
+   };
+
+   U32 retail = 0;
+   for(U32 i = 0; i < sizeof(sMap) / sizeof(sMap[0]); i++)
+      if(mask & sMap[i].ours)
+         retail |= sMap[i].retail;
+   return retail;
+}
+
+// HH: Added for Tribes 2 compatibility. StaticShapeData::packData (0x006029a1)
+// sends the script's dynamicType whole (a vehicle pad's StaticObjectType and
+// the satchel's StaticShapeObjectType go out as they are), though onAdd keeps
+// only three of its bits.
+void StaticShapeData::publishT2Data()
+{
+   Parent::publishT2Data();
+
+   T2Layout::publishDataBlockWord(T2Layout::T2DbDynamicType,
+                                  t2TypeBits(U32(dynamicTypeField)));
+}
+
 void StaticShapeData::initPersistFields()
 {
    addField("noIndividualDamage",   TypeBool, Offset(noIndividualDamage,   StaticShapeData), "Deprecated\n\n @internal");

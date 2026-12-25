@@ -847,6 +847,12 @@ namespace T2Protocol
       { "TargetProjectileData", 31, OpRaw,   32, T2DbBeamPulseSpeed         },
       { "TargetProjectileData", 32, OpRaw,   32, T2DbBeamPulseLength        },
 
+   // HH: Added for Tribes 2 compatibility. StaticShapeData::packData
+   // (0x006029a1) ends with the script's dynamicType as a raw word, after the
+   // noIndividualDamage flag at 39. TurretData's run starts after it.
+      { "StaticShapeData", 40, OpRaw,   32, T2DbDynamicType           },
+      { "TurretData",      40, OpRaw,   32, T2DbDynamicType           },
+
    // TurretData::packData (0x006540d0), after StaticShapeData's dynamicType.
       { "TurretData", 41, OpRaw,    32, T2DbThetaMin              },
       { "TurretData", 42, OpRaw,    32, T2DbThetaMax              },

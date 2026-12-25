@@ -943,6 +943,8 @@ namespace T2Layout
       // FireballAtmosphere throws, each the only thing its body carries.
       T2DbEmissionDummyTimeMultiple,
       T2DbFireballDebris,
+      T2DbDynamicType,              ///< HH: StaticShapeData's dynamicType, in
+                                    ///< retail's type bits
 
       // JetEffectData, which is two colours, seven whole floats and a
       // texture, in the order its body carries them.
