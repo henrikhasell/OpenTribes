@@ -342,29 +342,13 @@ void StdServerProcessList::onTickObject( ProcessObject *pobj )
          if ( obj->isTicking() )
             obj->processTick( movePtr );
 
-         if ( con && con->getControlObject() == obj )
-         {
-            U32 newsum = Move::ChecksumMask & obj->getPacketDataChecksum( obj->getControllingClient() );
-
-            // check move checksum
-            if ( movePtr->checksum != newsum )
-            {
-               #ifdef TORQUE_DEBUG_NET_MOVES
-               if( !obj->isAIControlled() )
-                  Con::printf("move %i checksum disagree: %i != %i, (start %i), (move %f %f %f)",
-                     movePtr->id, movePtr->checksum,newsum,sum,movePtr->yaw,movePtr->y,movePtr->z);
-               #endif
-
-               movePtr->checksum = Move::ChecksumMismatch;
-            }
-            else
-            {
-               #ifdef TORQUE_DEBUG_NET_MOVES
-               Con::printf("move %i checksum agree: %i == %i, (start %i), (move %f %f %f)",
-                  movePtr->id, movePtr->checksum,newsum,sum,movePtr->yaw,movePtr->y,movePtr->z);
-               #endif
-            }
-         }
+         // HH: Modified for Tribes 2 compatibility. A Tribes 2 move carries no
+         // checksum: the client sends one hash of its control object per
+         // packet, which readPacket compares (mControlForceMismatch), as
+         // retail's server does. Comparing each move's empty checksum here
+         // marked every move a mismatch, so the server resent the whole
+         // control object in every packet; retail sends it only when the
+         // packet's hash disagrees.
       }
 
       con->mMoveList->clearMoves( m );
