@@ -452,6 +452,9 @@ namespace T2Protocol
       { "ShockLanceProjectile",  8, OpRaw,    32, T2FieldZapEnd       },
       { "ShockLanceProjectile", 11, OpFlag,    1, T2FieldZapHit       },
 
+   // HH: Modified for Tribes 2 compatibility. ELFProjectile::packUpdate
+   // (0x0064d360): node 2 is set while the beam has both ends, on every body.
+      { "ELFProjectile",  2, OpFlag,    1, T2FieldBeamInitial  },
       { "ELFProjectile",  9, OpReadBr,  9, T2FieldTarget       },
       { "ELFProjectile",  5, OpInt,    11, T2FieldSourceObject },
       { "ELFProjectile",  6, OpSelect,  3, T2FieldSourceSlot   },

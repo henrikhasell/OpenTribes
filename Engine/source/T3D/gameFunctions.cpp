@@ -578,6 +578,11 @@ static void RegisterGameFunctions()
    Con::setIntVariable("$TypeMasks::PhysicalZoneObjectType",   PhysicalZoneObjectType);
    Con::setIntVariable("$TypeMasks::ForceFieldObjectType",     ForceFieldObjectType); // HH: Added for Tribes 2 compatibility.
    Con::setIntVariable("$TypeMasks::TurretObjectType",         TurretObjectType); // HH: Added for Tribes 2 compatibility.
+   // HH: Added for Tribes 2 compatibility.
+   Con::setIntVariable("$TypeMasks::SensorObjectType",         SensorObjectType);
+   Con::setIntVariable("$TypeMasks::StationObjectType",        StationObjectType);
+   Con::setIntVariable("$TypeMasks::GeneratorObjectType",      GeneratorObjectType);
+   Con::setIntVariable("$TypeMasks::DamagableItemObjectType",  DamagableItemObjectType);
    Con::setIntVariable("$TypeMasks::LightObjectType",          LightObjectType);
 
    Con::addVariable("Ease::InOut", TypeS32, &gEaseInOut, 

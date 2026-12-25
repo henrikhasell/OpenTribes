@@ -2334,9 +2334,14 @@ void ShapeBase::getT2Body(T2Layout::Body *body, bool isInitial, U32 mask,
       T2Layout::Body::Sound &slot = body->sounds[i];
       slot.present = true;
       slot.play = st.play;
-      // A profile goes out as its id, which the ghost resolves. A stopped slot
-      // parks at -1, as retail does (0x5ef375).
-      slot.profile = (st.play && st.profile) ? S32(st.profile->getId()) : -1;
+      // HH: Modified for Tribes 2 compatibility. A profile goes out as its id
+      // less DataBlockObjectIdFirst, as an image slot's datablock does; the
+      // whole id named the datablock after it, so a retail client played the
+      // next profile along (ELFGunFireSound came out as ElfFireWetSound). A
+      // stopped slot parks at -1, as retail does (0x5ef375).
+      slot.profile = (st.play && st.profile)
+                        ? S32(st.profile->getId() - DataBlockObjectIdFirst)
+                        : -1;
    }
 
    // Sent on a first body and whenever the mount changes, which the rider's
@@ -5634,13 +5639,16 @@ DefineEngineMethod( ShapeBase, getControllingObject, S32, (),,
    return 0;
 }
 
-DefineEngineMethod( ShapeBase, canCloak, bool, (),,
+// HH: Modified for Tribes 2 compatibility. Retail's canCloak (0x005f1cc0)
+// returns the string "true", or "jammed" when the object's sensor target is
+// jammed, and cloakingpack.cs compares it with $= "true". A bool came back as
+// "1", so the pack always took the jammed path and switched itself off. This
+// engine keeps no jamming state on a target yet, so the answer is "true".
+DefineEngineMethod( ShapeBase, canCloak, const char*, (),,
    "@brief Check if this object can cloak.\n\n"
-   "@return true\n"
-   
-   "@note Not implemented as it always returns true.")
+   "@return \"true\", or the reason it cannot (\"jammed\").\n")
 {
-   return true;
+   return "true";
 }
 
 DefineEngineMethod( ShapeBase, setCloaked, void, ( bool cloak ),,

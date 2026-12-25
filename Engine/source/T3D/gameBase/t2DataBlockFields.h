@@ -342,6 +342,43 @@ namespace T2Protocol
       { "ShapeBaseImageData", 24, OpRaw, 32, T2DbImageShellExitVariance },
       { "ShapeBaseImageData", 25, OpRaw, 32, T2DbImageShellVelocity },
       { "ShapeBaseImageData", 1269, OpDataBlockId, 11, T2DbImageCasing },
+   // HH: Added for Tribes 2 compatibility. The rest of the body, settled
+   // against what a retail server sends for its 45 images and their scripts.
+   // Node 3 is set when the offset is the identity, and then nodes 4-10 are
+   // not sent. Node 11 is firstPerson (set on every image), 12 mass (10 on
+   // the deployable barrels, 12 on the inventory pack), 13 and 14 usesEnergy
+   // and minEnergy (sent whatever usesEnergy says), and 15 is set on an
+   // image with a stateSequenceRandomFlash state (the two chainguns). A set
+   // flag at 16 sends the projectile's id at 1283.
+      { "ShapeBaseImageData",    3, OpFlag,   1, T2DbImageOffsetIdentity       },
+      { "ShapeBaseImageData",   11, OpFlag,   1, T2DbImageFirstPerson          },
+      { "ShapeBaseImageData",   12, OpRaw,   32, T2DbImageMass                 },
+      { "ShapeBaseImageData",   13, OpFlag,   1, T2DbImageUsesEnergy           },
+      { "ShapeBaseImageData",   14, OpRaw,   32, T2DbImageMinEnergy            },
+      { "ShapeBaseImageData",   15, OpFlag,   1, T2DbImageHasFlash             },
+      { "ShapeBaseImageData", 1283, OpDataBlockId, 11, T2DbImageProjectile     },
+   // A set flag at 17 sends muzzleFlash's id at 1282: a ShockwaveData, which
+   // only the deployable barrels give.
+      { "ShapeBaseImageData", 1282, OpDataBlockId, 11, T2DbImageMuzzleFlash    },
+   // A set flag at 18 (isSeeker) sends seekRadius, maxSeekAngle, seekTime and
+   // minSeekHeat, a flag for useTargetAudio and minTargetingDistance: the
+   // missile launcher's 400, 8, 0.5, 0.6, set and 40.
+      { "ShapeBaseImageData", 1276, OpRaw,   32, T2DbImageSeekRadius           },
+      { "ShapeBaseImageData", 1277, OpRaw,   32, T2DbImageMaxSeekAngle         },
+      { "ShapeBaseImageData", 1278, OpRaw,   32, T2DbImageSeekTime             },
+      { "ShapeBaseImageData", 1279, OpRaw,   32, T2DbImageMinSeekHeat          },
+      { "ShapeBaseImageData", 1280, OpFlag,   1, T2DbImageUseTargetAudio       },
+      { "ShapeBaseImageData", 1281, OpRaw,   32, T2DbImageMinTargetingDistance },
+   // The light type is a 2-bit select at 20 (none, constant, pulsing, weapon
+   // fire); any light sends its radius, its time as a whole number and its
+   // colour as four 7-bit floats: the flag's 3, 1000 and 0.5 0.5 0.5 1.
+      { "ShapeBaseImageData",   20, OpSelect, 2, T2DbImageLightType            },
+      { "ShapeBaseImageData", 1270, OpRaw,   32, T2DbImageLightRadius          },
+      { "ShapeBaseImageData", 1271, OpRaw,   32, T2DbImageLightTime            },
+      { "ShapeBaseImageData", 1272, OpFloat,  7, T2DataBlockField(T2DbImageLightColor + 0) },
+      { "ShapeBaseImageData", 1273, OpFloat,  7, T2DataBlockField(T2DbImageLightColor + 1) },
+      { "ShapeBaseImageData", 1274, OpFloat,  7, T2DataBlockField(T2DbImageLightColor + 2) },
+      { "ShapeBaseImageData", 1275, OpFloat,  7, T2DataBlockField(T2DbImageLightColor + 3) },
    // A TurretImageData's layout is ShapeBaseImageData's with its own run
    // inserted at node 59, so all of those keep their nodes.
       { "TurretImageData",     2, OpRaw, 32, T2DbImageMountPoint },
@@ -370,6 +407,31 @@ namespace T2Protocol
       { "TurretImageData",    10, OpFlag, 1, T2DbImageOffsetWNegative             },
       { "TurretImageData",    19, OpFlag, 1, T2DbImageCloakable },
       { "TurretImageData",    27, OpFlag, 1, T2DbImageEmap },
+
+   // HH: Added for Tribes 2 compatibility. The rest of the image's body, as
+   // ShapeBaseImageData's above. A TurretImageData's projectile, seeker and
+   // light nodes are seven past ShapeBaseImageData's.
+      { "TurretImageData",     3, OpFlag,   1, T2DbImageOffsetIdentity       },
+      { "TurretImageData",    11, OpFlag,   1, T2DbImageFirstPerson          },
+      { "TurretImageData",    12, OpRaw,   32, T2DbImageMass                 },
+      { "TurretImageData",    13, OpFlag,   1, T2DbImageUsesEnergy           },
+      { "TurretImageData",    14, OpRaw,   32, T2DbImageMinEnergy            },
+      { "TurretImageData",    15, OpFlag,   1, T2DbImageHasFlash             },
+      { "TurretImageData",  1290, OpDataBlockId, 11, T2DbImageProjectile     },
+      { "TurretImageData",  1289, OpDataBlockId, 11, T2DbImageMuzzleFlash    },
+      { "TurretImageData",  1283, OpRaw,   32, T2DbImageSeekRadius           },
+      { "TurretImageData",  1284, OpRaw,   32, T2DbImageMaxSeekAngle         },
+      { "TurretImageData",  1285, OpRaw,   32, T2DbImageSeekTime             },
+      { "TurretImageData",  1286, OpRaw,   32, T2DbImageMinSeekHeat          },
+      { "TurretImageData",  1287, OpFlag,   1, T2DbImageUseTargetAudio       },
+      { "TurretImageData",  1288, OpRaw,   32, T2DbImageMinTargetingDistance },
+      { "TurretImageData",    20, OpSelect, 2, T2DbImageLightType            },
+      { "TurretImageData",  1277, OpRaw,   32, T2DbImageLightRadius          },
+      { "TurretImageData",  1278, OpRaw,   32, T2DbImageLightTime            },
+      { "TurretImageData",  1279, OpFloat,  7, T2DataBlockField(T2DbImageLightColor + 0) },
+      { "TurretImageData",  1280, OpFloat,  7, T2DataBlockField(T2DbImageLightColor + 1) },
+      { "TurretImageData",  1281, OpFloat,  7, T2DataBlockField(T2DbImageLightColor + 2) },
+      { "TurretImageData",  1282, OpFloat,  7, T2DataBlockField(T2DbImageLightColor + 3) },
 
    // What each projectile class puts between the run every one of them opens
    // with and the tail every one of them ends with, both of which t2Layout's
@@ -846,6 +908,12 @@ namespace T2Protocol
       { "TargetProjectileData", 30, OpRaw,   32, T2DbBeamMaxFlareSize       },
       { "TargetProjectileData", 31, OpRaw,   32, T2DbBeamPulseSpeed         },
       { "TargetProjectileData", 32, OpRaw,   32, T2DbBeamPulseLength        },
+
+   // HH: Added for Tribes 2 compatibility. StaticShapeData::packData
+   // (0x006029a1) ends with the script's dynamicType as a raw word, after the
+   // noIndividualDamage flag at 39. TurretData's run starts after it.
+      { "StaticShapeData", 40, OpRaw,   32, T2DbDynamicType           },
+      { "TurretData",      40, OpRaw,   32, T2DbDynamicType           },
 
    // TurretData::packData (0x006540d0), after StaticShapeData's dynamicType.
       { "TurretData", 41, OpRaw,    32, T2DbThetaMin              },

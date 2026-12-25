@@ -142,8 +142,11 @@ IMPLEMENT_CALLBACK( Trigger, onRemove, void, ( U32 objectId ), ( objectId ),
 
 Trigger::Trigger()
 {
-   // Don't ghost by default.
-   mNetFlags.set(Ghostable | ScopeAlways);
+   // HH: Modified for Tribes 2 compatibility. Don't ghost: a retail server
+   // sends no trigger to its clients (a Firestorm join carries 24 always-ghost
+   // objects and none of them a trigger, though the stations' scripts make
+   // six), and this one sent every trigger to every client.
+   mNetFlags.clear(Ghostable | ScopeAlways);
 
    mTypeMask |= TriggerObjectType;
 

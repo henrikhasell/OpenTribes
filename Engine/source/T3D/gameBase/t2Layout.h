@@ -308,6 +308,27 @@ namespace T2Layout
       T2DbImageShellExitVariance,
       T2DbImageShellVelocity,
       T2DbImageCasing,
+      // HH: Added for Tribes 2 compatibility. The rest of
+      // ShapeBaseImageData::packData's body (0x005f5700).
+      T2DbImageOffsetIdentity,      ///< set when the offset is the identity
+      T2DbImageFirstPerson,
+      T2DbImageMass,
+      T2DbImageUsesEnergy,
+      T2DbImageMinEnergy,
+      T2DbImageHasFlash,            ///< a state sets stateSequenceRandomFlash
+      T2DbImageProjectile,
+      T2DbImageMuzzleFlash,         ///< a ShockwaveData (deployable barrels)
+      T2DbImageSeekRadius,
+      T2DbImageMaxSeekAngle,
+      T2DbImageSeekTime,
+      T2DbImageMinSeekHeat,
+      T2DbImageUseTargetAudio,
+      T2DbImageMinTargetingDistance,
+      T2DbImageLightType,
+      T2DbImageLightRadius,
+      T2DbImageLightTime,
+      T2DbImageLightColor,
+      T2DbImageLightColorLast = T2DbImageLightColor + 3,
       T2DbProjectileShapeName,
       T2DbProjectileEmitterDelay,
       T2DbProjectileBubbleEmitTime,
@@ -943,6 +964,8 @@ namespace T2Layout
       // FireballAtmosphere throws, each the only thing its body carries.
       T2DbEmissionDummyTimeMultiple,
       T2DbFireballDebris,
+      T2DbDynamicType,              ///< HH: StaticShapeData's dynamicType, in
+                                    ///< retail's type bits
 
       // JetEffectData, which is two colours, seven whole floats and a
       // texture, in the order its body carries them.
@@ -1119,6 +1142,24 @@ inline U32 t2WholeWord(F32 value)
          /// Each index arrives as a sign and a magnitude.
       bool   sequenceNegative;
       bool   sequenceVisNegative;
+
+         /// HH: Added for Tribes 2 compatibility. The state's
+         /// stateEnergyDrain, behind a flag set when it is not 0.
+      bool   hasEnergyDrain;
+      F32    energyDrain;
+         /// HH: Added for Tribes 2 compatibility. stateShockwave, the fourth
+         /// of the six flags after the timeout; set in the deployable
+         /// barrels' Fire alone.
+      bool   shockwave;
+         /// HH: Added for Tribes 2 compatibility. The fifth of the six flags
+         /// after the timeout. Retail sets it in every one of the 321 states
+         /// it sent in a Firestorm join, including those whose script clears
+         /// stateAllowImageChange; which script field it is is not known.
+      bool   fifthFlag;
+         /// HH: Added for Tribes 2 compatibility. stateSequenceRandomFlash and
+         /// stateIgnoreLoadedForReady, the two bare flags after the sequences.
+      bool   sequenceRandomFlash;
+      bool   ignoreLoadedForReady;
    };
 
    /// The states the last datablock read, in the order it read them.

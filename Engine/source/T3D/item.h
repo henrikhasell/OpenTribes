@@ -45,6 +45,10 @@ struct ItemData: public ShapeBaseData {
    F32 friction;
    F32 elasticity;
 
+   // HH: Added for Tribes 2 compatibility. The type the scripts give an item
+   // (mine.cs gives a deployed mine DamagableItemObjectType).
+   S32 dynamicTypeField;
+
    bool sticky;
    F32  gravityMod;
    F32  maxVelocity;

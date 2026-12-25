@@ -3950,6 +3950,24 @@ class ELFProjectileT2 : public RepairProjectileT2
    bool    mBlocked;
    GFXStateBlockRef mBoltSB;
 
+   // HH: Added for Tribes 2 compatibility. The server's half of the beam:
+   // what it has hold of, which it looks for itself every tick.
+   enum
+   {
+      TargetMask = Parent::NextFreeMask << 0,
+      NextFreeMask = Parent::NextFreeMask << 1
+   };
+
+   SimObjectPtr<ShapeBase> mTarget;
+
+   void findTarget();
+   static Point3F boxCentre(const SceneObject *obj);
+   static Point3F holdPoint(SceneObject *obj);
+   bool holdable(ShapeBase *obj, const Point3F &start, const VectorF &aim,
+                 bool *keep);
+   void holdTarget(ShapeBase *obj);
+   void zapTarget(ShapeBase *target, const char *callback);
+
    void clipToTarget();
    void rollLightning();
    void drawLightning(U32 bolt, const Point3F &eye) const;
@@ -3958,7 +3976,14 @@ class ELFProjectileT2 : public RepairProjectileT2
 public:
    ELFProjectileT2();
 
+   bool onAdd();
+   void onRemove();
    bool onNewDataBlock(GameBaseData *dptr, bool reload);
+   void processTick(const Move *move);
+   void getT2Body(T2Layout::Body *body, bool isInitial, U32 mask,
+                  NetConnection *conn) const;
+   void onT2BodyRead(const T2Layout::Body &body);
+   bool hasTarget() const { return bool(mTarget); }
    void advanceTime(F32 dt);
    void renderBeam(ObjectRenderInst *ri, SceneRenderState *state,
                    BaseMatInstance *overrideMat);
@@ -3991,6 +4016,302 @@ bool ELFProjectileT2::onNewDataBlock(GameBaseData *dptr, bool reload)
 
    mElf = dynamic_cast<ELFProjectileDataT2 *>(dptr);
    return mElf != NULL;
+}
+
+// HH: Added for Tribes 2 compatibility. ELFProjectile's server side: it
+// looks for a target as soon as it is added (0x0064b150) and again every tick
+// (0x0064b380), and lets go of one when it is removed (0x0064b280).
+bool ELFProjectileT2::onAdd()
+{
+   if(!Parent::onAdd())
+      return false;
+
+   if(isServerObject())
+      findTarget();
+   return true;
+}
+
+void ELFProjectileT2::onRemove()
+{
+   if(isServerObject() && bool(mTarget))
+      zapTarget(mTarget, "unzapTarget");
+
+   Parent::onRemove();
+}
+
+void ELFProjectileT2::processTick(const Move *move)
+{
+   Parent::processTick(move);
+
+   if(isServerObject())
+      findTarget();
+}
+
+/// What an ELF beam can hold, and what stops it: retail's two masks
+/// (0x007abf68, and 0x007abf60 with it for the rays). StaticShapeObjectType
+/// is not among them; a station, generator or sensor is held by the type its
+/// datablock gives it.
+static const U32 sElfTargetMask =
+   PlayerObjectType | VehicleObjectType | TurretObjectType |
+   SensorObjectType | StationObjectType | GeneratorObjectType |
+   DamagableItemObjectType;
+static const U32 sElfRayMask =
+   StaticObjectType | TerrainObjectType | InteriorObjectType |
+   ForceFieldObjectType | sElfTargetMask;
+
+/// The script callbacks a change of target makes, on the datablock:
+/// zapTarget (0x0064b590) and unzapTarget (0x0064b5f0), each given the beam,
+/// the target and the shooter, as ELFProjectileData::zapTarget(%data,
+/// %projectile, %target, %targeter) takes them.
+void ELFProjectileT2::zapTarget(ShapeBase *target, const char *callback)
+{
+   if(!mData || !target)
+      return;
+
+   char shooter[16];
+   dSprintf(shooter, sizeof(shooter), "%d", S32(mSourceObject));
+   Con::executef(mData, callback, getIdString(), target->getIdString(),
+                 shooter);
+}
+
+/// Change what the beam holds: let go of the old one, tell the clients, then
+/// take hold of the new one (0x0064b80b).
+void ELFProjectileT2::holdTarget(ShapeBase *obj)
+{
+   if(obj == mTarget)
+      return;
+
+   if(bool(mTarget))
+      zapTarget(mTarget, "unzapTarget");
+
+   setMaskBits(TargetMask);
+   mTarget = obj;
+
+   if(obj)
+      zapTarget(obj, "zapTarget");
+}
+
+/// The middle of a shape's object box, scaled and placed in the world, which
+/// is where retail measures a candidate from (0x0064bd5b).
+Point3F ELFProjectileT2::boxCentre(const SceneObject *obj)
+{
+   Point3F centre = obj->getObjBox().getCenter();
+   centre.convolve(obj->getScale());
+   obj->getTransform().mulP(centre);
+   return centre;
+}
+
+/// The point on a shape the beam ends on (0x0064d760). Retail casts the
+/// shape's own ray from the middle of its object box straight up, then
+/// straight down, a thousand metres each. Only a hit on the way down moves
+/// the point: it is placed in the world unscaled. A hit on the way up, or
+/// none at all, leaves the middle of the box.
+Point3F ELFProjectileT2::holdPoint(SceneObject *obj)
+{
+   const Point3F centre = obj->getObjBox().getCenter();
+   RayInfo info;
+   if(!obj->castRay(centre, centre + Point3F(0.0f, 0.0f, 1000.0f), &info))
+   {
+      info = RayInfo();
+      if(obj->castRay(centre, centre - Point3F(0.0f, 0.0f, 1000.0f), &info))
+      {
+         Point3F point = info.point;
+         obj->getTransform().mulP(point);
+         return point;
+      }
+   }
+   return boxCentre(obj);
+}
+
+/// Whether the beam can take hold of a shape it found: one not mounted on
+/// anything, with the curve the beam is drawn along clear to it, that can be
+/// hurt. A destroyed one is not taken, but the search stops there and the beam
+/// keeps what it had (*keep): retail returns at that point (0x0064b805,
+/// 0x0064c042) and leaves the script to notice the target is gone.
+bool ELFProjectileT2::holdable(ShapeBase *obj, const Point3F &start,
+                               const VectorF &aim, bool *keep)
+{
+   *keep = false;
+   if(!obj || obj->getObjectMount())
+      return false;
+
+   // The curve from the muzzle to the point the beam holds, bowed out along
+   // the aim, as a client draws it (0x0064cd70). It is walked in sixteen
+   // steps with the shooter left out and water in the mask (0x0064c650);
+   // anything but the target on it is in the way.
+   const Point3F end = holdPoint(obj);
+   T2BeamCurve curve;
+   curve.set(start, start + aim * (end - start).len(), end);
+
+   ShapeBase *src = resolve(mSourceObject);
+   if(src)
+      src->disableCollision();
+
+   Point3F from = curve.at(0.0f);
+   RayInfo info;
+   bool hit = false;
+   for(U32 i = 0; i < 16 && !hit; i++)
+   {
+      const Point3F to = curve.at(F32(i + 1) * 0.0625f);
+      hit = getContainer()->castRay(from, to, sElfRayMask | WaterObjectType,
+                                    &info);
+      from = to;
+   }
+
+   if(src)
+      src->enableCollision();
+
+   if(hit && info.object != obj)
+      return false;
+
+   if(obj->isInvincible())
+      return false;
+
+   if(obj->getDamageState() == ShapeBase::Destroyed)
+   {
+      *keep = true;
+      return false;
+   }
+
+   return true;
+}
+
+/// ELFProjectile's target search (0x0064b650). First what lies straight down
+/// the muzzle within beamRange; failing that, the first shape in the
+/// container within beamRange and inside the cone of beamHitWidth about the
+/// aim with nothing in the way. With neither, the beam lets go.
+void ELFProjectileT2::findTarget()
+{
+   ShapeBase *src = resolve(mSourceObject);
+   if(!src || !mElf)
+      return;
+
+   const U32 slot = getMin(mSourceSlot, U32(ShapeBase::MaxMountedImages - 1));
+   Point3F start;
+   VectorF aim;
+   src->getMuzzlePoint(slot, &start);
+   src->getMuzzleVector(slot, &aim);
+
+   // Retail starts both searches 0.4 below the muzzle (0x0064b6be).
+   start.z -= 0.4f;
+   const F32 range = mData->range;
+   const Point3F end = start + aim * range;
+
+   bool keep;
+   src->disableCollision();
+   RayInfo info;
+   const bool hit = getContainer()->castRay(start, end, sElfRayMask, &info);
+   src->enableCollision();
+
+   if(hit && info.object && (info.object->getTypeMask() & sElfTargetMask))
+   {
+      ShapeBase *obj = dynamic_cast<ShapeBase *>(info.object);
+      if(holdable(obj, start, aim, &keep))
+      {
+         holdTarget(obj);
+         return;
+      }
+      if(keep)
+         return;
+   }
+
+   // The box the cone fits in: the start, the end, and the end pushed out
+   // along each axis by the cone's radius there.
+   const F32 spread = range * mSqrt(getMax(0.0f,
+                         1.0f - mElf->hitAngleCos * mElf->hitAngleCos));
+   Box3F box(start, start);
+   box.extend(end);
+   box.extend(end + Point3F(spread, spread, spread));
+   box.extend(end - Point3F(spread, spread, spread));
+
+   Vector<SceneObject *> found;
+   getContainer()->findObjectList(box, sElfTargetMask, &found);
+
+   for(U32 i = 0; i < found.size(); i++)
+   {
+      SceneObject *candidate = found[i];
+      if(candidate->getObjectMount())
+         continue;
+
+      const Point3F centre = boxCentre(candidate);
+      VectorF to = centre - start;
+      const F32 dist = to.len();
+      if(dist > range || dist <= 0.0f)
+         continue;
+
+      // Retail leaves the beam itself out of this ray, not the shooter
+      // (0x0064befc); the beam has no collision of its own.
+      const bool blocked =
+         getContainer()->castRay(start, centre, sElfRayMask, &info) &&
+         info.object != candidate;
+      if(blocked)
+         continue;
+
+      to /= dist;
+      if(mDot(to, aim) < mElf->hitAngleCos)
+         continue;
+
+      ShapeBase *obj = dynamic_cast<ShapeBase *>(candidate);
+      if(!obj)
+         continue;
+      if(holdable(obj, start, aim, &keep))
+      {
+         holdTarget(obj);
+         return;
+      }
+      if(keep)
+         return;
+   }
+
+   holdTarget(NULL);
+}
+
+// HH: Added for Tribes 2 compatibility. ELFProjectile::packUpdate (0x0064d360)
+// writes, after GameBase's part and on every update, a flag set while the
+// beam has both a source and a target, then a flag set when the connection
+// has ghosted both, then the source (11 bits), its slot (3 bits) and the
+// target (11 bits). A client that reads the first flag clear lets go of both
+// ends and draws nothing, so a beam with no target is not drawn.
+void ELFProjectileT2::getT2Body(T2Layout::Body *body, bool isInitial,
+                                U32 mask, NetConnection *conn) const
+{
+   GameBase::getT2Body(body, isInitial, mask, conn);
+
+   body->hasPosition = false;
+   body->hasRotation = false;
+   body->hasScale = false;
+
+   ShapeBase *target = mTarget;
+   if(!mSourceObject || !target)
+      return;
+
+   body->beamInitial = true;
+
+   const S32 source = launchSourceGhost(mSourceObject, conn);
+   const S32 held = conn ? conn->getGhostIndex(target) : -1;
+   if(source < 0 || held < 0)
+      return;
+
+   body->flightWords = true;
+   body->hasSourceObject = true;
+   body->sourceObject = U32(source);
+   body->sourceSlot = getMin(mSourceSlot, U32(ShapeBase::MaxMountedImages - 1));
+   body->hasBeamTarget = true;
+   body->beamTarget = U32(held);
+}
+
+// HH: Added for Tribes 2 compatibility. The client's half of that update
+// (0x0064d360's unpack): with the first flag clear the server has let go, so
+// both ends go and the beam stops drawing.
+void ELFProjectileT2::onT2BodyRead(const T2Layout::Body &body)
+{
+   Parent::onT2BodyRead(body);
+
+   if(!body.beamInitial)
+   {
+      mSourceObject = 0;
+      mTargetObject = 0;
+   }
 }
 
 void ELFProjectileT2::rollLightning()
@@ -4818,6 +5139,16 @@ IMPLEMENT_BEAM_PAIR_T2( ELFProjectile, ELFProjectileData,
                         ELFProjectileDataT2, ELFProjectileT2 );
 IMPLEMENT_BEAM_PAIR_T2( ShockLanceProjectile, ShockLanceProjectileData,
                         ShockLanceProjectileDataT2, ShockLanceProjectileT2 );
+
+// HH: Added for Tribes 2 compatibility. ELFProjectile::hasTarget (0x0064d9d0,
+// registered at 0x0064d9f0): whether the beam holds anything. ElfGunImage's
+// onFire asks it of a beam it has just made, which has already searched once
+// in onAdd, and plays the dry-fire sound when it holds nothing.
+ConsoleMethod(ELFProjectileT2, hasTarget, bool, 2, 2,
+              "() Whether the beam holds a target.")
+{
+   return object->hasTarget();
+}
 
 //----------------------------------------------------------------------------
 
