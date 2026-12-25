@@ -1842,8 +1842,10 @@ void ProjectileT2::step(F32 dt)
       // HH: Added for Tribes 2 compatibility.
       // A grenade launched from a muzzle clamped onto a field starts its
       // flight on the field's face, where the box test names no normal and
-      // the container makes one up (straight up). Retail's grenade comes
-      // back off the field there, so the face the leg starts on stands in.
+      // the container makes one up (straight up). Retail's box test leaves
+      // that normal unset (see ForceFieldBare::entryFaceNormal) and its
+      // grenade came back off the field, so the face the leg starts on
+      // stands in.
       if(info.t == 0.0f)
          if(ForceFieldBare *field = dynamic_cast<ForceFieldBare *>(info.object))
             field->entryFaceNormal(from, to, &info.normal);

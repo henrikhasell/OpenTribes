@@ -1987,7 +1987,8 @@ S32 ShapeBase::getNodeIndex(U32 imageSlot,StringTableEntry nodeName)
 // HH: Modified for Tribes 2 compatibility.
 // ShapeBase::getCorrectedAim (0x005f7a30): aim the muzzle at whatever the eye
 // sees straight ahead, out to 500 m, through every type of object but this
-// one and what is mounted on it. Something closer than 6 m is aimed past, at
+// one and what it rides on: its mount, that mount's mount, and so on
+// (0x005f7b02 follows mMount.object). Something closer than 6 m is aimed past, at
 // 6 m along the same line, so the shot does not bend hard at a near wall.
 bool ShapeBase::getCorrectedAim(const MatrixF& muzzleMat, VectorF* result)
 {
@@ -2004,14 +2005,14 @@ bool ShapeBase::getCorrectedAim(const MatrixF& muzzleMat, VectorF* result)
    muzzleMat.getColumn(3, &muzzlePos);
 
    disableCollision();
-   for (SceneObject *obj = getMountList(); obj; obj = obj->getMountLink())
+   for (SceneObject *obj = getObjectMount(); obj; obj = obj->getObjectMount())
       obj->disableCollision();
 
    RayInfo rinfo;
    if (getContainer()->castRay(eyePos, collidePoint, 0xFFFFFFFF, &rinfo))
       collidePoint = rinfo.point;
 
-   for (SceneObject *obj = getMountList(); obj; obj = obj->getMountLink())
+   for (SceneObject *obj = getObjectMount(); obj; obj = obj->getObjectMount())
       obj->enableCollision();
    enableCollision();
 
