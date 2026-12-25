@@ -3568,13 +3568,6 @@ void Player::updateLookAnimation(F32 dT)
    // Calculate our interpolated head position.
    Point3F renderHead = delta.head + delta.headVec * dT;
 
-   // HH: Added for Tribes 2 compatibility.
-   // A server's player keeps the pose of a level head: on the retail server
-   // the eye, the hand and the muzzle stay where they are whatever the
-   // player's pitch, and only the eye's rotation follows it.
-   if (!isGhost())
-      renderHead.zero();
-
    // Adjust look pos.  This assumes that the animations match
    // the min and max look angles provided in the datablock.
    if (mArmAnimation.thread) 
@@ -5752,8 +5745,6 @@ void Player::getEyeTransform(MatrixF* mat)
 {
    getEyeBaseTransform(mat);
 
-   // The shape instance is animated in getEyeBaseTransform() so we're
-   // good here when attempting to get the eye node position on the server.
    S32 imageIndex = -1;
    S32 shapeIndex = -1;
    MountedImage* image = NULL;
@@ -5794,9 +5785,12 @@ void Player::getEyeBaseTransform(MatrixF* mat)
    // from the animation and supply our own rotation.
    MatrixF pmat,xmat,zmat;
 
-   if(!isGhost()) 
-      mShapeInstance->animate();
-
+   // HH: Modified for Tribes 2 compatibility.
+   // The eye is read from the pose the shape last took; a server does not
+   // pose it afresh here (Player::getEyeTransform, 0x005d9aa0). A server
+   // poses the shape when an image enters its fire state and when a ray or
+   // a poly list tests it, so the eye, the hand and the muzzle follow the
+   // pitch only from then.
    xmat.set(EulerF(mHead.x, 0.0f, 0.0f));
 
    if (mUseHeadZCalc)

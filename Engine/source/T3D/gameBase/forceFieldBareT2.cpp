@@ -522,6 +522,13 @@ bool ForceFieldBare::castRay(const Point3F &start, const Point3F &end,
 /// A ray that starts on a face of the field crosses no face, so castRay names
 /// no normal for it. This is the face it starts on and heads in through, if
 /// it starts on one.
+///
+/// It is not a copy of a retail rule. Retail's Box3F::collideLine (0x00552ee0)
+/// writes the normal only when an axis's entry time is above nought, so for
+/// such a ray it hands back stack memory it never set. In the case measured
+/// (a grenade fired from a muzzle clamped onto a field) that memory held about
+/// the face's own normal and the grenade came back off the face; this face
+/// stands in for it.
 bool ForceFieldBare::entryFaceNormal(const Point3F &start, const Point3F &end,
                                      VectorF *normal) const
 {
