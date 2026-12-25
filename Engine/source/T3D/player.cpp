@@ -5897,8 +5897,15 @@ void Player::getMuzzleTransform(U32 imageSlot,MatrixF* mat)
 
    MatrixF nmat;
    Parent::getRetractionTransform(imageSlot,&nmat);
+
+   // HH: Modified for Tribes 2 compatibility.
+   // The wall test runs from the player's mount node for the slot, the hand,
+   // not from the image's origin, which sits about 0.4 m further forward
+   // (0x005d9c6c calls ShapeBase::getMountTransform, 0x005f7540, with the
+   // image slot). A hand inside a force field so clamps the muzzle to the
+   // hand and the shot goes off against the field.
    MatrixF smat;
-   Parent::getImageTransform(imageSlot,&smat);
+   Parent::getMountTransform(imageSlot, MatrixF::Identity, &smat);
 
    disableCollision();
 
