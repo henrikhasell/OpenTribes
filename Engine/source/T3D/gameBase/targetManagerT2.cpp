@@ -413,7 +413,7 @@ void TargetManagerT2::updateJamming(S32 t)
 
    {
       Target &target = mTargets[t];
-      target.jamFlags = 0;
+      target.jamFlags &= ~(JamActive | JamJammed);
       if(!target.allocated || !target.object)
          return;
 
@@ -559,14 +559,28 @@ void TargetManagerT2::updateSensors()
    mBlock[BlockCursor] = last;
 }
 
-// HH: Added for Tribes 2 compatibility. Which sensor groups sense one target.
-// A target is sensed by a group when an allocated target of that group
-// carries a SensorData which reaches it: within detectRadius, moving fast
-// enough, inside the field of view when the sensor only sees there, and with
-// a clear line of sight when it uses one. Friends are not sensed. The line of
-// sight is retail's (0x00672804): terrain, interiors and shapes stop it, and
-// the two targets and the target's mount are left out of it. Both ends are
-// measured from where the sensor pass measures them (sensorCentre).
+// HH: Added for Tribes 2 compatibility. Which sensor groups sense one target,
+// as retail's sensor pass works it out (0x00671ef0). Every other allocated
+// target with a SensorData that detects, on a shape that is enabled, may
+// detect it; each sensor adds its group to one of four lists by the kind of
+// sensor it is (sensorKind), and the lists that count for the target make its
+// mask (kindsThatSee). A sensor sees the target when:
+//  - the target's always- or never-visible masks don't already name the
+//    sensor's group (0x0067228f);
+//  - its list doesn't already hold the group with the same ping state
+//    (0x006723b4);
+//  - the two aren't in the same place, and it is within detectRadius
+//    (0x00672405, 0x00672486);
+//  - it moves at least detectMinVelocity, when that is set (0x00672496);
+//  - with detectsFOVOnly, it lies within the sensor's field of view: the
+//    sensor shape's camera fov when useObjectFOV, and then, with
+//    detectFOVPercent, its world sphere fills at least that percentage of
+//    the view's half-height; otherwise within detectFOV (0x006724f5);
+//  - with detectsUsingLOS, the line from centre to centre is clear of
+//    terrain, interiors and shapes, the two and the target's mount left out
+//    (0x006727bd).
+// A sensor with detectionPings pings what it sees unless the target's group
+// is friendly to it (0x006728a6); the ping goes on the target's flags.
 void TargetManagerT2::updateSensing(S32 t)
 {
    const U32 losMask = TerrainObjectType | InteriorObjectType |
@@ -574,14 +588,19 @@ void TargetManagerT2::updateSensing(S32 t)
 
    Target &target = mTargets[t];
    target.sensedMask = 0;
+   target.jamFlags &= ~JamPinged;
    if(!target.allocated || !target.object)
       return;
+
+   GameBase *targetObj = target.object;
+   const Point3F at = sensorCentre(targetObj);
+   U32 lists[4] = { 0, 0, 0, 0 };
+   bool pinged = false;
 
    for(S32 o = 0; o < MaxTargets; o++)
    {
       const Target &observer = mTargets[o];
-      if(o == t || !observer.allocated || !observer.object ||
-         observer.sensorGroup <= 0 || observer.sensorGroup >= SensorGroups)
+      if(o == t || !observer.allocated || !observer.object)
          continue;
 
       const SensorData *sensor =
@@ -589,58 +608,97 @@ void TargetManagerT2::updateSensing(S32 t)
       if(!sensor)
          continue;
 
-      const U32 bit = 1u << observer.sensorGroup;
-      if(target.sensorGroup == observer.sensorGroup ||
-         (target.friendlyMask & bit) || (target.sensedMask & bit))
+      ShapeBase *shape = dynamic_cast<ShapeBase *>((GameBase *)observer.object);
+      if(!shape || shape->getDamageState() != ShapeBase::Enabled)
          continue;
 
-      const Point3F eye = sensorCentre(observer.object);
-      MatrixF xf = observer.object->getTransform();
-      Point3F forward;
-      xf.getColumn(1, &forward);
-
-      const Point3F at = sensorCentre(target.object);
-      const Point3F delta = at - eye;
-      const F32 dist = delta.len();
-      if(dist > sensor->detectRadius)
+      const U32 bit = 1u << (U32(observer.sensorGroup) & 31);
+      if((target.alwaysVisMask | target.neverVisMask) & bit)
          continue;
-      if(target.object->getVelocity().len() < sensor->detectMinVelocity)
+      if(!sensor->detects)
          continue;
 
-      if(sensor->detectsFOVOnly && dist > 0.0f)
+      const U32 kind = sensorKind(sensor);
+      U32 &list = lists[kind == SenseActive ? 0 : kind == SenseCloaked ? 1 :
+                        kind == SensePassive ? 2 : 3];
+      if((list & bit) && pinged == sensor->detectionPings)
+         continue;
+
+      const Point3F eye = sensorCentre(shape);
+      VectorF delta = at - eye;
+      if(delta.x * delta.x <= 0.0001f && delta.y * delta.y <= 0.0001f &&
+         delta.z * delta.z <= 0.0001f)
+         continue;
+
+      const F32 distSq = delta.lenSquared();
+      if(distSq > sensor->detectRadius * sensor->detectRadius)
+         continue;
+
+      if(sensor->detectMinVelocity != 0.0f &&
+         targetObj->getVelocity().lenSquared() <
+            sensor->detectMinVelocity * sensor->detectMinVelocity)
+         continue;
+
+      if(sensor->detectsFOVOnly)
       {
-         const F32 cosHalf = mCos(mDegToRad(sensor->detectFOV * 0.5f));
-         if(mDot(forward, delta) / dist < cosHalf)
+         MatrixF eyeMat;
+         shape->getEyeTransform(&eyeMat);
+         VectorF forward;
+         eyeMat.getColumn(1, &forward);
+
+         VectorF dir = delta;
+         dir.normalizeSafe();
+         const F32 cosAngle = mClampF(mDot(dir, forward), -1.0f, 1.0f);
+
+         if(sensor->useObjectFOV)
+         {
+            const F32 half = mDegToRad(shape->getCameraFov()) * 0.5f;
+            if(cosAngle < mCos(half))
+               continue;
+            if(sensor->detectFOVPercent != 0.0f)
+            {
+               const F32 dist = mSqrt(distSq);
+               const F32 share = targetObj->getWorldSphere().radius /
+                                 (dist * mTan(half)) * 100.0f;
+               if(share < sensor->detectFOVPercent)
+                  continue;
+            }
+         }
+         else if(cosAngle < mCos(mDegToRad(sensor->detectFOV) * 0.5f))
             continue;
       }
 
       if(sensor->detectsUsingLOS)
       {
-         SceneObject *mount =
-            (target.object->getTypeMask() & ShapeBaseObjectType)
-            ? target.object->getObjectMount() : NULL;
-         observer.object->disableCollision();
-         target.object->disableCollision();
+         SceneObject *mount = (targetObj->getTypeMask() & ShapeBaseObjectType)
+                              ? targetObj->getObjectMount() : NULL;
+         targetObj->disableCollision();
+         shape->disableCollision();
          if(mount)
             mount->disableCollision();
          RayInfo ray;
-         const bool blocked =
-            gServerContainer.castRay(eye, at, losMask, &ray);
-         observer.object->enableCollision();
-         target.object->enableCollision();
+         const bool blocked = gServerContainer.castRay(eye, at, losMask, &ray);
+         targetObj->enableCollision();
+         shape->enableCollision();
          if(mount)
             mount->enableCollision();
          if(blocked)
             continue;
       }
 
-      // Jamming, cloaking and passive jamming hide a target from the kinds
-      // of sensor that do not detect them.
-      if(!(sensorKind(sensor) & kindsThatSee(target)))
-         continue;
-
-      target.sensedMask |= bit;
+      list |= bit;
+      if(sensor->detectionPings &&
+         !(observer.friendlyMask & (1u << (U32(target.sensorGroup) & 31))))
+         pinged = true;
    }
+
+   const U32 kinds = kindsThatSee(target);
+   if(kinds & SenseActive)  target.sensedMask |= lists[0];
+   if(kinds & SenseCloaked) target.sensedMask |= lists[1];
+   if(kinds & SensePassive) target.sensedMask |= lists[2];
+   if(kinds & SensePlain)   target.sensedMask |= lists[3];
+   if(pinged)
+      target.jamFlags |= JamPinged;
 }
 
 bool TargetManagerT2::isTargetVisible(S32 id, S32 group) const

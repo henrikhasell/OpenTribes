@@ -79,14 +79,17 @@ public:
       U32  renderMask;
       /// The SensorData it senses with, which updateSensors reads.
       SimObjectPtr<SimDataBlock> sensorData;
-      /// HH: Added for Tribes 2 compatibility. JamActive and JamJammed, as
-      /// the last updateSensors pass left them (retail's target +0x3c).
+      /// HH: Added for Tribes 2 compatibility. JamPinged, JamActive and
+      /// JamJammed, as the last sensor pass left them (retail's target
+      /// +0x3c).
       U32  jamFlags;
    };
 
    /// The jamming bits of Target::jamFlags (retail 0x00672b87).
    enum JamFlag
    {
+      /// Seen this pass by a sensor that pings (retail's 0x2).
+      JamPinged = 0x2,
       /// Jamming itself, or inside a jammer that hides it: only a sensor
       /// that detects active jamming sees it.
       JamActive = 0x4,
