@@ -1584,7 +1584,6 @@ void GameConnection::writePacket(BitStream *bstream, PacketNotify *note)
          // assume that the control object will write in a compression point
          if(bstream->writeFlag(controlBodyNeeded()))
          {
-
             bstream->writeInt(gIndex, NetConnection::GhostIdBitSize);
 #ifdef TORQUE_NET_STATS
             U32 beginSize = bstream->getBitPosition();

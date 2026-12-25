@@ -334,21 +334,17 @@ void StdServerProcessList::onTickObject( ProcessObject *pobj )
 
       // Do we really need to test the control object each iteration? Does it change?
       for ( m = 0; m < numMoves && con && con->getControlObject() == obj; m++, movePtr++ )
-      {         
-         #ifdef TORQUE_DEBUG_NET_MOVES
-         U32 sum = Move::ChecksumMask & obj->getPacketDataChecksum(obj->getControllingClient());
-         #endif
-      
+      {
          if ( obj->isTicking() )
             obj->processTick( movePtr );
 
          // HH: Modified for Tribes 2 compatibility. A Tribes 2 move carries no
          // checksum: the client sends one hash of its control object per
-         // packet, which readPacket compares (mControlForceMismatch), as
-         // retail's server does. Comparing each move's empty checksum here
-         // marked every move a mismatch, so the server resent the whole
-         // control object in every packet; retail sends it only when the
-         // packet's hash disagrees.
+         // packet, which readPacket stores and writePacket compares
+         // (GameConnection::controlBodyNeeded), as retail's server does.
+         // Comparing each move's empty checksum here marked every move a
+         // mismatch, so the server resent the whole control object in every
+         // packet; retail sends it only when the packet's hash disagrees.
       }
 
       con->mMoveList->clearMoves( m );

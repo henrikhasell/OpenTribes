@@ -381,7 +381,6 @@ NetConnection::NetConnection()
    mRoundTripTime = 0;
    mPacketLoss = 0;
    mNextTableHash = NULL;
-   mSendDelayCredit = 0;
    mConnectionState = NotConnected;
 
    mCurrentDownloadingFile = NULL;

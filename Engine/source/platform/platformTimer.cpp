@@ -49,52 +49,24 @@ void TimeManager::_updateTime()
          Platform::sleep(1);
    }
 
-   static Uint64 sLast = SDL_GetPerformanceCounter();
-   const Uint64 now = SDL_GetPerformanceCounter();
-   const S32 delta = S32(((now - sLast) * 1000) / SDL_GetPerformanceFrequency());
+   const U64 now = SDL_GetPerformanceCounter();
+   const S32 delta = S32(((now - mLastCount) * 1000) / SDL_GetPerformanceFrequency());
    if(delta <= 2)
       return;
 
-   sLast = now;
+   mLastCount = now;
    timeEvent.trigger(delta);
 }
 
 TimeManager::TimeManager()
 {
-   mBackground = false;
-   mTimer = PlatformTimer::create();
+   mLastCount = SDL_GetPerformanceCounter();
    Process::notify(this, &TimeManager::_updateTime, PROCESS_TIME_ORDER);
-   
-   mForegroundThreshold = 5;
-   mBackgroundThreshold = 10;
 }
 
 TimeManager::~TimeManager()
 {
    Process::remove(this, &TimeManager::_updateTime);
-   delete mTimer;
-}
-
-void TimeManager::setForegroundThreshold(const S32 msInterval)
-{
-   AssertFatal(msInterval > 0, "TimeManager::setForegroundThreshold - should have at least 1 ms between time events to avoid math problems!");
-   mForegroundThreshold = msInterval;
-}
-
-const S32 TimeManager::getForegroundThreshold() const
-{
-   return mForegroundThreshold;
-}
-
-void TimeManager::setBackgroundThreshold(const S32 msInterval)
-{
-   AssertFatal(msInterval > 0, "TimeManager::setBackgroundThreshold - should have at least 1 ms between time events to avoid math problems!");
-   mBackgroundThreshold = msInterval;
-}
-
-const S32 TimeManager::getBackgroundThreshold() const
-{
-   return mBackgroundThreshold;
 }
 
 //----------------------------------------------------------------------------------
