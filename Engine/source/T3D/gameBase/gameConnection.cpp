@@ -50,6 +50,28 @@
    #include "T3D/gameBase/std/stdMoveList.h"
 #endif
 
+#ifdef TRIBESNEXT_QOL
+#include "T3D/player.h"
+#include "T3D/vehicles/flyingVehicle.h"
+#include "T3D/vehicles/hoverVehicle.h"
+#include "T3D/vehicles/wheeledVehicle.h"
+
+// HH: Added for Tribes 2 compatibility. The 2025 QoL patch's IFC22.dll puts
+// its control-object checksum cache (0x100274f0) in the getPacketDataChecksum
+// slot of four vtables only (0x1002800f to 0x1002806f): Player (0x79ccc4),
+// FlyingVehicle (0x7a648c), WheeledVehicle (0x7a6f10) and HoverVehicle
+// (0x7a7b14). Every other class, the turrets and cameras among them, and any
+// subclass of these four, keeps retail's hash on every packet.
+static bool usesControlChecksumCacheQoL(GameBase *obj)
+{
+   const AbstractClassRep *rep = obj->getClassRep();
+   return rep == Player::getStaticClassRep()
+       || rep == FlyingVehicle::getStaticClassRep()
+       || rep == WheeledVehicle::getStaticClassRep()
+       || rep == HoverVehicle::getStaticClassRep();
+}
+#endif
+
 //----------------------------------------------------------------------------
 #define MAX_MOVE_PACKET_SENDS 4
 
@@ -1545,20 +1567,21 @@ void GameConnection::writePacket(BitStream *bstream, PacketNotify *note)
          // HH: Added for Tribes 2 compatibility. Retail sends the control
          // object unless the client's last hash is set and equals the
          // object's hash now (0x005fcab8 to 0x005fcadf). The 2025 QoL patch's
-         // IFC22.dll replaces getPacketDataChecksum in the four classes that
-         // use it (0x100274f0, at 0x1002800f to 0x1002806f): once this
-         // connection has sent a packet since the last server tick it returns
-         // the client's hash instead of hashing again, so a second packet in
-         // the same tick never carries the control object. A new control
-         // object is still sent.
+         // IFC22.dll replaces getPacketDataChecksum in four classes
+         // (see usesControlChecksumCacheQoL): once this connection has sent a
+         // packet since the last server tick it returns the client's hash
+         // instead of hashing again, so a second packet in the same tick
+         // never carries one of those control objects. A new control object
+         // is still sent.
          bool sendControl = mControlForceMismatch;
          if(!sendControl)
          {
             sendControl = true;
             if(mLastClientChecksum != 0)
             {
-               const U32 sum = sentSinceServerTickQoL() ? mLastClientChecksum
-                                                        : mControlObject->getPacketDataChecksum(this);
+               const bool cached = usesControlChecksumCacheQoL(mControlObject) && sentSinceServerTickQoL();
+               const U32 sum = cached ? mLastClientChecksum
+                                      : mControlObject->getPacketDataChecksum(this);
                if(sum == mLastClientChecksum)
                   sendControl = false;
             }
