@@ -22,6 +22,7 @@
 
 #include "platform/platform.h"
 #include "T3D/shapeBase.h"
+#include "T3D/gameBase/targetManagerT2.h"
 #include "T3D/gameBase/targetsT2.h"
 
 #include "core/dnet.h"
@@ -1238,6 +1239,8 @@ ShapeBase::ShapeBase()
    mLastRenderFrame( 0 ),
    mLastRenderDistance( 0.0f ),
    mCloaked( false ),
+   mPassiveJammed( false ),
+   mJammerFXPending( false ),
    mCloakLevel( 0.0f ),
    mDamageFlash( 0.0f ),
    mWhiteOut( 0.0f ),
@@ -2241,9 +2244,18 @@ void ShapeBase::getT2Body(T2Layout::Body *body, bool isInitial, U32 mask,
       body->damageDir = damageDir;
    }
 
+   // HH: Added for Tribes 2 compatibility. setJammerFX's mark goes out on the
+   // next body under the shield's mask, in place of a flash, and is cleared
+   // there, so only the first connection written gets it (0x005eef9c).
+   if (!isInitial && (mask & ShieldMask) && mJammerFXPending)
+   {
+      body->hasJammerFX = true;
+      mJammerFXPending = false;
+   }
+
    // The flash goes out once, on the body after the shield turned a hit away.
    // The energy is the share left, which the ghost reads as its strength.
-   if (mDataBlock && !isInitial && (mask & ShieldMask))
+   if (mDataBlock && !isInitial && (mask & ShieldMask) && !body->hasJammerFX)
    {
       const F32 maxEnergy = mDataBlock->maxEnergy;
       body->hasShield = true;
@@ -5640,15 +5652,40 @@ DefineEngineMethod( ShapeBase, getControllingObject, S32, (),,
 }
 
 // HH: Modified for Tribes 2 compatibility. Retail's canCloak (0x005f1cc0)
-// returns the string "true", or "jammed" when the object's sensor target is
-// jammed, and cloakingpack.cs compares it with $= "true". A bool came back as
-// "1", so the pack always took the jammed path and switched itself off. This
-// engine keeps no jamming state on a target yet, so the answer is "true".
+// returns the string "jammed" when the object's target is jammed (bit 0x8 of
+// the flags the sensor pass leaves on it), and "true" otherwise or when it
+// has no target. cloakingpack.cs compares the result with $= "true".
 DefineEngineMethod( ShapeBase, canCloak, const char*, (),,
    "@brief Check if this object can cloak.\n\n"
-   "@return \"true\", or the reason it cannot (\"jammed\").\n")
+   "@return \"true\", or \"jammed\" when a jammer reaches it.\n")
 {
+   const S32 target = object->getTarget();
+   if(target >= 0 && target < TargetManagerT2::MaxTargets &&
+      (TargetManagerT2::server()->getTarget(target).jamFlags &
+       TargetManagerT2::JamJammed))
+      return "jammed";
    return "true";
+}
+
+// HH: Added for Tribes 2 compatibility. ShapeBase::setPassiveJammed
+// (0x005f1d50): on the server, whether the shape is passively jammed, which
+// cloakingpack.cs sets while the pack is worn.
+// HH: Added for Tribes 2 compatibility. ShapeBase::setJammerFX (0x005f2620)
+// takes a bool but never reads it: it marks the shape (ShapeBase+0x774) and
+// its shield mask (0x80), and the next body carries the jammer's arm of the
+// shield block. sensorjammerpack.cs calls it when the pack goes on and off.
+DefineEngineMethod( ShapeBase, setJammerFX, void, ( bool on ),,
+   "@brief Mark the jammer effect for the next update.\n\n")
+{
+   TORQUE_UNUSED(on);
+   object->setJammerFX();
+}
+
+DefineEngineMethod( ShapeBase, setPassiveJammed, void, ( bool jammed ),,
+   "@brief Set whether the object is passively jammed.\n\n")
+{
+   if(object->isServerObject())
+      object->setPassiveJammed(jammed);
 }
 
 DefineEngineMethod( ShapeBase, setCloaked, void, ( bool cloak ),,

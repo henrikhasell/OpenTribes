@@ -1564,8 +1564,18 @@ void GameConnection::writePacket(BitStream *bstream, PacketNotify *note)
             bstream->writeInt(camIndex, NetConnection::GhostIdBitSize);
       }
 
-      bstream->writeFlag(mSensorPing);
-      bstream->writeFlag(mSensorJammed);
+      // HH: Modified for Tribes 2 compatibility. Retail's writePacket
+      // (0x005fca2e) takes both from the control object's target: pinged by
+      // a sensor (0x2), and actively jammed (0x4).
+      U32 sensorFlags = 0;
+      if (!mControlObject.isNull())
+      {
+         const S32 target = mControlObject->getTarget();
+         if (target >= 0 && target < TargetManagerT2::MaxTargets)
+            sensorFlags = TargetManagerT2::server()->getTarget(target).jamFlags;
+      }
+      bstream->writeFlag(sensorFlags & TargetManagerT2::JamPinged);
+      bstream->writeFlag(sensorFlags & TargetManagerT2::JamActive);
 
       if (bstream->writeFlag(gIndex != -1))
       {

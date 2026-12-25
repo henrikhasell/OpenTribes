@@ -76,6 +76,7 @@ namespace T2Layout
       bool    hasDamageDir;
       Point3F damageDir;
       bool    hasShield;            ///< the shield turned a hit away
+      bool    hasJammerFX;          ///< HH: setJammerFX marked the shape
       Point3F shieldNormal;
       F32     shieldEnergy;         ///< share of maxEnergy left, 0 to 1
       bool    hasExplodePoint;

@@ -22,6 +22,7 @@
 
 #include "platform/platform.h"
 #include "T3D/gameBase/std/stdGameProcess.h"
+#include "T3D/gameBase/targetManagerT2.h"
 
 #include "platform/profiler.h"
 #include "console/consoleTypes.h"
@@ -378,6 +379,10 @@ void StdServerProcessList::advanceObjects()
    #ifdef TORQUE_DEBUG_NET_MOVES
    Con::printf("Advance server time...");
    #endif
+
+   // HH: Added for Tribes 2 compatibility. Retail runs its sensor pass once
+   // a tick, before the objects tick (0x006023aa).
+   TargetManagerT2::server()->updateSensors();
 
    Parent::advanceObjects();
 

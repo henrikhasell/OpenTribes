@@ -44,6 +44,7 @@ void TargetManagerT2::clearTarget(Target &target)
    target.neverVisMask  = 0;
    target.friendlyMask  = 0;
    target.sensedMask    = 0;
+   target.jamFlags      = 0;
    target.renderMask    = 0;
    target.sensorData    = NULL;
 }
@@ -302,8 +303,7 @@ void TargetManagerT2::setGroupColours(S32 group, U32 mask, const ColorI &colour)
 
 // HH: Added for Tribes 2 compatibility. The SensorData a target senses with,
 // given to it by setTargetSensorData. These are the stock script's fields with
-// retail's defaults (0x66a180). Jamming, cloaking and pings are read but not
-// yet acted on.
+// retail's defaults (0x66a180). Pings are read but not yet acted on.
 class SensorData : public DataBlockT2
 {
    typedef DataBlockT2 Parent;
@@ -381,24 +381,226 @@ void SensorData::initPersistFields()
 
 //----------------------------------------------------------------------------
 
+// HH: Added for Tribes 2 compatibility. Where retail's sensor pass measures a
+// target from (0x00672068): a player's eye, anything else the middle of its
+// world box.
+static Point3F sensorCentre(GameBase *obj)
+{
+   if(obj->getTypeMask() & PlayerObjectType)
+   {
+      MatrixF eye;
+      static_cast<ShapeBase *>(obj)->getEyeTransform(&eye);
+      return eye.getPosition();
+   }
+   return obj->getWorldBox().getCenter();
+}
+
+/// HH: Added for Tribes 2 compatibility. The jamming half of retail's sensor
+/// pass (0x00671ef0). For each target it walks every other allocated target
+/// whose SensorData jams, in index order:
+///  - a target whose own sensor jams is actively jammed;
+///  - only a shape that is enabled jams;
+///  - the jammer reaches it within jamRadius, and with a clear line from
+///    centre to centre when jamsUsingLOS (terrain, interiors and shapes stop
+///    it; the two objects and the target's mount are left out, 0x006729b0);
+///  - a jammer of its own group actively jams it; another group's jammer
+///    jams it, and actively jams it unless jamsOnlyGroup (0x00672a5b).
+/// A jammed shape that is cloaked is told to uncloak (0x00672bf7).
+void TargetManagerT2::updateJamming(S32 t)
+{
+   const U32 losMask = TerrainObjectType | InteriorObjectType |
+                       ShapeBaseObjectType;
+
+   {
+      Target &target = mTargets[t];
+      target.jamFlags &= ~(JamActive | JamJammed);
+      if(!target.allocated || !target.object)
+         return;
+
+      GameBase *targetObj = target.object;
+      const Point3F at = sensorCentre(targetObj);
+      bool active = false;
+      bool jammed = false;
+
+      for(S32 o = 0; o < MaxTargets; o++)
+      {
+         const Target &jammer = mTargets[o];
+         if(!jammer.allocated || !jammer.object)
+            continue;
+         const SensorData *sensor =
+            dynamic_cast<const SensorData *>(jammer.sensorData.getObject());
+         if(!sensor)
+            continue;
+
+         if(o == t)
+         {
+            if(sensor->jams)
+               active = true;
+            continue;
+         }
+
+         ShapeBase *jammerShape = dynamic_cast<ShapeBase *>(
+            (GameBase *)jammer.object);
+         if(!jammerShape ||
+            jammerShape->getDamageState() != ShapeBase::Enabled)
+            continue;
+         if(!sensor->jams)
+            continue;
+         if(active && jammed)
+            continue;
+
+         const bool sameGroup = jammer.sensorGroup == target.sensorGroup;
+         if(sameGroup && active)
+            continue;
+         if(!sameGroup && jammed && sensor->jamsOnlyGroup)
+            continue;
+
+         const Point3F from = sensorCentre(jammerShape);
+         if((at - from).lenSquared() > sensor->jamRadius * sensor->jamRadius)
+            continue;
+
+         if(sensor->jamsUsingLOS)
+         {
+            SceneObject *mount = (targetObj->getTypeMask() & ShapeBaseObjectType)
+                                 ? targetObj->getObjectMount() : NULL;
+            targetObj->disableCollision();
+            jammerShape->disableCollision();
+            if(mount)
+               mount->disableCollision();
+            RayInfo ray;
+            const bool blocked =
+               gServerContainer.castRay(from, at, losMask, &ray);
+            targetObj->enableCollision();
+            jammerShape->enableCollision();
+            if(mount)
+               mount->enableCollision();
+            if(blocked)
+               continue;
+         }
+
+         if(sameGroup)
+            active = true;
+         else
+         {
+            active = !sensor->jamsOnlyGroup;
+            jammed = true;
+         }
+      }
+
+      if(active)
+         target.jamFlags |= JamActive;
+      if(jammed)
+      {
+         target.jamFlags |= JamJammed;
+         if(ShapeBase *shape = dynamic_cast<ShapeBase *>(targetObj))
+            shape->forceUncloak("jammed");
+      }
+   }
+}
+
+/// HH: Added for Tribes 2 compatibility. Which of retail's four detection
+/// lists a sensor adds a target's group to (0x0067236f): one that detects
+/// active jamming, else one that detects cloaking, else one that detects
+/// passive jamming, else a plain one.
+enum SensorKind { SenseActive = 1, SenseCloaked = 2, SensePassive = 4,
+                  SensePlain = 8 };
+
+static U32 sensorKind(const SensorData *sensor)
+{
+   if(sensor->detectsActiveJammed)
+      return SenseActive;
+   if(sensor->detectsCloaked)
+      return SenseCloaked;
+   if(sensor->detectsPassiveJammed)
+      return SensePassive;
+   return SensePlain;
+}
+
+/// HH: Added for Tribes 2 compatibility. Which lists count for a target
+/// (0x00672b02): an actively jammed one only shows to the first, a cloaked
+/// one to the first two, a passively jammed one to the first three, and
+/// anything else to all four.
+static U32 kindsThatSee(const TargetManagerT2::Target &target)
+{
+   if(target.jamFlags & TargetManagerT2::JamActive)
+      return SenseActive;
+   ShapeBase *shape = dynamic_cast<ShapeBase *>((GameBase *)target.object);
+   if(shape && shape->getCloakedState())
+      return SenseActive | SenseCloaked;
+   if(shape && shape->isPassiveJammed())
+      return SenseActive | SenseCloaked | SensePassive;
+   return SenseActive | SenseCloaked | SensePassive | SensePlain;
+}
+
+// HH: Added for Tribes 2 compatibility. Retail runs its sensor pass once a
+// tick, before the objects tick (0x006023aa, in the server process list's
+// advance), and each pass covers only part of the targets (0x00671ef0): it
+// goes on from the target after the last one it reached, and stops once it
+// has done allocated / 32 + 1 targets that have objects, or has been round
+// all of them. Each target is so refreshed about once every 32 ticks.
 void TargetManagerT2::updateSensors()
 {
-   // HH: Added for Tribes 2 compatibility. A target is sensed by a group when an
-   // allocated target of that group carries a SensorData which reaches it:
-   // within detectRadius, moving fast enough, inside the field of view when the
-   // sensor only sees there, and with a clear line of sight when it uses one.
-   // Friends are not sensed. The line of sight is the turret's (LOSMask), and
-   // the two targets' own collision is off for it, as the turret's is.
-   const U32 losMask = TerrainObjectType | InteriorObjectType | VehicleObjectType;
+   const U32 allocated = MaxTargets - freeCount();
+   const U32 perPass = (allocated >> 5) + 1;
+   const U32 start = mBlock[BlockCursor];
+   U32 last = start;
+   U32 done = 0;
+   for(U32 i = start + 1; i - start < U32(MaxTargets) && done < perPass; i++)
+   {
+      const S32 t = S32(i & (MaxTargets - 1));
+      if(!mTargets[t].allocated || !mTargets[t].object)
+         continue;
 
-   for(S32 t = 0; t < MaxTargets; t++)
-      mTargets[t].sensedMask = 0;
+      updateJamming(t);
+      updateSensing(t);
+      last = i;
+      done++;
+   }
+   mBlock[BlockCursor] = last;
+}
+
+// HH: Added for Tribes 2 compatibility. Which sensor groups sense one target,
+// as retail's sensor pass works it out (0x00671ef0). Every other allocated
+// target with a SensorData that detects, on a shape that is enabled, may
+// detect it; each sensor adds its group to one of four lists by the kind of
+// sensor it is (sensorKind), and the lists that count for the target make its
+// mask (kindsThatSee). A sensor sees the target when:
+//  - the target's always- or never-visible masks don't already name the
+//    sensor's group (0x0067228f);
+//  - its list doesn't already hold the group with the same ping state
+//    (0x006723b4);
+//  - the two aren't in the same place, and it is within detectRadius
+//    (0x00672405, 0x00672486);
+//  - it moves at least detectMinVelocity, when that is set (0x00672496);
+//  - with detectsFOVOnly, it lies within the sensor's field of view: the
+//    sensor shape's camera fov when useObjectFOV, and then, with
+//    detectFOVPercent, its world sphere fills at least that percentage of
+//    the view's half-height; otherwise within detectFOV (0x006724f5);
+//  - with detectsUsingLOS, the line from centre to centre is clear of
+//    terrain, interiors and shapes, the two and the target's mount left out
+//    (0x006727bd).
+// A sensor with detectionPings pings what it sees unless the target's group
+// is friendly to it (0x006728a6); the ping goes on the target's flags.
+void TargetManagerT2::updateSensing(S32 t)
+{
+   const U32 losMask = TerrainObjectType | InteriorObjectType |
+                       ShapeBaseObjectType;
+
+   Target &target = mTargets[t];
+   target.sensedMask = 0;
+   target.jamFlags &= ~JamPinged;
+   if(!target.allocated || !target.object)
+      return;
+
+   GameBase *targetObj = target.object;
+   const Point3F at = sensorCentre(targetObj);
+   U32 lists[4] = { 0, 0, 0, 0 };
+   bool pinged = false;
 
    for(S32 o = 0; o < MaxTargets; o++)
    {
       const Target &observer = mTargets[o];
-      if(!observer.allocated || !observer.object ||
-         observer.sensorGroup <= 0 || observer.sensorGroup >= SensorGroups)
+      if(o == t || !observer.allocated || !observer.object)
          continue;
 
       const SensorData *sensor =
@@ -406,52 +608,97 @@ void TargetManagerT2::updateSensors()
       if(!sensor)
          continue;
 
-      const U32 bit = 1u << observer.sensorGroup;
-      const Point3F eye = observer.object->getWorldBox().getCenter();
-      MatrixF xf = observer.object->getTransform();
-      Point3F forward;
-      xf.getColumn(1, &forward);
+      ShapeBase *shape = dynamic_cast<ShapeBase *>((GameBase *)observer.object);
+      if(!shape || shape->getDamageState() != ShapeBase::Enabled)
+         continue;
 
-      for(S32 t = 0; t < MaxTargets; t++)
+      const U32 bit = 1u << (U32(observer.sensorGroup) & 31);
+      if((target.alwaysVisMask | target.neverVisMask) & bit)
+         continue;
+      if(!sensor->detects)
+         continue;
+
+      const U32 kind = sensorKind(sensor);
+      U32 &list = lists[kind == SenseActive ? 0 : kind == SenseCloaked ? 1 :
+                        kind == SensePassive ? 2 : 3];
+      if((list & bit) && pinged == sensor->detectionPings)
+         continue;
+
+      const Point3F eye = sensorCentre(shape);
+      VectorF delta = at - eye;
+      if(delta.x * delta.x <= 0.0001f && delta.y * delta.y <= 0.0001f &&
+         delta.z * delta.z <= 0.0001f)
+         continue;
+
+      const F32 distSq = delta.lenSquared();
+      if(distSq > sensor->detectRadius * sensor->detectRadius)
+         continue;
+
+      if(sensor->detectMinVelocity != 0.0f &&
+         targetObj->getVelocity().lenSquared() <
+            sensor->detectMinVelocity * sensor->detectMinVelocity)
+         continue;
+
+      if(sensor->detectsFOVOnly)
       {
-         Target &target = mTargets[t];
-         if(t == o || !target.allocated || !target.object)
-            continue;
-         if(target.sensorGroup == observer.sensorGroup ||
-            (target.friendlyMask & bit) || (target.sensedMask & bit))
-            continue;
+         MatrixF eyeMat;
+         shape->getEyeTransform(&eyeMat);
+         VectorF forward;
+         eyeMat.getColumn(1, &forward);
 
-         const Point3F at = target.object->getWorldBox().getCenter();
-         const Point3F delta = at - eye;
-         const F32 dist = delta.len();
-         if(dist > sensor->detectRadius)
-            continue;
-         if(target.object->getVelocity().len() < sensor->detectMinVelocity)
-            continue;
+         VectorF dir = delta;
+         dir.normalizeSafe();
+         const F32 cosAngle = mClampF(mDot(dir, forward), -1.0f, 1.0f);
 
-         if(sensor->detectsFOVOnly && dist > 0.0f)
+         if(sensor->useObjectFOV)
          {
-            const F32 cosHalf = mCos(mDegToRad(sensor->detectFOV * 0.5f));
-            if(mDot(forward, delta) / dist < cosHalf)
+            const F32 half = mDegToRad(shape->getCameraFov()) * 0.5f;
+            if(cosAngle < mCos(half))
                continue;
+            if(sensor->detectFOVPercent != 0.0f)
+            {
+               const F32 dist = mSqrt(distSq);
+               const F32 share = targetObj->getWorldSphere().radius /
+                                 (dist * mTan(half)) * 100.0f;
+               if(share < sensor->detectFOVPercent)
+                  continue;
+            }
          }
-
-         if(sensor->detectsUsingLOS)
-         {
-            observer.object->disableCollision();
-            target.object->disableCollision();
-            RayInfo ray;
-            const bool blocked =
-               gServerContainer.castRay(eye, at, losMask, &ray);
-            observer.object->enableCollision();
-            target.object->enableCollision();
-            if(blocked)
-               continue;
-         }
-
-         target.sensedMask |= bit;
+         else if(cosAngle < mCos(mDegToRad(sensor->detectFOV) * 0.5f))
+            continue;
       }
+
+      if(sensor->detectsUsingLOS)
+      {
+         SceneObject *mount = (targetObj->getTypeMask() & ShapeBaseObjectType)
+                              ? targetObj->getObjectMount() : NULL;
+         targetObj->disableCollision();
+         shape->disableCollision();
+         if(mount)
+            mount->disableCollision();
+         RayInfo ray;
+         const bool blocked = gServerContainer.castRay(eye, at, losMask, &ray);
+         targetObj->enableCollision();
+         shape->enableCollision();
+         if(mount)
+            mount->enableCollision();
+         if(blocked)
+            continue;
+      }
+
+      list |= bit;
+      if(sensor->detectionPings &&
+         !(observer.friendlyMask & (1u << (U32(target.sensorGroup) & 31))))
+         pinged = true;
    }
+
+   const U32 kinds = kindsThatSee(target);
+   if(kinds & SenseActive)  target.sensedMask |= lists[0];
+   if(kinds & SenseCloaked) target.sensedMask |= lists[1];
+   if(kinds & SensePassive) target.sensedMask |= lists[2];
+   if(kinds & SensePlain)   target.sensedMask |= lists[3];
+   if(pinged)
+      target.jamFlags |= JamPinged;
 }
 
 bool TargetManagerT2::isTargetVisible(S32 id, S32 group) const
@@ -587,6 +834,19 @@ ConsoleFunction(resetTargets, void, 1, 1, "resetTargets()")
    // 0x66e2c0.  The scripts' resetTargetManager, at every mission load and
    // when the server goes down.
    TargetManagerT2::server()->resetTargets();
+}
+
+// HH: Added for Tribes 2 compatibility. isTargetVisible (0x0066f6b0): whether
+// a sensor group sees a target, which ai.cs asks of cloaked players.
+ConsoleFunction(isTargetVisible, bool, 3, 3, "isTargetVisible(target, sensorGroup)")
+{
+   const S32 id = validateTarget(dAtoi(argv[1]), "cIsTargetVisible", false);
+   if(id == -1)
+      return false;
+   const S32 group = validateSensorGroup(dAtoi(argv[2]), "cIsTargetVisible");
+   if(group == -1)
+      return false;
+   return TargetManagerT2::server()->isTargetVisible(id, group);
 }
 
 ConsoleFunction(getTargetSensorGroup, S32, 2, 2, "getTargetSensorGroup(targetId)")
