@@ -57,6 +57,8 @@ public:
    void onRemove();
    bool onNewDataBlock(GameBaseData *dptr, bool reload);
    bool unpackUpdate(BitStream *stream, bool isInitial);
+   void getT2Body(T2Layout::Body *body, bool isInitial, U32 mask,
+                  NetConnection *conn) const;
 
    void advanceTime(F32 dt);
 
