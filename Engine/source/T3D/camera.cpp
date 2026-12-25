@@ -35,7 +35,12 @@
 #include "math/mathUtils.h"
 #include "math/mTransform.h"
 
-#define MaxPitch 1.5706f
+// HH: Modified for Tribes 2 compatibility. Retail's Camera::processTick
+// (0x005cbd1f) clamps the pitch to +/-1.3962 (80 degrees), not to a right
+// angle. A retail client predicts its observer camera with that limit, so a
+// server that let the camera look further up disagreed with it on every
+// check and kept correcting it.
+#define MaxPitch 1.3962f
 #define CameraRadius 0.05f;
 
 
@@ -525,6 +530,16 @@ void Camera::processTick(const Move* move)
          mRot.x += rotVec.x;
          mRot.z += rotVec.z;
          clampPitchAngle(mRot.x);
+
+         // HH: Added for Tribes 2 compatibility. Retail brings the heading
+         // back by a turn once it passes half a turn, and moves the tick's
+         // starting heading with it so the interpolation does not spin
+         // (0x005cbd69). It never wraps the other way.
+         if(mRot.z > M_PI_F)
+         {
+            mRot.z -= M_2PI_F;
+            mDelta.rotVec.z -= M_2PI_F;
+         }
       }
 
       // Update position
