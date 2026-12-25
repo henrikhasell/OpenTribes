@@ -3961,6 +3961,8 @@ class ELFProjectileT2 : public RepairProjectileT2
    SimObjectPtr<ShapeBase> mTarget;
 
    void findTarget();
+   static Point3F boxCentre(const SceneObject *obj);
+   static Point3F holdPoint(SceneObject *obj);
    bool holdable(ShapeBase *obj, const Point3F &start, const VectorF &aim,
                  bool *keep);
    void holdTarget(ShapeBase *obj);
@@ -3980,6 +3982,7 @@ public:
    void processTick(const Move *move);
    void getT2Body(T2Layout::Body *body, bool isInitial, U32 mask,
                   NetConnection *conn) const;
+   bool hasTarget() const { return bool(mTarget); }
    void advanceTime(F32 dt);
    void renderBeam(ObjectRenderInst *ri, SceneRenderState *state,
                    BaseMatInstance *overrideMat);
@@ -4087,6 +4090,38 @@ void ELFProjectileT2::holdTarget(ShapeBase *obj)
       zapTarget(obj, "zapTarget");
 }
 
+/// The middle of a shape's object box, scaled and placed in the world, which
+/// is where retail measures a candidate from (0x0064bd5b).
+Point3F ELFProjectileT2::boxCentre(const SceneObject *obj)
+{
+   Point3F centre = obj->getObjBox().getCenter();
+   centre.convolve(obj->getScale());
+   obj->getTransform().mulP(centre);
+   return centre;
+}
+
+/// The point on a shape the beam ends on (0x0064d760). Retail casts the
+/// shape's own ray from the middle of its object box straight up, then
+/// straight down, a thousand metres each. Only a hit on the way down moves
+/// the point: it is placed in the world unscaled. A hit on the way up, or
+/// none at all, leaves the middle of the box.
+Point3F ELFProjectileT2::holdPoint(SceneObject *obj)
+{
+   const Point3F centre = obj->getObjBox().getCenter();
+   RayInfo info;
+   if(!obj->castRay(centre, centre + Point3F(0.0f, 0.0f, 1000.0f), &info))
+   {
+      info = RayInfo();
+      if(obj->castRay(centre, centre - Point3F(0.0f, 0.0f, 1000.0f), &info))
+      {
+         Point3F point = info.point;
+         obj->getTransform().mulP(point);
+         return point;
+      }
+   }
+   return boxCentre(obj);
+}
+
 /// Whether the beam can take hold of a shape it found: one not mounted on
 /// anything, with the curve the beam is drawn along clear to it, that can be
 /// hurt. A destroyed one is not taken, but the search stops there and the beam
@@ -4099,11 +4134,11 @@ bool ELFProjectileT2::holdable(ShapeBase *obj, const Point3F &start,
    if(!obj || obj->getObjectMount())
       return false;
 
-   // The curve from the muzzle to the target, bowed out along the aim, as a
-   // client draws it; anything else on it is in the way (0x0064cd70). Retail
-   // ends it on a point it finds on the target's surface (0x0064d760); this
-   // ends it at the middle of the target's box.
-   const Point3F end = obj->getWorldBox().getCenter();
+   // The curve from the muzzle to the point the beam holds, bowed out along
+   // the aim, as a client draws it (0x0064cd70). It is walked in sixteen
+   // steps with the shooter left out and water in the mask (0x0064c650);
+   // anything but the target on it is in the way.
+   const Point3F end = holdPoint(obj);
    T2BeamCurve curve;
    curve.set(start, start + aim * (end - start).len(), end);
 
@@ -4116,8 +4151,9 @@ bool ELFProjectileT2::holdable(ShapeBase *obj, const Point3F &start,
    bool hit = false;
    for(U32 i = 0; i < 16 && !hit; i++)
    {
-      const Point3F to = curve.at(F32(i + 1) / 16.0f);
-      hit = getContainer()->castRay(from, to, sElfRayMask, &info);
+      const Point3F to = curve.at(F32(i + 1) * 0.0625f);
+      hit = getContainer()->castRay(from, to, sElfRayMask | WaterObjectType,
+                                    &info);
       from = to;
    }
 
@@ -4196,17 +4232,17 @@ void ELFProjectileT2::findTarget()
       if(candidate->getObjectMount())
          continue;
 
-      const Point3F centre = candidate->getWorldBox().getCenter();
+      const Point3F centre = boxCentre(candidate);
       VectorF to = centre - start;
       const F32 dist = to.len();
       if(dist > range || dist <= 0.0f)
          continue;
 
-      src->disableCollision();
+      // Retail leaves the beam itself out of this ray, not the shooter
+      // (0x0064befc); the beam has no collision of its own.
       const bool blocked =
          getContainer()->castRay(start, centre, sElfRayMask, &info) &&
          info.object != candidate;
-      src->enableCollision();
       if(blocked)
          continue;
 
@@ -5088,6 +5124,16 @@ IMPLEMENT_BEAM_PAIR_T2( ELFProjectile, ELFProjectileData,
                         ELFProjectileDataT2, ELFProjectileT2 );
 IMPLEMENT_BEAM_PAIR_T2( ShockLanceProjectile, ShockLanceProjectileData,
                         ShockLanceProjectileDataT2, ShockLanceProjectileT2 );
+
+// HH: Added for Tribes 2 compatibility. ELFProjectile::hasTarget (0x0064d9d0,
+// registered at 0x0064d9f0): whether the beam holds anything. ElfGunImage's
+// onFire asks it of a beam it has just made, which has already searched once
+// in onAdd, and plays the dry-fire sound when it holds nothing.
+ConsoleMethod(ELFProjectileT2, hasTarget, bool, 2, 2,
+              "() Whether the beam holds a target.")
+{
+   return object->hasTarget();
+}
 
 //----------------------------------------------------------------------------
 

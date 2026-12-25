@@ -2869,6 +2869,19 @@ void ShapeBase::updateImageState(U32 imageSlot,F32 dt)
    image.rDT = dt;
    F32 elapsed;
 
+   // HH: Modified for Tribes 2 compatibility. Retail's updateImageState
+   // (0x005f8f4c) drains the state's stateEnergyDrain for the whole tick, in
+   // the state the image is in when the tick starts. Draining only the part
+   // of the tick before the state's timeout drained nothing in a state with
+   // no timeout, such as the ELF gun's Fire.
+   if (imageData.usesEnergy)
+   {
+      F32 newEnergy = getEnergyLevel() - image.state->energyDrain * dt;
+      if (newEnergy < 0)
+         newEnergy = 0;
+      setEnergyLevel(newEnergy);
+   }
+
 TICKAGAIN:
 
    ShapeBaseImageData::StateData& stateData = *image.state;
@@ -2886,14 +2899,9 @@ TICKAGAIN:
    // Energy management
    if (imageData.usesEnergy) 
    {
-      F32 newEnergy = getEnergyLevel() - stateData.energyDrain * dt;
-      if (newEnergy < 0)
-         newEnergy = 0;
-      setEnergyLevel(newEnergy);
-
       if (!isGhost()) 
       {
-         bool ammo = newEnergy > imageData.minEnergy;
+         bool ammo = getEnergyLevel() > imageData.minEnergy;
          if (ammo != image.ammo) 
          {
             setMaskBits(ImageMask);
