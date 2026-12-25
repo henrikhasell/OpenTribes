@@ -23,27 +23,40 @@
 #include "platform/platformTimer.h"
 #include "core/util/journal/process.h"
 
+#include <SDL3/SDL_timer.h>
+#include <thread>
+
+#include "core/util/journal/journal.h"
+#include "windowManager/platformWindowMgr.h"
+
 void TimeManager::_updateTime()
 {
-   // Calculate & filter time delta since last event.
-
-   // How long since last update?
-   S32 delta = mTimer->getElapsedMs();
-
-   // Now - we want to try to sleep until the time threshold will hit.
-   S32 msTillThresh = (mBackground ? mBackgroundThreshold : mForegroundThreshold) - delta;
-
-   if(msTillThresh > 0)
+   // HH: Modified for Tribes 2 compatibility. Retail's main loop (0x00560b81)
+   // skips its sleep while a journal plays back, and otherwise calls
+   // Sleep(0) once a window has been opened (0x0083bfd8, set at 0x005616fa)
+   // and Sleep(1) on a dedicated server. Its timer (0x005618d0), the same on
+   // both, posts a time event only once more than 2 ms have gone by, as
+   // whole milliseconds truncated from the performance counter, and restarts
+   // the count so the part of a millisecond left over is dropped. Ticks
+   // therefore land a few milliseconds apart in virtual time, which is what
+   // spaces a 64 ms packet delay to two or three ticks, and the dropped
+   // fractions run the game clock a little slow.
+   if(!Journal::IsPlaying())
    {
-      // There's some time to go, so let's sleep.
-      Platform::sleep( msTillThresh );
+      if(WindowManager && WindowManager->getFirstWindow())
+         std::this_thread::yield();
+      else
+         Platform::sleep(1);
    }
 
-   // Ok - let's grab the new elapsed and send that out.
-   S32 finalDelta = mTimer->getElapsedMs();
-   mTimer->reset();
+   static Uint64 sLast = SDL_GetPerformanceCounter();
+   const Uint64 now = SDL_GetPerformanceCounter();
+   const S32 delta = S32(((now - sLast) * 1000) / SDL_GetPerformanceFrequency());
+   if(delta <= 2)
+      return;
 
-   timeEvent.trigger(finalDelta);
+   sLast = now;
+   timeEvent.trigger(delta);
 }
 
 TimeManager::TimeManager()
