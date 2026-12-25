@@ -520,7 +520,6 @@ private:
    /// @{
 
    U32 mProtocolVersion;
-   U32 mSendDelayCredit;
    U32 mConnectSequence;
 
    // HH: Modified for Tribes 2 compatibility.

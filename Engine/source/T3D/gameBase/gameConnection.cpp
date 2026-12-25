@@ -44,11 +44,7 @@
 #include "console/engineAPI.h"
 #include "math/mTransform.h"
 
-#ifdef TORQUE_HIFI_NET
-   #include "T3D/gameBase/hifi/hifiMoveList.h"
-#else
-   #include "T3D/gameBase/std/stdMoveList.h"
-#endif
+#include "T3D/gameBase/std/stdMoveList.h"
 
 //----------------------------------------------------------------------------
 #define MAX_MOVE_PACKET_SENDS 4
@@ -220,11 +216,7 @@ GameConnection::GameConnection()
    mControlObject = NULL;
    mCameraObject = NULL;
 
-#ifdef TORQUE_HIFI_NET
-   mMoveList = new HifiMoveList();
-#else
    mMoveList = new StdMoveList();
-#endif
 
    mMoveList->setConnection( this );
 
@@ -233,6 +225,7 @@ GameConnection::GameConnection()
    mMaxDataBlockModifiedKey = 0;
    mAuthInfo = NULL;
    mControlForceMismatch = false;
+   mClientControlChecksum = 0;
    mConnectArgc = 0;
 
    for(U32 i = 0; i < MaxConnectArgs; i++)
@@ -1360,7 +1353,7 @@ void GameConnection::readPacket(BitStream *bstream)
 
       if ( bstream->readFlag() ) // gIndex != -1
       {
-         if ( bstream->readFlag() ) // mMoveList->isMismatch() || mControlForceMismatch
+         if ( bstream->readFlag() ) // controlBodyNeeded()
          {
             // the control object is dirty...so we get an update:
             bool callScript = false;
@@ -1452,10 +1445,9 @@ void GameConnection::readPacket(BitStream *bstream)
       // object state it last took, and sends its moves after both.
       mCameraPos = bstream->readFlag() ? 0.0f : 1.0f;
 
-      U32 checksum;
-      bstream->read(&checksum);
-      if(mControlObject.isNull() || checksum != mControlObject->getPacketDataChecksum(this))
-         mControlForceMismatch = true;
+      // Retail stores the hash as it arrives (0x005fc3dd) and compares it
+      // only when it next writes a packet (controlBodyNeeded).
+      bstream->read(&mClientControlChecksum);
 
       mMoveList->serverReadMovePacket(bstream);
 
@@ -1482,6 +1474,18 @@ void GameConnection::readPacket(BitStream *bstream)
       ClientProcessList::get()->clientCatchup(this);
       PROFILE_END();
    }
+}
+
+// HH: Added for Tribes 2 compatibility. Retail's writePacket (0x005fcabf)
+// sends the control object's body unless the hash the client sent in its last
+// packet is non-zero and equals the control object's hash as the packet is
+// written. A new control object is always sent (setControlObject).
+bool GameConnection::controlBodyNeeded()
+{
+   if(mControlForceMismatch || mControlObject.isNull())
+      return true;
+   return mClientControlChecksum == 0 ||
+          mClientControlChecksum != mControlObject->getPacketDataChecksum(this);
 }
 
 void GameConnection::writePacket(BitStream *bstream, PacketNotify *note)
@@ -1570,15 +1574,8 @@ void GameConnection::writePacket(BitStream *bstream, PacketNotify *note)
       if (bstream->writeFlag(gIndex != -1))
       {
          // assume that the control object will write in a compression point
-         if(bstream->writeFlag(mMoveList->isMismatch() || mControlForceMismatch))
+         if(bstream->writeFlag(controlBodyNeeded()))
          {
-#ifdef TORQUE_DEBUG_NET
-            if (mMoveList->isMismatch())
-               Con::printf("packetDataChecksum disagree!");
-            else
-               Con::printf("packetDataChecksum disagree! (force)");
-#endif
-
             bstream->writeInt(gIndex, NetConnection::GhostIdBitSize);
 #ifdef TORQUE_NET_STATS
             U32 beginSize = bstream->getBitPosition();
