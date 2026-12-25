@@ -460,10 +460,13 @@ void ShapeBaseImageData::readT2States()
             // this.
       this->stateDirection[i] = state.direction;
 
-            // The chaingun's Fire is the only state in the game that sets this, and
-            // retail has it ejecting a shell and carrying a flash sequence alike.
+            // HH: Modified for Tribes 2 compatibility. The flash and the drain
+            // come in their own fields now, as retail sends them.
       this->stateEjectShell[i] = state.ejectShell;
-      this->stateSequenceRandomFlash[i] = state.ejectShell;
+      this->stateSequenceRandomFlash[i] = state.sequenceRandomFlash;
+      this->stateIgnoreLoadedForReady[i] = state.ignoreLoadedForReady;
+      this->stateEnergyDrain[i] = state.hasEnergyDrain ? state.energyDrain
+                                                       : 0.0f;
       if( state.sound >= 0 )
          *reinterpret_cast< U32 * >( &this->stateSound[i] ) =
             ( ( U32( state.sound ) + DataBlockObjectIdFirst ) << 1 ) | 0x1;
@@ -526,12 +529,92 @@ void ShapeBaseImageData::publishT2Data()
    // with the flag that says that quaternion's w is negative. The client's
    // reader builds the mount offset back from these; eyeOffset is not on the
    // wire, since no retail script sets one.
-   const Point3F pos = mountOffset.getPosition();
-   const QuatF rot( mountOffset );
-   const F32 offset[6] = { pos.x, pos.y, pos.z, rot.x, rot.y, rot.z };
-   for( U32 i = 0; i < 6; i++ )
-      T2Layout::publishDataBlockWhole( T2Layout::T2DbImageOffset + i, offset[i] );
-   T2Layout::publishDataBlockFlag( T2Layout::T2DbImageOffsetWNegative, rot.w < 0.0f );
+   //
+   // HH: Modified for Tribes 2 compatibility. An identity offset goes out as a
+   // set flag alone, as retail sends "0 0 0" (0x005f5741).
+   const bool identity = mountOffset.isIdentity();
+   T2Layout::publishDataBlockFlag( T2Layout::T2DbImageOffsetIdentity, identity );
+   if( !identity )
+   {
+      const Point3F pos = mountOffset.getPosition();
+      const QuatF rot( mountOffset );
+      const F32 offset[6] = { pos.x, pos.y, pos.z, rot.x, rot.y, rot.z };
+      for( U32 i = 0; i < 6; i++ )
+         T2Layout::publishDataBlockWhole( T2Layout::T2DbImageOffset + i, offset[i] );
+      T2Layout::publishDataBlockFlag( T2Layout::T2DbImageOffsetWNegative, rot.w < 0.0f );
+   }
+
+   // HH: Added for Tribes 2 compatibility. What follows the offset, in the
+   // order retail's body carries it.
+   T2Layout::publishDataBlockFlag( T2Layout::T2DbImageFirstPerson, firstPerson );
+   T2Layout::publishDataBlockWhole( T2Layout::T2DbImageMass, mass );
+   T2Layout::publishDataBlockFlag( T2Layout::T2DbImageUsesEnergy, usesEnergy );
+   T2Layout::publishDataBlockWhole( T2Layout::T2DbImageMinEnergy, minEnergy );
+
+   bool randomFlash = false;
+   for( U32 i = 0; i < MaxStates && !randomFlash; i++ )
+      randomFlash = stateName[ i ] && stateName[ i ][ 0 ] &&
+                    stateSequenceRandomFlash[ i ];
+   T2Layout::publishDataBlockFlag( T2Layout::T2DbImageHasFlash, randomFlash );
+
+   if( projectile )
+      T2Layout::publishDataBlockWord( T2Layout::T2DbImageProjectile,
+                                      projectile->getId() - DataBlockObjectIdFirst );
+
+   // The muzzle flash a deployable barrel gives, a ShockwaveData this engine
+   // has no field for, so it is read back from the datablock's own fields.
+   const char *flash = getDataField( StringTable->insert( "muzzleFlash" ), NULL );
+   SimDataBlock *flashBlock = NULL;
+   if( flash && flash[ 0 ] && Sim::findObject( flash, flashBlock ) )
+      T2Layout::publishDataBlockWord( T2Layout::T2DbImageMuzzleFlash,
+                                      flashBlock->getId() - DataBlockObjectIdFirst );
+
+   // A seeker's lock: seekRadius, maxSeekAngle, seekTime and useTargetAudio
+   // are script fields this engine does not register, so they are read back
+   // from the datablock's own fields.
+   if( isSeeker )
+   {
+      const F32 seekRadius = dAtof( getDataField( StringTable->insert( "seekRadius" ), NULL ) );
+      const F32 maxSeekAngle = dAtof( getDataField( StringTable->insert( "maxSeekAngle" ), NULL ) );
+      const F32 seekTime = dAtof( getDataField( StringTable->insert( "seekTime" ), NULL ) );
+      // Retail's default is true: the missile launcher, which leaves it
+      // unset, goes out with it set, and only the AA barrel clears it.
+      const char *targetAudio = getDataField( StringTable->insert( "useTargetAudio" ), NULL );
+      const bool useTargetAudio = !targetAudio || !targetAudio[ 0 ] || dAtob( targetAudio );
+      T2Layout::publishDataBlockWhole( T2Layout::T2DbImageSeekRadius, seekRadius );
+      T2Layout::publishDataBlockWhole( T2Layout::T2DbImageMaxSeekAngle, maxSeekAngle );
+      T2Layout::publishDataBlockWhole( T2Layout::T2DbImageSeekTime, seekTime );
+      T2Layout::publishDataBlockWhole( T2Layout::T2DbImageMinSeekHeat, minSeekHeat );
+      T2Layout::publishDataBlockFlag( T2Layout::T2DbImageUseTargetAudio, useTargetAudio );
+      T2Layout::publishDataBlockWhole( T2Layout::T2DbImageMinTargetingDistance,
+                                       minTargetingDistance );
+   }
+
+   // The light: retail's types are none, constant, pulsing and weapon fire,
+   // and its scripts give a light's length as lightTime, which this engine
+   // calls lightDuration and does not take from that name.
+   U32 light = 0;
+   switch( lightType )
+   {
+      case ConstantLight:
+      case SpotLight:       light = 1; break;
+      case PulsingLight:    light = 2; break;
+      case WeaponFireLight: light = 3; break;
+      default:              light = 0; break;
+   }
+   T2Layout::publishDataBlockWord( T2Layout::T2DbImageLightType, light );
+   if( light )
+   {
+      const char *time = getDataField( StringTable->insert( "lightTime" ), NULL );
+      const S32 lightTime = time && time[ 0 ] ? dAtoi( time ) : lightDuration;
+      T2Layout::publishDataBlockWhole( T2Layout::T2DbImageLightRadius, lightRadius );
+      T2Layout::publishDataBlockWord( T2Layout::T2DbImageLightTime, U32( lightTime ) );
+      const F32 colour[4] = { lightColor.red, lightColor.green,
+                              lightColor.blue, lightColor.alpha };
+      for( U32 i = 0; i < 4; i++ )
+         T2Layout::publishDataBlockFloat( T2Layout::T2DbImageLightColor + i,
+                                          mClampF( colour[ i ], 0.0f, 1.0f ), 7 );
+   }
 
    T2Layout::publishDataBlockFlag( T2Layout::T2DbImageCloakable, cloakable );
    T2Layout::publishDataBlockFlag( T2Layout::T2DbImageEmap, emap );
@@ -599,6 +682,18 @@ void ShapeBaseImageData::publishT2Data()
       state.loaded = U32( stateLoaded[ i ] );
       state.spin = U32( stateSpin[ i ] );
       state.recoil = U32( stateRecoil[ i ] );
+
+      // HH: Added for Tribes 2 compatibility. The drain behind its flag, the
+      // flag retail sets in every state, and the two flags after the
+      // sequences.
+      state.hasEnergyDrain = stateEnergyDrain[ i ] != 0.0f;
+      state.energyDrain = stateEnergyDrain[ i ];
+      char index[ 8 ];
+      dSprintf( index, sizeof( index ), "%u", i );
+      state.shockwave = dAtob( getDataField( StringTable->insert( "stateShockwave" ), index ) );
+      state.fifthFlag = true;
+      state.sequenceRandomFlash = stateSequenceRandomFlash[ i ];
+      state.ignoreLoadedForReady = stateIgnoreLoadedForReady[ i ];
 
       state.sound = -1;
       if( stateSound[ i ] )

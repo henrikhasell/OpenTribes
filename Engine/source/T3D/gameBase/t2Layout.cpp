@@ -1564,6 +1564,12 @@ enum T2StatePart
    T2StateSequence,
    T2StateSequenceVisSign,
    T2StateSequenceVis,
+   // HH: Added for Tribes 2 compatibility.
+   T2StateShockwave,
+   T2StateFifthFlag,
+   T2StateEnergyDrain,
+   T2StateRandomFlash,
+   T2StateIgnoreLoaded,
 
    T2StateParts
 };
@@ -1651,6 +1657,10 @@ static bool matchImageState(const T2DataBlockLayout *layout, S32 top,
    parts[T2StateFire]           = flag[1];
    parts[T2StateEjectShell]     = flag[2];
    parts[T2StateDirection]      = flag[5];
+   // HH: Added for Tribes 2 compatibility. stateShockwave, which only the
+   // deployable barrels' Fire sets, and a flag retail sets in every state.
+   parts[T2StateShockwave]      = flag[3];
+   parts[T2StateFifthFlag]      = flag[4];
 
    // An energy drain, carried the way the timeout is.
    const T2DataNode *hasDrain = nodeAt(layout, at);
@@ -1660,6 +1670,9 @@ static bool matchImageState(const T2DataBlockLayout *layout, S32 top,
    if(!drain || drain->op != OpRaw || drain->bits != 32 ||
       drain->a != hasDrain->a)
       return false;
+   // HH: Added for Tribes 2 compatibility. The flag in front of it is set
+   // when the state drains anything (writeStateFlag).
+   parts[T2StateEnergyDrain] = S16(hasDrain->b);
    at = hasDrain->a;
 
    for(U32 i = 0; i < 3; i++)
@@ -1696,11 +1709,16 @@ static bool matchImageState(const T2DataBlockLayout *layout, S32 top,
       at = has->a;
    }
 
+   // HH: Modified for Tribes 2 compatibility. stateSequenceRandomFlash, then
+   // stateIgnoreLoadedForReady: retail sets the first in the chaingun's Fire
+   // alone and the second in the repair gun's Validate alone, as their
+   // scripts do.
    for(U32 i = 0; i < 2; i++)
    {
       const T2DataNode *n = nodeAt(layout, at);
       if(!isBareFlag(n))
          return true;
+      parts[i == 0 ? T2StateRandomFlash : T2StateIgnoreLoaded] = S16(at);
       at = n->a;
    }
 
@@ -2280,6 +2298,10 @@ static bool writeStateWord(S32 at, U32 *word)
          *word = U32(state.sequenceVis < 0 ? -state.sequenceVis
                                            : state.sequenceVis);
          return true;
+      // HH: Added for Tribes 2 compatibility.
+      case T2StateEnergyDrain:
+         *word = t2WholeWord(state.energyDrain);
+         return true;
       default:
          break;
    }
@@ -2305,6 +2327,11 @@ static bool writeStateFlag(S32 at, bool *set)
          case T2StateSequenceVisSign:
             *set = state.sequenceVis < 0;
             return true;
+         // HH: Added for Tribes 2 compatibility.
+         case T2StateShockwave:     *set = state.shockwave;            return true;
+         case T2StateFifthFlag:     *set = state.fifthFlag;            return true;
+         case T2StateRandomFlash:   *set = state.sequenceRandomFlash;  return true;
+         case T2StateIgnoreLoaded:  *set = state.ignoreLoadedForReady; return true;
          default:
             break;
       }
@@ -2333,6 +2360,8 @@ static bool writeStateFlag(S32 at, bool *set)
       // A state's sound is an id behind this flag; the flag is set when the
       // state has one, which is what the reader takes to start its sound.
       if(part == T2StateSound)           { *set = state.sound >= 0;     return true; }
+      // HH: Added for Tribes 2 compatibility. The drain behind its flag.
+      if(part == T2StateEnergyDrain)     { *set = state.hasEnergyDrain; return true; }
    }
 
    return false;
@@ -3682,6 +3711,11 @@ static bool runGraph(BitStream *stream, const T2DataBlockLayout *layout,
                      case T2StateDirection:      s.direction      = set; break;
                      case T2StateSequenceSign:    s.sequenceNegative    = set; break;
                      case T2StateSequenceVisSign: s.sequenceVisNegative = set; break;
+                     // HH: Added for Tribes 2 compatibility.
+                     case T2StateShockwave:    s.shockwave            = set; break;
+                     case T2StateFifthFlag:    s.fifthFlag            = set; break;
+                     case T2StateRandomFlash:  s.sequenceRandomFlash  = set; break;
+                     case T2StateIgnoreLoaded: s.ignoreLoadedForReady = set; break;
                      default:                                            break;
                   }
                }
@@ -4269,6 +4303,15 @@ static bool runGraph(BitStream *stream, const T2DataBlockLayout *layout,
                U32 state;
                if(stateAt(layout, at, &state, &part) && part == T2StateTimeout)
                   dMemcpy(&sImageStates[state].timeout, &word, sizeof(F32));
+               // HH: Added for Tribes 2 compatibility. Read only behind its
+               // set flag, so reading it says the state has one.
+               if(stateAt(layout, at, &state, &part) &&
+                  part == T2StateEnergyDrain)
+               {
+                  sImageStates[state].hasEnergyDrain = true;
+                  dMemcpy(&sImageStates[state].energyDrain, &word,
+                          sizeof(F32));
+               }
             }
             break;
          }
@@ -5159,6 +5202,12 @@ static bool runDataBlock(BitStream *stream, U32 classId, bool write)
       s.sequenceVis = -1;
       s.sequenceNegative = false;
       s.sequenceVisNegative = false;
+      s.hasEnergyDrain = false;
+      s.energyDrain = 0.0f;
+      s.shockwave = false;
+      s.fifthFlag = false;
+      s.sequenceRandomFlash = false;
+      s.ignoreLoadedForReady = false;
    }
 
    // HH: Added for Tribes 2 compatibility.

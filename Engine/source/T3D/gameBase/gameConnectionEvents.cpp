@@ -281,6 +281,56 @@ void SimDataBlockEvent::unpack(NetConnection *cptr, BitStream *bstream)
             if( T2Layout::lastDataBlockWord( T2Layout::T2DbImageEmap, &emap ) )
                si->emap = emap != 0;
 
+            // HH: Added for Tribes 2 compatibility. The rest of retail's
+            // image body: first person, mass, energy, the projectile (which
+            // preload resolves), a seeker's lock and the light.
+            U32 word;
+            F32 value;
+            if( T2Layout::lastDataBlockWord( T2Layout::T2DbImageFirstPerson, &word ) )
+               si->firstPerson = word != 0;
+            if( T2Layout::lastDataBlockField( T2Layout::T2DbImageMass, &value ) )
+               si->mass = value;
+            if( T2Layout::lastDataBlockWord( T2Layout::T2DbImageUsesEnergy, &word ) )
+               si->usesEnergy = word != 0;
+            if( T2Layout::lastDataBlockField( T2Layout::T2DbImageMinEnergy, &value ) )
+               si->minEnergy = value;
+            if( T2Layout::lastDataBlockWord( T2Layout::T2DbImageProjectile, &word ) )
+               si->projectile = reinterpret_cast< GameBaseData * >(
+                  uintptr_t( word + DataBlockObjectIdFirst ) );
+            if( T2Layout::lastDataBlockField( T2Layout::T2DbImageMinSeekHeat, &value ) )
+            {
+               si->isSeeker = true;
+               si->minSeekHeat = value;
+               if( T2Layout::lastDataBlockField(
+                      T2Layout::T2DbImageMinTargetingDistance, &value ) )
+                  si->minTargetingDistance = value;
+            }
+            if( T2Layout::lastDataBlockWord( T2Layout::T2DbImageLightType, &word ) )
+            {
+               static const S32 sLightTypes[4] =
+               {
+                  ShapeBaseImageData::NoLight,
+                  ShapeBaseImageData::ConstantLight,
+                  ShapeBaseImageData::PulsingLight,
+                  ShapeBaseImageData::WeaponFireLight,
+               };
+               si->lightType = sLightTypes[ word & 3 ];
+               if( T2Layout::lastDataBlockField( T2Layout::T2DbImageLightRadius, &value ) )
+                  si->lightRadius = value;
+               if( T2Layout::lastDataBlockWord( T2Layout::T2DbImageLightTime, &word ) )
+                  si->lightDuration = S32( word );
+               F32 colour[4];
+               bool hasColour = true;
+               for( U32 j = 0; j < 4 && hasColour; j++ )
+               {
+                  hasColour = T2Layout::lastDataBlockWord(
+                     T2Layout::T2DbImageLightColor + j, &word );
+                  colour[j] = T2Layout::t2Float( word, 7 );
+               }
+               if( hasColour )
+                  si->lightColor.set( colour[0], colour[1], colour[2], colour[3] );
+            }
+
             // HH: Added for Tribes 2 compatibility.
             // The chaingun's casings; preload turns the id into the datablock.
             F32 shell[5];
