@@ -1717,24 +1717,13 @@ void ShapeBase::getMuzzleVector(U32 imageSlot,VectorF* vec)
    MatrixF mat;
    getMuzzleTransform(imageSlot,&mat);
 
+   // HH: Modified for Tribes 2 compatibility.
+   // Aim is corrected for anything a client controls from its eyes, whatever
+   // the image says (0x005f72be).
    GameConnection * gc = getControllingClient();
-   if (gc && !gc->isAIControlled())
-   {
-      MountedImage& image = mMountedImageList[imageSlot];
-
-      // An empty slot has no datablock to correct the aim with.
-      if (!image.dataBlock)
-      {
-         mat.getColumn(1, vec);
+   if (gc && !gc->isAIControlled() && gc->isFirstPerson())
+      if (getCorrectedAim(mat, vec))
          return;
-      }
-
-      bool fp = gc->isFirstPerson();
-      if ((fp && image.dataBlock->correctMuzzleVector) ||
-         (!fp && image.dataBlock->correctMuzzleVectorTP))
-         if (getCorrectedAim(mat, vec))
-            return;
-   }
 
    mat.getColumn(1,vec);
 }
@@ -2090,62 +2079,52 @@ S32 ShapeBase::getNodeIndex(U32 imageSlot,StringTableEntry nodeName)
       return -1;
 }
 
-// Modify muzzle if needed to aim at whatever is straight in front of the camera.  Let the
-// caller know if we actually modified the result.
+// HH: Modified for Tribes 2 compatibility.
+// ShapeBase::getCorrectedAim (0x005f7a30): aim the muzzle at whatever the eye
+// sees straight ahead, out to 500 m, through every type of object but this
+// one and what it rides on: its mount, that mount's mount, and so on
+// (0x005f7b02 follows mMount.object). Something closer than 6 m is aimed past, at
+// 6 m along the same line, so the shot does not bend hard at a near wall.
 bool ShapeBase::getCorrectedAim(const MatrixF& muzzleMat, VectorF* result)
 {
-   F32 pullInD = sFullCorrectionDistance;
-   const F32 maxAdjD = 500;
+   MatrixF eyeMat;
+   getEyeTransform(&eyeMat);
 
-   VectorF  aheadVec(0, maxAdjD, 0);
+   Point3F eyePos;
+   eyeMat.getColumn(3, &eyePos);
+   VectorF ahead(0.0f, 500.0f, 0.0f);
+   eyeMat.mulV(ahead);
+   Point3F collidePoint = eyePos + ahead;
 
-   MatrixF  camMat;
-   Point3F  camPos;
-
-   F32 pos = 0;
-   GameConnection * gc = getControllingClient();
-   if (gc && !gc->isFirstPerson())
-      pos = 1.0f;
-
-   getCameraTransform(&pos, &camMat);
-
-   camMat.getColumn(3, &camPos);
-   camMat.mulV(aheadVec);
-   Point3F  aheadPoint = (camPos + aheadVec);
-
-   // Should we check if muzzle point is really close to camera?  Does that happen?
-   Point3F  muzzlePos;
+   Point3F muzzlePos;
    muzzleMat.getColumn(3, &muzzlePos);
 
-   Point3F  collidePoint;
-   VectorF  collideVector;
    disableCollision();
-      RayInfo rinfo;
-      if (getContainer()->castRay(camPos, aheadPoint, STATIC_COLLISION_TYPEMASK|DAMAGEABLE_TYPEMASK, &rinfo) &&
-         (mDot(rinfo.point - mObjToWorld.getPosition(), mObjToWorld.getForwardVector()) > 0)) // Check if point is behind us (could happen in 3rd person view)
-         collideVector = ((collidePoint = rinfo.point) - camPos);
-      else
-         collideVector = ((collidePoint = aheadPoint) - camPos);
+   for (SceneObject *obj = getObjectMount(); obj; obj = obj->getObjectMount())
+      obj->disableCollision();
+
+   RayInfo rinfo;
+   if (getContainer()->castRay(eyePos, collidePoint, 0xFFFFFFFF, &rinfo))
+      collidePoint = rinfo.point;
+
+   for (SceneObject *obj = getObjectMount(); obj; obj = obj->getObjectMount())
+      obj->enableCollision();
    enableCollision();
 
-   // For close collision we want to NOT aim at ground since we're bending
-   // the ray here as it is.  But we don't want to pop, so adjust continuously.
-   F32   lenSq = collideVector.lenSquared();
-   if (lenSq < (pullInD * pullInD) && lenSq > 0.04)
+   VectorF collideVector = collidePoint - eyePos;
+   F32 lenSq = collideVector.lenSquared();
+   if (lenSq < 36.0f && lenSq > 0.04f)
    {
-      F32   len = mSqrt(lenSq);
-      F32   mid = pullInD;    // (pullInD + len) / 2.0;
-      // This gives us point beyond to focus on-
-      collideVector *= (mid / len);
-      collidePoint = (camPos + collideVector);
+      collideVector *= 6.0f / mSqrt(lenSq);
+      collidePoint = eyePos + collideVector;
    }
 
-   VectorF  muzzleToCollide = (collidePoint - muzzlePos);
+   VectorF muzzleToCollide = collidePoint - muzzlePos;
    lenSq = muzzleToCollide.lenSquared();
-   if (lenSq > 0.04)
+   if (lenSq > 0.04f)
    {
-      muzzleToCollide *= (1 / mSqrt(lenSq));
-      * result = muzzleToCollide;
+      muzzleToCollide *= 1.0f / mSqrt(lenSq);
+      *result = muzzleToCollide;
       return true;
    }
    return false;

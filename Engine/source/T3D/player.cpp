@@ -2626,7 +2626,10 @@ void Player::updateMove(const Move* move)
    // Trigger images
    if (mDamageState == Enabled) 
    {
-      setImageTriggerState( 0, move->trigger[sImageTrigger0] );
+      // HH: Modified for Tribes 2 compatibility.
+      // A player standing in a force field that is not open cannot fire its
+      // weapon (0x005d2e52).
+      setImageTriggerState( 0, move->trigger[sImageTrigger0] && !isInForceField() );
 
       // If you have a secondary mounted image then
       // send the second trigger to it.  Else give it
@@ -5742,8 +5745,6 @@ void Player::getEyeTransform(MatrixF* mat)
 {
    getEyeBaseTransform(mat);
 
-   // The shape instance is animated in getEyeBaseTransform() so we're
-   // good here when attempting to get the eye node position on the server.
    S32 imageIndex = -1;
    S32 shapeIndex = -1;
    MountedImage* image = NULL;
@@ -5784,9 +5785,12 @@ void Player::getEyeBaseTransform(MatrixF* mat)
    // from the animation and supply our own rotation.
    MatrixF pmat,xmat,zmat;
 
-   if(!isGhost()) 
-      mShapeInstance->animate();
-
+   // HH: Modified for Tribes 2 compatibility.
+   // The eye is read from the pose the shape last took; a server does not
+   // pose it afresh here (Player::getEyeTransform, 0x005d9aa0). A server
+   // poses the shape when an image enters its fire state and when a ray or
+   // a poly list tests it, so the eye, the hand and the muzzle follow the
+   // pitch only from then.
    xmat.set(EulerF(mHead.x, 0.0f, 0.0f));
 
    if (mUseHeadZCalc)
@@ -5891,14 +5895,76 @@ void Player::getRenderEyeBaseTransform(MatrixF* mat)
    mat->mul(getRenderTransform(), pmat);
 }
 
+// HH: Added for Tribes 2 compatibility.
+static void collectForceField(SceneObject *obj, void *key)
+{
+   static_cast<Vector<SceneObject *> *>(key)->push_back(obj);
+}
+
+/// Player 0x005de290: whether a force field that is not open reaches into the
+/// player. The box tested is three quarters of the player's width, set from
+/// the middle of its height upwards, and any of the field's polygons inside
+/// it counts, whichever team the field is.
+bool Player::isInForceField()
+{
+   const Point3F center = (mWorldBox.minExtents + mWorldBox.maxExtents) * 0.5f;
+
+   Box3F box;
+   box.minExtents.set(center.x + mObjBox.minExtents.x * 0.75f,
+                      center.y + mObjBox.minExtents.y * 0.75f,
+                      center.z + mObjBox.minExtents.z);
+   box.maxExtents.set(center.x + mObjBox.maxExtents.x * 0.75f,
+                      center.y + mObjBox.maxExtents.y * 0.75f,
+                      center.z + mObjBox.maxExtents.z);
+
+   Vector<SceneObject *> found;
+   getContainer()->findObjects(box, ForceFieldObjectType, collectForceField,
+                               &found);
+
+   SphereF sphere;
+   sphere.center = box.getCenter();
+   sphere.radius = (box.maxExtents - sphere.center).len();
+
+   for (U32 i = 0; i < found.size(); i++)
+   {
+      ForceFieldBare *field = dynamic_cast<ForceFieldBare *>(found[i]);
+      if (!field || field->getState() == ForceFieldBare::Open)
+         continue;
+
+      ClippedPolyList polyList;
+      polyList.mPlaneList.clear();
+      polyList.mNormal.set(0.0f, 0.0f, 0.0f);
+      polyList.mPlaneList.setSize(6);
+      polyList.mPlaneList[0].set(box.minExtents, VectorF(-1.0f, 0.0f, 0.0f));
+      polyList.mPlaneList[1].set(box.maxExtents, VectorF(0.0f, 1.0f, 0.0f));
+      polyList.mPlaneList[2].set(box.maxExtents, VectorF(1.0f, 0.0f, 0.0f));
+      polyList.mPlaneList[3].set(box.minExtents, VectorF(0.0f, -1.0f, 0.0f));
+      polyList.mPlaneList[4].set(box.minExtents, VectorF(0.0f, 0.0f, -1.0f));
+      polyList.mPlaneList[5].set(box.maxExtents, VectorF(0.0f, 0.0f, 1.0f));
+
+      field->buildPolyList(PLC_Collision, &polyList, box, sphere);
+      if (!polyList.isEmpty())
+         return true;
+   }
+
+   return false;
+}
+
 void Player::getMuzzleTransform(U32 imageSlot,MatrixF* mat)
 {
    disableHeadZCalc();
 
    MatrixF nmat;
    Parent::getRetractionTransform(imageSlot,&nmat);
+
+   // HH: Modified for Tribes 2 compatibility.
+   // The wall test runs from the player's mount node for the slot, the hand,
+   // not from the image's origin, which sits about 0.4 m further forward
+   // (0x005d9c6c calls ShapeBase::getMountTransform, 0x005f7540, with the
+   // image slot). A hand inside a force field so clamps the muzzle to the
+   // hand and the shot goes off against the field.
    MatrixF smat;
-   Parent::getImageTransform(imageSlot,&smat);
+   Parent::getMountTransform(imageSlot, MatrixF::Identity, &smat);
 
    disableCollision();
 
@@ -5908,8 +5974,10 @@ void Player::getMuzzleTransform(U32 imageSlot,MatrixF* mat)
       smat.getColumn(3, &start);
       nmat.getColumn(3, &end);
 
+      // HH: Modified for Tribes 2 compatibility.
+      // Against every type of object (0x005d9ce0).
       RayInfo rinfo;
-      if (getContainer()->castRay(start, end, sCollisionMoveMask, &rinfo)) {
+      if (getContainer()->castRay(start, end, 0xFFFFFFFF, &rinfo)) {
          Point3F finalPoint;
          finalPoint.interpolate(start, end, rinfo.t);
          nmat.setColumn(3, finalPoint);
@@ -5923,7 +5991,23 @@ void Player::getMuzzleTransform(U32 imageSlot,MatrixF* mat)
    enableCollision();
 
    enableHeadZCalc();
-  
+
+   // HH: Added for Tribes 2 compatibility.
+   // In one of the eight animations of its own table the muzzle points where
+   // the player looks: its heading, pitched by the head, from wherever the
+   // muzzle ended up (0x005d9d48).
+   if (mDataBlock->t2ActionFor(mActionAnimation.action) <
+       PlayerData::NumT2TableActionAnims)
+   {
+      MatrixF pitch;
+      pitch.set(EulerF(mHead.x, 0.0f, 0.0f));
+      MatrixF look;
+      look.mul(getTransform(), pitch);
+      look.setPosition(nmat.getPosition());
+      *mat = look;
+      return;
+   }
+
    *mat = nmat;
 }
 
@@ -5974,23 +6058,19 @@ void Player::getMuzzleVector(U32 imageSlot,VectorF* vec)
    MatrixF mat;
    getMuzzleTransform(imageSlot,&mat);
 
+   // HH: Modified for Tribes 2 compatibility.
+   // Aim is corrected for any player a client controls from its eyes,
+   // whatever the image says (ShapeBase::getMuzzleVector, 0x005f72be).
    GameConnection * gc = getControllingClient();
-   if (gc && !gc->isAIControlled())
+   if (gc && !gc->isAIControlled() && gc->isFirstPerson())
    {
-      MountedImage& image = mMountedImageList[imageSlot];
-
-      bool fp = gc->isFirstPerson();
-      if ((fp && image.dataBlock->correctMuzzleVector) ||
-         (!fp && image.dataBlock->correctMuzzleVectorTP))
+      disableHeadZCalc();
+      if (getCorrectedAim(mat, vec))
       {
-         disableHeadZCalc();
-         if (getCorrectedAim(mat, vec))
-         {
-            enableHeadZCalc();
-            return;
-         }
          enableHeadZCalc();
+         return;
       }
+      enableHeadZCalc();
    }
 
    mat.getColumn(1,vec);
