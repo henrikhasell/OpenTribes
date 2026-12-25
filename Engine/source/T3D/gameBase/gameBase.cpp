@@ -315,46 +315,8 @@ void GameBase::processTick(const Move * move)
    if (!move)
       mTicksSinceLastMove++;
 
-   const char * srv = isClientObject() ? "client" : "server";
-   const char * who = "";
-   if (isClientObject())
-   {
-      if (this == (GameBase*)GameConnection::getConnectionToServer()->getControlObject())
-         who = " player";
-      else
-         who = " ghost";
-      if (mIsAiControlled)
-         who = " ai";
-   }
    if (isServerObject())
-   {
-      if (dynamic_cast<AIConnection*>(getControllingClient()))
-      {
-         who = " ai";
-         mIsAiControlled = true;
-      }
-      else if (getControllingClient())
-      {
-         who = " player";
-         mIsAiControlled = false;
-      }
-      else
-      {
-         who = "";
-         mIsAiControlled = false;
-      }
-   }
-   U32 moveid = mLastMoveId+mTicksSinceLastMove;
-   if (move)
-      moveid = move->id;
-
-   if (getTypeMask() & GameBaseHiFiObjectType)
-   {
-      if (move)
-         Con::printf("Processing (%s%s id %i) move %i",srv,who,getId(), move->id);
-      else
-         Con::printf("Processing (%s%s id %i) move %i (%i)",srv,who,getId(),mLastMoveId+mTicksSinceLastMove,mTicksSinceLastMove);
-   }
+      mIsAiControlled = dynamic_cast<AIConnection*>(getControllingClient()) != NULL;
 
    if (move)
    {
