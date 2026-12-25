@@ -531,6 +531,26 @@ void Net::addressToString( const NetAddress *address, char addressString[256] )
 // Pump
 //-----------------------------------------------------------------------------
 
+#ifdef TRIBESNEXT_QOL
+bool Net::waitForInput( S32 timeoutMs )
+{
+   Entry *udp = entryFor( gUdpSocket );
+   if ( !udp || !udp->datagram )
+   {
+      if ( timeoutMs > 0 )
+         SDL_Delay( U32( timeoutMs ) );
+      return false;
+   }
+
+   void *socket = udp->datagram;
+   if ( NET_WaitUntilInputAvailable( &socket, 1, timeoutMs ) <= 0 )
+      return false;
+
+   process();
+   return true;
+}
+#endif
+
 void Net::process()
 {
    // Incoming datagrams.

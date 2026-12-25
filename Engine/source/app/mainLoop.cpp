@@ -48,6 +48,9 @@
 #ifdef TRIBESNEXT
 #include "app/net/t2csri.h"
 #endif
+#ifdef TRIBESNEXT_QOL
+#include "platform/platformTimerQoL.h"
+#endif
 #include "sfx/sfxSystem.h"
 
 #include "gfx/bitmap/gBitmap.h"
@@ -152,10 +155,18 @@ void processTimeEvent(S32 elapsedTime)
       elapsedTime = 1024;
    
    U32 timeDelta;
+#ifdef TRIBESNEXT_QOL
+   // HH: Added for Tribes 2 compatibility. The 2025 QoL patch's IFC22.dll
+   // patches retail's time event (0x005c480e, at 0x10011c18) so the
+   // simulation advances by the elapsed time as it is, without $timeAdvance
+   // or $timeScale.
+   timeDelta = elapsedTime;
+#else
    if(ATTS(gTimeAdvance))
       timeDelta = ATTS(gTimeAdvance);
    else
       timeDelta = (U32) (elapsedTime * ATTS(gTimeScale));
+#endif
    
    Platform::advanceTime(elapsedTime);
    
@@ -172,9 +183,16 @@ void processTimeEvent(S32 elapsedTime)
    PROFILE_END();
    
    PROFILE_START(ServerNetProcess);
+#ifdef TRIBESNEXT_QOL
+   // HH: Added for Tribes 2 compatibility. The 2025 QoL patch's IFC22.dll
+   // takes out retail's tick test here (0x005c4861, at 0x10011d72), so the
+   // server checks its packets on every time event.
+   GNet->processServer();
+#else
    // only send packets if a tick happened
    if(tickPass)
       GNet->processServer();
+#endif
    // Used to indicate if server was just ticked.
    Con::setBoolVariable( "$pref::hasServerTicked", tickPass );
    PROFILE_END();
@@ -191,8 +209,16 @@ void processTimeEvent(S32 elapsedTime)
    PROFILE_END_NAMED(ClientProcess);
    
    PROFILE_START(ClientNetProcess);
+#ifdef TRIBESNEXT_QOL
+   // HH: Added for Tribes 2 compatibility. The same for the client
+   // (0x005c487e, at 0x10011eb4). A dedicated server skips the client's
+   // processing altogether (0x005c4875, at 0x10011e44); it has no connection
+   // to a server for this to send on.
+   GNet->processClient();
+#else
    if(tickPass)
       GNet->processClient();
+#endif
    PROFILE_END();
    
    GNet->checkTimeouts();
@@ -315,6 +341,9 @@ void StandardMainLoop::init()
 
 void StandardMainLoop::shutdown()
 {
+#ifdef TRIBESNEXT_QOL
+   QoLTiming::shutdown();
+#endif
    delete tm;
    preShutdown();
    
@@ -396,6 +425,20 @@ bool StandardMainLoop::handleCommandLine( S32 argc, const char **argv )
    U32 i;
    for (i = 0; i < argc; i++)
       Con::setVariable(avar("Game::argv%d", i), argv[i]);
+
+#ifdef TRIBESNEXT_QOL
+   // HH: Added for Tribes 2 compatibility. The 2025 QoL patch's IFC22.dll sets
+   // its timer period and console interval (0x100604f0) before any script
+   // runs, and reads -dedicated from the command line itself, ignoring case
+   // (0x10061606).
+   {
+      bool dedicated = false;
+      for (i = 0; i < argc; i++)
+         if (dStricmp(argv[i], "-dedicated") == 0)
+            dedicated = true;
+      QoLTiming::init(dedicated);
+   }
+#endif
 
    Platform::FS::InstallFileSystems(); // install all drives for now until we have everything using the volume stuff
    Platform::FS::MountDefaults();

@@ -36,6 +36,11 @@
 // HH: Added for Tribes 2 compatibility.
 #include "core/util/zip/zipSubStream.h"
 #include "T3D/gameBase/demoT2.h"
+#ifdef TRIBESNEXT_QOL
+#include "T3D/gameBase/gameProcess.h"
+#include "T3D/gameBase/moveManager.h"
+#include <cmath>
+#endif
 #include <stdarg.h>
 
 
@@ -221,8 +226,21 @@ U32 NetConnection::getSequence()
 
 static U32 gPacketRateToServer = 32;
 static U32 gPacketUpdateDelayToServer = 32;
+#ifdef TRIBESNEXT_QOL
+// HH: Added for Tribes 2 compatibility. The 2025 QoL patch's IFC22.dll
+// raises the engine's defaults for these two prefs to 32 and 450 (0x10028173,
+// 0x10028193).
+static U32 gPacketRateToClient = 32;
+static U32 gPacketSize = 450;
+
+// HH: Added for Tribes 2 compatibility. From the 2025 QoL patch's IFC22.dll:
+// $pref::Net::PacketRateToLoadingClient, an int registered at 0x1000293f with
+// its storage at 0x101d6690 and 64 as its default. checkPacketSendQoL reads it.
+static S32 gPacketRateToLoadingClient = 64;
+#else
 static U32 gPacketRateToClient = 10;
 static U32 gPacketSize = 200;
+#endif
 
 void NetConnection::consoleInit()
 {
@@ -306,6 +324,17 @@ void NetConnection::consoleInit()
       "during the last packet process operation.\n\n"
 
       "@ingroup Networking");
+
+#ifdef TRIBESNEXT_QOL
+   // HH: Added for Tribes 2 compatibility. From the 2025 QoL patch's IFC22.dll
+   // (registered at 0x1000293f, storage 0x101d6690).
+   Con::addVariable("$pref::Net::PacketRateToLoadingClient", TypeS32, &gPacketRateToLoadingClient,
+      "@brief Packet rate to a client that has not started its first ghosting yet.\n\n"
+      "While a connection's ghosting sequence is still 0 the server's packet delay to it is "
+      "floor(min(1024 / $pref::Net::PacketRateToClient, 1024 / $pref::Net::PacketRateToLoadingClient)). "
+      "0 turns it off. The default is 64.\n\n"
+      "@ingroup Networking");
+#endif
 }
 
 void NetConnection::checkMaxRate()
@@ -314,6 +343,15 @@ void NetConnection::checkMaxRate()
    gPacketRateToServer = getMax( gPacketRateToServer, (U32)8 );
    gPacketRateToClient = getMax( gPacketRateToClient, (U32)1 );
    gPacketSize = getMax( gPacketSize, (U32)100 );
+
+#ifdef TRIBESNEXT_QOL
+   // HH: Added for Tribes 2 compatibility. Retail caps the packet rate to a
+   // client at 32 and the packet size at 450 (0x00586679, 0x0058669f); the
+   // 2025 QoL patch's IFC22.dll raises the caps to 128 and 1000 (0x100281b3,
+   // 0x100281d0, 0x100281ed, 0x1002820d).
+   gPacketRateToClient = getMin( gPacketRateToClient, (U32)128 );
+   gPacketSize = getMin( gPacketSize, (U32)1000 );
+#endif
 
    U32 packetRateToServer = gPacketRateToServer;
    U32 packetRateToClient = gPacketRateToClient;
@@ -375,6 +413,9 @@ NetConnection::NetConnection()
 #endif
    mEstablished = false;
    mLastUpdateTime = 0;
+#ifdef TRIBESNEXT_QOL
+   mQoLLastUpdateBeforeSend = 0;
+#endif
    mRoundTripTime = 0;
    mPacketLoss = 0;
    mNextTableHash = NULL;
@@ -726,7 +767,15 @@ void NetConnection::handleNotify(bool recvd)
    if(recvd) 
    {
       // Running average of roundTrip time
+#ifdef TRIBESNEXT_QOL
+      // HH: Added for Tribes 2 compatibility. The 2025 QoL patch's IFC22.dll
+      // stamps each packet with the real time (0x10026ded) and rewrites this
+      // call (0x00587514) to read the real time as well, so the round trip
+      // is no longer measured in game time.
+      U32 curTime = Platform::getRealMilliseconds();
+#else
       U32 curTime = Platform::getVirtualMilliseconds();
+#endif
       mRoundTripTime = (mRoundTripTime + (curTime - note->sendTime)) * 0.5;
       packetReceived(note);
    }
@@ -813,6 +862,13 @@ public:
 
 void NetConnection::checkPacketSend(bool force)
 {
+#ifdef TRIBESNEXT_QOL
+   // HH: Added for Tribes 2 compatibility. The 2025 QoL patch's IFC22.dll
+   // detours this function (0x005877e0 -> 0x10026d70, hooked at 0x10027f82).
+   if(checkPacketSendQoL(force))
+      return;
+#endif
+
    U32 curTime = Platform::getVirtualMilliseconds();
    U32 delay = isConnectionToServer() ? gPacketUpdateDelayToServer : mCurRate.updateDelay;
 
@@ -880,6 +936,158 @@ void NetConnection::checkPacketSend(bool force)
    }
    sendPacket(stream);
 }
+
+#ifdef TRIBESNEXT_QOL
+// HH: Added for Tribes 2 compatibility. The packet send of the 2025 QoL patch,
+// following IFC22.dll's replacement for checkPacketSend (0x10026d70 to
+// 0x1002712b). The DLL also runs the client's and the server's net processing
+// on every time event, not only on a tick (see processTimeEvent), so this is
+// checked far more often than once a tick.
+bool NetConnection::checkPacketSendQoL(bool force)
+{
+   // The DLL hands the call back to the engine while a demo plays back, and
+   // for a local connection to the server that simulates loss or lag
+   // (0x10026d83 to 0x10026dc1, 0x1002712e).
+   if(mDemoReadStream)
+      return false;
+   if(isLocalConnection() && isConnectionToServer() && (mSimulatedPacketLoss != 0.0f || mSimulatedPing != 0))
+      return false;
+
+   // Up to 42 packets may wait for an ack where retail's windowFull allows 30
+   // (0x10026dc7, 0x0043d720).
+   if(mLastSendSeq - mHighestAckedSeq >= 42)
+      return true;
+
+   // The server process list's last tick (0x009e6148, the list at 0x009e5ec0
+   // plus 0x288), the real time for the packet notify and the game time.
+   const SimTime lastTime = ServerProcessList::get()->getLastTime();
+   const U32 lastTick = lastTime - (lastTime % TickMs);
+   const U32 realTime = Platform::getRealMilliseconds();
+   const U32 curTime = Platform::getVirtualMilliseconds();
+
+   // Both sides send at their own maximum rate's packet size, where retail
+   // uses the rate agreed with the other side (0x10026ded).
+   U32 packetSize = mMaxRate.packetSize;
+
+   if(isConnectionToServer())
+   {
+      // The client sends at once while its first mission loads (no ghosting
+      // sequence yet), and whenever one of the six move triggers has changed
+      // since the last check (0x10026e0a to 0x10026eca). The last trigger
+      // states are kept by the DLL in one static set (0x1046e12c), not per
+      // connection.
+      static bool sTriggerDown[MaxTriggerKeys] = { false, };
+
+      bool sendNow = force || mGhostingSequence == 0;
+      for(U32 i = 0; i < MaxTriggerKeys; i++)
+      {
+         const bool down = (MoveManager::mTriggerCount[i] & 1) != 0;
+         if(down != sTriggerDown[i])
+         {
+            sTriggerDown[i] = down;
+            sendNow = true;
+         }
+      }
+
+      if(!sendNow && curTime < mLastUpdateTime + gPacketUpdateDelayToServer)
+         return true;
+
+      // Once loaded, the client's packets stay within retail's 450 byte cap
+      // (0x10026ed0).
+      if(mGhostingSequence != 0)
+         packetSize = getMin(packetSize, (U32)450);
+   }
+   else
+   {
+      // The first check after a new server tick sends without waiting for
+      // the update delay (0x10026eec).
+      if(mLastUpdateTime >= lastTick)
+      {
+         // A client whose first ghosting has not started takes
+         // $pref::Net::PacketRateToLoadingClient where that is faster than
+         // the usual delay, worked out in floats and floored as the DLL does
+         // (0x10026efb to 0x10026f74).
+         U32 delay = mMaxRate.updateDelay;
+         if(mGhostingSequence == 0 && gPacketRateToLoadingClient != 0)
+         {
+            const F32 loadingDelay = 1024.0f / F32(U32(gPacketRateToLoadingClient));
+            delay = U32(std::floor(getMin(F32(delay), loadingDelay)));
+         }
+
+         // The local client of a listen server has no delay, and the delay
+         // must have been passed, not just reached (0x10026f79 to
+         // 0x10026f8e).
+         if(!force)
+         {
+            if(this == getLocalClientConnection())
+               delay = 0;
+            if(curTime <= mLastUpdateTime + delay)
+               return true;
+         }
+      }
+
+      // The server sends only when it has events to send or, while ghosting,
+      // ghosts with updates (0x10026f90 to 0x10026fb2). While ghosting, a
+      // packet size of at least 1000 becomes 1350 (0x10026fc7 to 0x10026fd8).
+      const bool events = mSendEventQueueHead != NULL || mUnorderedSendEventQueueHead != NULL;
+      if(!events && !(mGhosting && mGhostZeroUpdateIndex != 0))
+         return true;
+      if(mGhosting && packetSize >= 1000)
+         packetSize = 1350;
+   }
+
+   if(!force && mDemoWriteStream)
+      recordBlock(BlockTypeSendPacket, 0, 0);
+
+   // The packet itself is built as retail builds it, without the simulated
+   // loss and lag, and its notify carries the real time (0x10026fdd to
+   // 0x1002711b).
+   BitStream *stream = BitStream::getPacketStream(packetSize);
+   buildSendPacketHeader(stream);
+
+   PacketNotify *note = allocNotify();
+   if(!mNotifyQueueHead)
+      mNotifyQueueHead = note;
+   else
+      mNotifyQueueTail->nextPacket = note;
+   mNotifyQueueTail = note;
+   note->nextPacket = NULL;
+   note->sendTime = realTime;
+
+   note->rateChanged = mCurRate.changed;
+   note->maxRateChanged = mMaxRate.changed;
+
+   if(stream->writeFlag(mCurRate.changed))
+   {
+      stream->writeInt(mCurRate.updateDelay, RateBitSize);
+      stream->writeInt(mCurRate.packetSize, RateBitSize);
+      mCurRate.changed = false;
+   }
+   if(stream->writeFlag(mMaxRate.changed))
+   {
+      stream->writeInt(mMaxRate.updateDelay, RateBitSize);
+      stream->writeInt(mMaxRate.packetSize, RateBitSize);
+      mMaxRate.changed = false;
+   }
+
+   // The DLL stores the send time after the packet has gone, so while the
+   // packet is written its checksum hook still sees the previous send.
+   // Sending to a local connection can delete this one, so the time is
+   // stored now and the previous one kept for sentSinceServerTickQoL.
+   mQoLLastUpdateBeforeSend = mLastUpdateTime;
+   mLastUpdateTime = curTime;
+
+   writePacket(stream, note);
+   sendPacket(stream);
+   return true;
+}
+
+bool NetConnection::sentSinceServerTickQoL() const
+{
+   const SimTime lastTime = ServerProcessList::get()->getLastTime();
+   return mQoLLastUpdateBeforeSend >= lastTime - (lastTime % TickMs);
+}
+#endif
 
 Net::Error NetConnection::sendPacket(BitStream *stream)
 {

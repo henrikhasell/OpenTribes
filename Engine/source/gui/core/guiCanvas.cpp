@@ -22,6 +22,9 @@
 
 #include "platform/platform.h"
 #include "gui/core/guiCanvas.h"
+#ifdef TRIBESNEXT_QOL
+#include "platform/platformTimerQoL.h"
+#endif
 
 #include "console/console.h"
 #include "console/engineAPI.h"
@@ -1534,6 +1537,16 @@ void GuiCanvas::mouseUnlock(GuiControl *lockingControl)
 
 void GuiCanvas::paint()
 {
+#ifdef TRIBESNEXT_QOL
+   // HH: Added for Tribes 2 compatibility. Retail draws the canvas from its
+   // time event (0x005c48c2), and the 2025 QoL patch's IFC22.dll posts time
+   // events only when its loop says so (0x1005f140), so its frames follow
+   // them. Draw only after a time event.
+   if(!QoLTiming::gTimeEventPosted)
+      return;
+   QoLTiming::gTimeEventPosted = false;
+#endif
+
    resetUpdateRegions();
 
    // inhibit explicit refreshes in the case we're swapped out

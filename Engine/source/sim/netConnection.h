@@ -647,6 +647,20 @@ public:
 
    void checkPacketSend(bool force);
 
+#ifdef TRIBESNEXT_QOL
+   // HH: Added for Tribes 2 compatibility. The 2025 QoL patch's packet send
+   // (IFC22.dll 0x10026d70). Returns false where the DLL hands the call back
+   // to the engine's own checkPacketSend.
+   bool checkPacketSendQoL(bool force);
+
+   /// Whether this connection had already sent a packet since the last
+   /// server tick when the packet being written was started (0x10027517).
+   bool sentSinceServerTickQoL() const;
+private:
+   U32 mQoLLastUpdateBeforeSend;
+public:
+#endif
+
    bool missionPathsSent() const          { return mMissionPathsSent; }
    void setMissionPathsSent(const bool s) { mMissionPathsSent = s; }
 
