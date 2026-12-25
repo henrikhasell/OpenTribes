@@ -3982,6 +3982,7 @@ public:
    void processTick(const Move *move);
    void getT2Body(T2Layout::Body *body, bool isInitial, U32 mask,
                   NetConnection *conn) const;
+   void onT2BodyRead(const T2Layout::Body &body);
    bool hasTarget() const { return bool(mTarget); }
    void advanceTime(F32 dt);
    void renderBeam(ObjectRenderInst *ri, SceneRenderState *state,
@@ -4297,6 +4298,20 @@ void ELFProjectileT2::getT2Body(T2Layout::Body *body, bool isInitial,
    body->sourceSlot = getMin(mSourceSlot, U32(ShapeBase::MaxMountedImages - 1));
    body->hasBeamTarget = true;
    body->beamTarget = U32(held);
+}
+
+// HH: Added for Tribes 2 compatibility. The client's half of that update
+// (0x0064d360's unpack): with the first flag clear the server has let go, so
+// both ends go and the beam stops drawing.
+void ELFProjectileT2::onT2BodyRead(const T2Layout::Body &body)
+{
+   Parent::onT2BodyRead(body);
+
+   if(!body.beamInitial)
+   {
+      mSourceObject = 0;
+      mTargetObject = 0;
+   }
 }
 
 void ELFProjectileT2::rollLightning()
