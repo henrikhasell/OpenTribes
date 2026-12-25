@@ -371,6 +371,90 @@ bool VehicleData::unpackData(BitStream *stream, U32 classId)
    return true;
 }
 
+// HH: Added for Tribes 2 compatibility.
+// The id a datablock field goes out as: the object's own where the script
+// named one, else the id it was sent, and no field at all where neither is.
+void VehicleData::publishDataBlockId(U32 field, const SimObject *object,
+                                     S32 sentId)
+{
+   const S32 id = object ? S32(object->getId()) : sentId;
+   if (id != -1 && id != 0)
+      T2Layout::publishDataBlockWord(field, U32(id) - DataBlockObjectIdFirst);
+}
+
+// HH: Added for Tribes 2 compatibility.
+// The fields VehicleData::unpackData (0x609450) reads after ShapeBaseData's.
+// Every vehicle datablock carries them, so each subclass publishes on top.
+void VehicleData::publishT2Data()
+{
+   Parent::publishT2Data();
+
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbBodyRestitution,
+                                   body.restitution);
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbBodyFriction,
+                                   body.friction);
+
+   for (U32 i = 0; i < Body::MaxSounds; i++)
+      publishDataBlockId(T2Layout::T2DbBodySound + i, body.sound[i],
+                         bodySoundID[i]);
+
+   static const struct { U32 field; F32 VehicleData::*member; } sFields[] =
+   {
+      { T2Layout::T2DbMinImpactSpeed,         &VehicleData::minImpactSpeed         },
+      { T2Layout::T2DbSoftImpactSpeed,        &VehicleData::softImpactSpeed        },
+      { T2Layout::T2DbHardImpactSpeed,        &VehicleData::hardImpactSpeed        },
+      { T2Layout::T2DbMinRollSpeed,           &VehicleData::minRollSpeed           },
+      { T2Layout::T2DbMaxSteerinAngle,        &VehicleData::maxSteeringAngle       },
+      { T2Layout::T2DbMaxDrag,                &VehicleData::maxDrag                },
+      { T2Layout::T2DbMinDrag,                &VehicleData::minDrag                },
+      { T2Layout::T2DbJetForce,               &VehicleData::jetForce               },
+      { T2Layout::T2DbJetEnergyDrain,         &VehicleData::jetEnergyDrain         },
+      { T2Layout::T2DbMinJetEnergy,           &VehicleData::minJetEnergy           },
+      { T2Layout::T2DbCameraOffset,           &VehicleData::cameraOffset           },
+      { T2Layout::T2DbCameraLag,              &VehicleData::cameraLag              },
+      { T2Layout::T2DbTriggerDustHeight,      &VehicleData::triggerDustHeight      },
+      { T2Layout::T2DbDustHeight,             &VehicleData::dustHeight             },
+      { T2Layout::T2DbNumDmgEmitterAreas,     &VehicleData::numDmgEmitterAreas     },
+      { T2Layout::T2DbExitSplashSoundVel,     &VehicleData::exitSplashSoundVel     },
+      { T2Layout::T2DbSoftSplashSoundVel,     &VehicleData::softSplashSoundVel     },
+      { T2Layout::T2DbMedSplashSoundVel,      &VehicleData::medSplashSoundVel      },
+      { T2Layout::T2DbHardSplashSoundVel,     &VehicleData::hardSplashSoundVel     },
+      { T2Layout::T2DbSplashFreqMod,          &VehicleData::splashFreqMod          },
+      { T2Layout::T2DbSplashVelEpsilon,       &VehicleData::splashVelEpsilon       },
+      { T2Layout::T2DbCollDamageThresholdVel, &VehicleData::collDamageThresholdVel },
+      { T2Layout::T2DbCollDamageMultiplier,   &VehicleData::collDamageMultiplier   },
+   };
+
+   for (U32 i = 0; i < sizeof(sFields) / sizeof(sFields[0]); i++)
+      T2Layout::publishDataBlockWhole(sFields[i].field, this->*sFields[i].member);
+
+   for (U32 i = 0; i < VC_NUM_DAMAGE_EMITTER_AREAS; i++)
+   {
+      const U32 at = T2Layout::T2DbDamageEmitterOffset + i * 3;
+      T2Layout::publishDataBlockWhole(at,     damageEmitterOffset[i].x);
+      T2Layout::publishDataBlockWhole(at + 1, damageEmitterOffset[i].y);
+      T2Layout::publishDataBlockWhole(at + 2, damageEmitterOffset[i].z);
+   }
+
+   for (U32 i = 0; i < VC_NUM_DAMAGE_LEVELS; i++)
+      T2Layout::publishDataBlockWhole(T2Layout::T2DbDamageLevelTolerance + i,
+                                      damageLevelTolerance[i]);
+
+   for (U32 i = 0; i < MaxSounds; i++)
+      publishDataBlockId(T2Layout::T2DbWaterSound + i, waterSound[i],
+                         waterSoundID[i]);
+
+   publishDataBlockId(T2Layout::T2DbDustEmitter, dustEmitter, dustID);
+
+   for (U32 i = 0; i < VC_NUM_DAMAGE_EMITTERS; i++)
+      publishDataBlockId(T2Layout::T2DbDamageEmitter + i,
+                         damageEmitterList[i], damageEmitterIDList[i]);
+
+   for (U32 i = 0; i < VC_NUM_SPLASH_EMITTERS; i++)
+      publishDataBlockId(T2Layout::T2DbSplashEmitter + i,
+                         splashEmitterList[i], splashEmitterIDList[i]);
+}
+
 
 //----------------------------------------------------------------------------
 
@@ -564,6 +648,11 @@ Vehicle::Vehicle()
 {
    mDataBlock = 0;
    mTypeMask |= VehicleObjectType | DynamicShapeObjectType;
+
+   // Retail's vehicles are at full heat from the start (a fresh hover reads
+   // 1); ShapeBase's default of 0 would hide them from heat seekers and
+   // turrets until they had been in water.
+   mHeat = 1.0f;
 
    mDelta.pos = Point3F(0,0,0);
    mDelta.posVec = Point3F(0,0,0);
@@ -1563,6 +1652,67 @@ void Vehicle::onT2BodyRead(const T2Layout::Body &body)
                   tail.hasPosition, tail.position.x, tail.position.y,
                   tail.position.z, mDelta.warpTicks, mSteering.x,
                   mSteering.y, tail.hasEnergy, tail.energy);
+}
+
+// HH: Added for Tribes 2 compatibility.
+// What Vehicle::unpackUpdate (0x60dc30) reads for the tail, as this vehicle
+// has it: the steering as a share of its range, no Move, the frozen state and
+// the position with the momenta. The position and the energy go out on a
+// first body and whenever their mask bits are set, as the damage block does.
+// The body the caller passes holds whatever it held, so the tail is reset
+// first; a part this class does not send must read as clear.
+void Vehicle::getT2Body(T2Layout::Body *body, bool isInitial, U32 mask,
+                        NetConnection *conn) const
+{
+   Parent::getT2Body(body, isInitial, mask, conn);
+
+   T2Layout::Body::VehicleTail &tail = body->vehicle;
+   tail = T2Layout::Body::VehicleTail();
+   tail.present = true;
+   body->hasJetting = true;
+   body->jetting = mJetting;
+
+   if (mDataBlock && mDataBlock->maxSteeringAngle != 0.0f)
+   {
+      const F32 max = mDataBlock->maxSteeringAngle;
+      tail.steering[0] = (mSteering.x + max) / (2.0f * max);
+      tail.steering[1] = (mSteering.y + max) / (2.0f * max);
+   }
+   else
+   {
+      tail.steering[0] = 0.5f;
+      tail.steering[1] = 0.5f;
+   }
+
+   // A Move of nothing: each axis is 16, which Move::unclamp reads as zero.
+   for (U32 i = 0; i < 3; i++)
+      tail.moveAxis[i] = 16;
+
+   tail.frozen = mFrozen;
+
+   if (isInitial || (mask & PositionMask))
+   {
+      tail.hasPosition = true;
+      tail.position = mRigid.linPosition;
+      const QuatF &rot = mRigid.angPosition;
+      tail.words[0] = T2Layout::t2WholeWord(rot.x);
+      tail.words[1] = T2Layout::t2WholeWord(rot.y);
+      tail.words[2] = T2Layout::t2WholeWord(rot.z);
+      tail.words[3] = T2Layout::t2WholeWord(rot.w);
+      tail.words[4] = T2Layout::t2WholeWord(mRigid.linMomentum.x);
+      tail.words[5] = T2Layout::t2WholeWord(mRigid.linMomentum.y);
+      tail.words[6] = T2Layout::t2WholeWord(mRigid.linMomentum.z);
+      tail.words[7] = T2Layout::t2WholeWord(mRigid.angMomentum.x);
+      tail.words[8] = T2Layout::t2WholeWord(mRigid.angMomentum.y);
+      tail.words[9] = T2Layout::t2WholeWord(mRigid.angMomentum.z);
+   }
+
+   if (mDataBlock && (isInitial || (mask & EnergyMask)))
+   {
+      tail.hasEnergy = true;
+      const F32 max = mDataBlock->maxEnergy;
+      tail.energy = max > 0.0f ? mClampF(mEnergy / max, 0.0f, 1.0f) : 0.0f;
+   }
 }
 
 

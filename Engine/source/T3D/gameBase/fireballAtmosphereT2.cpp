@@ -65,6 +65,16 @@ bool FireballAtmosphereData::unpackData(BitStream *stream, U32 classId)
    return true;
 }
 
+/// 0x0069afc0: the debris, behind the flag that says there is one.
+void FireballAtmosphereData::publishT2Data()
+{
+   Parent::publishT2Data();
+
+   if(fireball)
+      T2Layout::publishDataBlockWord(T2Layout::T2DbFireballDebris,
+                                     fireball->getId() - DataBlockObjectIdFirst);
+}
+
 IMPLEMENT_CO_NETOBJECT_V1(FireballAtmosphere);
 
 ConsoleDocClass( FireballAtmosphere,
@@ -154,6 +164,39 @@ bool FireballAtmosphere::unpackUpdate(BitStream *stream, bool isInitial)
    mDropDir.normalizeSafe();
 
    return true;
+}
+
+// HH: Added for Tribes 2 compatibility. FireballAtmosphere::packUpdate
+// (0x0069b5a0): behind a flag set on the initial body, the nine floats, in the
+// order unpackUpdate reads them back. Every client throws its own fireballs
+// from these. Without them a retail client kept its constructor's defaults
+// (0x0069b070): 20 m/s instead of Firestorm's 300, three drops a minute
+// instead of ten, from 500 m instead of 1000, within 30 degrees of
+// (0.5, 0.5, -0.5) instead of 10 degrees of the mission's dropDir.
+void FireballAtmosphere::getT2Body(T2Layout::Body *body, bool isInitial,
+                                   U32 mask, NetConnection *conn) const
+{
+   Parent::getT2Body(body, isInitial, mask, conn);
+
+   // GameBase's part of the body has no transform for this class.
+   body->hasPosition = false;
+   body->hasRotation = false;
+   body->hasScale = false;
+
+   if(!isInitial)
+      return;
+
+   const F32 values[9] =
+   {
+      mDropRadius, mDropsPerMinute, mMaxDropAngle, mMinDropAngle,
+      mStartVelocity, mDropHeight, mDropDir.x, mDropDir.y, mDropDir.z
+   };
+   for(U32 i = 0; i < 9; i++)
+   {
+      U32 word;
+      dMemcpy(&word, &values[i], sizeof(word));
+      T2Layout::publishBodyWord(word);
+   }
 }
 
 /// 0x0069b320: one drop each 60 / dropsPerMinute seconds, never more than one

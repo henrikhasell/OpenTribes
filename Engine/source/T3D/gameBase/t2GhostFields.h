@@ -8,6 +8,13 @@ namespace T2Protocol
       T2FieldPosition,              ///< a compressed point, world space
       T2FieldYaw,                   ///< readFloat(bits) turns of heading
       T2FieldVelocityHere,          ///< the flag a velocity follows, clear
+      T2FieldFlying,                ///< a linear projectile's flying flag: set
+                                    ///< for the arms of a flight and of one that
+                                    ///< went off in flight, clear for an impact
+                                    ///< that was never flying
+      T2FieldExploded,              ///< a flying linear projectile's flag that
+                                    ///< sets its explosion arm, which carries
+                                    ///< where it went off and the surface it hit
       T2FieldSpeed,                 ///< readInt(bits) thirty-seconds of a
       T2FieldDirection,             ///< readNormalVector(10), both of its
       T2FieldTransform,             ///< the first of a MatrixF's 16 floats
@@ -18,6 +25,7 @@ namespace T2Protocol
                                     ///< axis, which is a heading either way
       T2FieldScale,                 ///< the first of a Point3F's three floats
       T2FieldJetting,               ///< the flag that lights a jet pack
+      T2FieldControlledHere,        ///< the flag that ends a controlled body after its arm
       T2FieldRotate,                ///< the flag that spins an item
       T2FieldStatic,                ///< the flag that says it never moves
       T2FieldAtRest,                ///< the flag that says it has stopped
@@ -97,6 +105,10 @@ namespace T2Protocol
       T2FieldBeamEnergy,            ///< readFloat(bits) of the shot's
                                     ///< strength
       T2FieldPowered,               ///< the flag that says it has power
+      T2FieldStaticBlock,           ///< the flag that opens a 10-bit and a 5-bit
+                                    ///< raw word before a StaticShape's
+                                    ///< transform; never sent, as nothing names
+                                    ///< what the words carry
       T2FieldTurretAim,             ///< the flag a turret's aim follows
       T2FieldTurretHeading,
       T2FieldTurretPitch,
@@ -114,6 +126,18 @@ namespace T2Protocol
       T2FieldHeadPitch,             ///< readSignedFloat(bits) of the head's
                                     ///< pitch, a share of maxLookAngle
       T2FieldHeadYaw,               ///< the same for its yaw
+
+      T2FieldTransformHere,         ///< the flag a transform and its scale
+                                    ///< follow: set when the body carries one
+      T2FieldShapeBaseHere,         ///< the flag over a StaticShape's ShapeBase
+                                    ///< body, which every such body carries
+      T2FieldUnnamedBlock,          ///< a flag over a block the class never
+                                    ///< names, which therefore goes out clear
+      T2FieldCloakControlled,       ///< the cloak block's flag for a shape
+                                    ///< some client controls
+      T2FieldBodyWordsHere,         ///< a flag over a run of words the class
+                                    ///< publishes in order: set when it has
+                                    ///< published words still to go
    };
 
    inline U32 t2FieldWords(U32 field)
@@ -155,6 +179,7 @@ namespace T2Protocol
       { "Player", 19, OpRaw,   7,  T2FieldYaw          },
 
       { "Player", 26, OpFlag,  1,  T2FieldJetting      },
+      { "Player", 32, OpFlag,  1,  T2FieldControlledHere },
 
    // The impact sound, which the body opens with (0x005db328): none, a
    // landing or a ski scrape, which playImpactSound sounds against whatever
@@ -183,6 +208,7 @@ namespace T2Protocol
    // flag 63 for the block, then whether it is cloaked (0x005ef937), then the
    // controlled flag and the fade.
       { "Player", 62, OpFlag,  1,  T2FieldCloaked           },
+      { "Player", 61, OpFlag,  1,  T2FieldCloakControlled   },
    // After the controlled flag at 61, the fade (0x005ef9b6): whether one has
    // begun; if not, whether the shape shows at all; if so, whether it goes
    // out and over how long.
@@ -207,6 +233,14 @@ namespace T2Protocol
       { "InteriorInstance",      27, OpRaw, 32, T2FieldScale     },
       { "InteriorInstance",      33, OpRaw, 32, T2FieldTransform },
       { "InteriorInstance",      49, OpRaw, 32, T2FieldScale     },
+   // The flags an interior's body is walked through. Node 1 gates the
+   // transform of a later body; nodes 3, 4, 6 and 7 gate blocks an interior
+   // never names (a string, and the datablock ids, which it does not have).
+      { "InteriorInstance",       1, OpFlag, 1, T2FieldTransformHere },
+      { "InteriorInstance",       3, OpFlag, 1, T2FieldUnnamedBlock  },
+      { "InteriorInstance",       4, OpFlag, 1, T2FieldUnnamedBlock  },
+      { "InteriorInstance",       6, OpFlag, 1, T2FieldUnnamedBlock  },
+      { "InteriorInstance",       7, OpFlag, 1, T2FieldUnnamedBlock  },
 
       { "TSStatic",               0, OpRaw, 32, T2FieldTransform },
       { "TSStatic",              16, OpRaw, 32, T2FieldScale     },
@@ -232,6 +266,13 @@ namespace T2Protocol
       { "StaticShape",           11, OpRaw,  32, T2FieldAffine   },
       { "StaticShape",            5, OpFlag,  1, T2FieldQuatSign },
       { "StaticShape",            4, OpRaw,  32, T2FieldScale    },
+
+   // StaticShape's ShapeBase body is opened by node 193, which is set on every
+   // body. Its tail, read after that body: the block that is never sent, the
+   // transform, then the power as a bare flag on every body.
+      { "StaticShape",          193, OpFlag,  1, T2FieldShapeBaseHere },
+      { "StaticShape",           15, OpFlag,  1, T2FieldStaticBlock },
+      { "StaticShape",            1, OpFlag,  1, T2FieldPowered     },
 
       { "ScopeAlwaysShape",       6, OpRaw,  32, T2FieldAffine   },
       { "ScopeAlwaysShape",      12, OpFlag,  1, T2FieldQuatSign },
@@ -306,6 +347,8 @@ namespace T2Protocol
       { "StationFXPersonal",      5, OpInt,  11, T2FieldStationObject },
 
 #define T2_LINEAR_PROJECTILE_FIELDS( cls )                             \
+      { cls, 23, OpFlag,         1,  T2FieldFlying       },            \
+      { cls, 22, OpFlag,         1,  T2FieldExploded     },            \
       { cls, 17, OpPoint,        0,  T2FieldPosition     },            \
       { cls, 16, OpSignedFloat, 15,  T2FieldNormalPhi    },            \
       { cls, 15, OpSignedFloat, 14,  T2FieldNormalTheta  },            \
@@ -384,10 +427,18 @@ namespace T2Protocol
       { cls, 13, OpSelect,  3, T2FieldSourceSlot    },                 \
       { cls, 14, OpFlag,    1, T2FieldBeamFollow    },
 
+   // HH: Added for Tribes 2 compatibility. FireballAtmosphere::packUpdate
+   // (0x0069b5a0) writes a flag for the initial body, then nine floats behind
+   // it: dropRadius, dropsPerMinute, maxDropAngle, minDropAngle,
+   // startVelocity, dropHeight and dropDir.
+      { "FireballAtmosphere", 2, OpFlag,   1, T2FieldBodyWordsHere },
+
    // RepairProjectile's eleven nodes: GameBase's datablock at 10, its target
-   // at 9, then the source and the slot the beam leaves by. Node 7 carries
-   // the object being held, but only for a slot other than zero, and the
-   // repair gun is in zero -- so nothing here can say what it is.
+   // at 9, then RepairProjectile::packUpdate's (0x006453f0): a flag for the
+   // initial body at 2, a flag at 4 set when the connection has ghosted both
+   // ends, then the source, the slot the beam leaves by and the object being
+   // held, whatever the slot.
+      { "RepairProjectile",  2, OpFlag,    1, T2FieldBeamInitial  },
       { "RepairProjectile",  9, OpReadBr,  9, T2FieldTarget       },
       { "RepairProjectile",  5, OpInt,    11, T2FieldSourceObject },
       { "RepairProjectile",  6, OpSelect,  3, T2FieldSourceSlot   },
@@ -401,6 +452,9 @@ namespace T2Protocol
       { "ShockLanceProjectile",  8, OpRaw,    32, T2FieldZapEnd       },
       { "ShockLanceProjectile", 11, OpFlag,    1, T2FieldZapHit       },
 
+   // HH: Modified for Tribes 2 compatibility. ELFProjectile::packUpdate
+   // (0x0064d360): node 2 is set while the beam has both ends, on every body.
+      { "ELFProjectile",  2, OpFlag,    1, T2FieldBeamInitial  },
       { "ELFProjectile",  9, OpReadBr,  9, T2FieldTarget       },
       { "ELFProjectile",  5, OpInt,    11, T2FieldSourceObject },
       { "ELFProjectile",  6, OpSelect,  3, T2FieldSourceSlot   },

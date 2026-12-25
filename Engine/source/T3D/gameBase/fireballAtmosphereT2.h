@@ -23,6 +23,7 @@ public:
    bool onAdd();
    bool preload(bool server, String &errorStr);
    bool unpackData(BitStream *stream, U32 classId);
+   void publishT2Data();
 
    DECLARE_CONOBJECT(FireballAtmosphereData);
 };
@@ -56,6 +57,8 @@ public:
    void onRemove();
    bool onNewDataBlock(GameBaseData *dptr, bool reload);
    bool unpackUpdate(BitStream *stream, bool isInitial);
+   void getT2Body(T2Layout::Body *body, bool isInitial, U32 mask,
+                  NetConnection *conn) const;
 
    void advanceTime(F32 dt);
 

@@ -54,9 +54,14 @@ static S32 sMaxWarpTicks = 3;           // Max warp duration in ticks
 // HH: Modified for Tribes 2 compatibility.
 F32 &Item::mGravity = gWorldGravity;
 
+// HH: Modified for Tribes 2 compatibility.
+// Retail's Item::updatePos (0x00604a60) collides with force fields too, and
+// never asks a field whether it is permeable, so an item bounces off a closed
+// field whatever its team (masks set at 0x00604c81).
 const U32 sClientCollisionMask = (TerrainObjectType     |
                                   InteriorObjectType    |  StaticShapeObjectType |
-                                  VehicleObjectType     |  PlayerObjectType);
+                                  VehicleObjectType     |  PlayerObjectType      |
+                                  ForceFieldObjectType);
 
 const U32 sServerCollisionMask = (sClientCollisionMask);
 
@@ -122,6 +127,7 @@ ItemData::ItemData()
 
    friction = 0;
    elasticity = 0;
+   dynamicTypeField = 0;
 
    sticky = false;
    gravityMod = 1.0;
@@ -150,6 +156,10 @@ EndImplementEnumType;
 void ItemData::initPersistFields()
 {
    addField("friction",          TypeF32,       Offset(friction,           ItemData), "A floating-point value specifying how much velocity is lost to impact and sliding friction.");
+   // HH: Added for Tribes 2 compatibility.
+   addField("dynamicType",       TypeS32,       Offset(dynamicTypeField,   ItemData),
+      "The type mask bits the item takes on, of which Tribes 2 keeps only "
+      "DamagableItemObjectType.");
    addField("elasticity",        TypeF32,       Offset(elasticity,         ItemData), "A floating-point value specifying how 'bouncy' this ItemData is.");
    addField("sticky",            TypeBool,      Offset(sticky,             ItemData), 
       "@brief If true, ItemData will 'stick' to any surface it collides with.\n\n"
@@ -183,6 +193,66 @@ void ItemData::initPersistFields()
       "shot by projectiles.\n");
 
    Parent::initPersistFields();
+}
+
+// HH: Added for Tribes 2 compatibility. What an item adds to the run every
+// shape datablock opens with: how it slides and bounces, how fast it can
+// fall, whether it sticks, and the light it gives off. Each goes out only
+// where it differs from a default-made ItemData's, which is what retail's
+// packData compares against.
+void ItemData::publishT2Data()
+{
+   Parent::publishT2Data();
+
+   const ItemData &proto = T2Layout::t2DefaultOf<ItemData>();
+
+   static const struct { U32 field; U32 bits; F32 ItemData::*member; } sUnit[] =
+   {
+      { T2Layout::T2DbItemFriction,   10, &ItemData::friction   },
+      { T2Layout::T2DbItemElasticity, 10, &ItemData::elasticity },
+      { T2Layout::T2DbItemGravityMod, 10, &ItemData::gravityMod },
+   };
+
+   for (U32 i = 0; i < sizeof(sUnit) / sizeof(sUnit[0]); i++)
+   {
+      const F32 value = this->*sUnit[i].member;
+      if (value != proto.*sUnit[i].member)
+         T2Layout::publishDataBlockFloat(sUnit[i].field, value,
+                                         sUnit[i].bits);
+   }
+
+   if (maxVelocity != proto.maxVelocity)
+      T2Layout::publishDataBlockWhole(T2Layout::T2DbItemMaxVelocity,
+                                      maxVelocity);
+
+   T2Layout::publishDataBlockFlag(T2Layout::T2DbItemSticky, sticky);
+
+   // The light it gives off, which comes as a type and then everything that
+   // type needs.
+   if (lightType != proto.lightType)
+   {
+      T2Layout::publishDataBlockWord(T2Layout::T2DbItemLightType,
+                                     U32(lightType));
+
+      static const struct { U32 field; F32 ColorF::*channel; } sLight[] =
+      {
+         { T2Layout::T2DbItemLightColorR, &ColorF::red   },
+         { T2Layout::T2DbItemLightColorG, &ColorF::green },
+         { T2Layout::T2DbItemLightColorB, &ColorF::blue  },
+         { T2Layout::T2DbItemLightColorA, &ColorF::alpha },
+      };
+
+      for (U32 i = 0; i < sizeof(sLight) / sizeof(sLight[0]); i++)
+         T2Layout::publishDataBlockFloat(sLight[i].field,
+                                         lightColor.*sLight[i].channel, 7);
+
+      T2Layout::publishDataBlockWord(T2Layout::T2DbItemLightTime,
+                                     U32(lightTime));
+      T2Layout::publishDataBlockWhole(T2Layout::T2DbItemLightRadius,
+                                      lightRadius);
+      T2Layout::publishDataBlockFlag(T2Layout::T2DbItemLightOnlyStatic,
+                                     lightOnlyStatic);
+   }
 }
 
 // HH: Added for Tribes 2 compatibility.
@@ -344,6 +414,10 @@ bool Item::onAdd()
 {
    if (!Parent::onAdd() || !mDataBlock)
       return false;
+
+   // HH: Added for Tribes 2 compatibility. Retail's Item::onAdd (0x00603b66)
+   // takes only DamagableItemObjectType from the datablock's dynamicType.
+   mTypeMask |= (mDataBlock->dynamicTypeField & DamagableItemObjectType);
 
    if (mStatic)
       mAtRest = true;
@@ -694,6 +768,55 @@ void Item::onT2BodyRead(const T2Layout::Body &body)
    }
 
    Parent::setTransform(mat);
+}
+
+
+// HH: Added for Tribes 2 compatibility. Retail carries an item's point and
+// velocity as the flight words its layout names, and its heading as the Z
+// angle after them. A body without the point words ends the layout there, and
+// the item is left at the origin.
+void Item::getT2Body(T2Layout::Body *body, bool isInitial, U32 mask,
+                     NetConnection *conn) const
+{
+   Parent::getT2Body(body, isInitial, mask, conn);
+
+   body->flightWords = true;
+   body->hasScale = true;
+   body->scale = getScale();
+   body->hasRotate = true;
+   body->rotate = mRotate;
+   body->hasStatic = true;
+   body->isStatic = mStatic;
+
+   // The thrower, which the reader takes as the item's collision timeout. It
+   // goes out with the throw and with an item's first body, while the server
+   // still has the item ignoring it, so the client's timeout ends with the
+   // server's. A connection that has not ghosted the thrower gets no source.
+   if (mCollisionObject && (isInitial || (mask & ThrowSrcMask)))
+   {
+      const S32 ghost = conn ? conn->getGhostIndex(mCollisionObject) : -1;
+      if (ghost >= 0)
+      {
+         body->hasSourceObject = true;
+         body->sourceObject = U32(ghost);
+      }
+   }
+
+   if (!isInitial && !(mask & (PositionMask | RotationMask)))
+      return;
+
+   // The angle setTransform builds the orientation from, so the reader's
+   // EulerF gives back the same heading.
+   VectorF heading;
+   mObjToWorld.getColumn(1, &heading);
+   body->hasPosition = true;
+   body->position = mObjToWorld.getPosition();
+   body->hasYaw = true;
+   body->yaw = -mAtan2(-heading.x, heading.y);
+   body->hasVelocity = true;
+   body->velocity = mVelocity;
+   body->hasAtRest = true;
+   body->atRest = mAtRest;
 }
 
 

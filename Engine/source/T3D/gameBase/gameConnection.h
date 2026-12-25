@@ -53,6 +53,7 @@ class MoveManager;
 class MoveList;
 struct Move;
 struct AuthInfo;
+class ColorI;
 
 #define GameString TORQUE_APP_NAME
 
@@ -122,6 +123,7 @@ public:
       ObserverFollowsObject = 1,  ///< A ghost follows, named right after.
       ObserverFacesDirection = 2, ///< A direction follows instead.
       TargetWordBits = 4,         ///< Which word of client targets went dirty.
+      TargetWords = 1 << TargetWordBits, ///< 32 targets a word, 9-bit ids.
    };
    static_assert( DataBlocksDownloadDone < NetConnection::SendNextDownloadRequest,
                   "GameConnection's messages must stay below the download pair" );
@@ -171,6 +173,9 @@ protected:
    struct GamePacketNotify : public NetConnection::PacketNotify
    {
       S32 cameraFov;
+      /// The sensed flips each word of targets carried in this packet, so a
+      /// packet that is dropped can take them back (see packetDropped).
+      U32 sensedFlips[TargetWords];
       GamePacketNotify();
    };
    PacketNotify *allocNotify();
@@ -195,6 +200,10 @@ protected:
    // The sensor group a server's scripts put this client in; 0 until they
    // do (0x5fa5eb).
    S32         mSensorGroup = 0;
+   /// The sensed state of each target as this client has it, from the flips
+   /// sent so far. Writing a packet sends only what differs from it.
+   U32         mSensedSent[TargetWords] = {};
+   bool        mReceivedDataBlocks = false;
    /// Whether the commander map is open on this client, which scopes every
    /// object its team knows of.
    bool        mScopingCommanderMap = false;
@@ -243,6 +252,11 @@ protected:
 
    void readPacket      (BitStream *bstream);
    void writePacket     (BitStream *bstream, PacketNotify *note);
+   /// The words of targets whose sensed state changed for this group, as the
+   /// flips the client toggles.
+   void writeSensedTargets(BitStream *bstream, GamePacketNotify *gnote);
+   /// The 32 targets of one word that this connection's sensor group senses.
+   U32  sensedTargets(S32 word) const;
    void packetReceived  (PacketNotify *note);
    void packetDropped   (PacketNotify *note);
    void connectionError (const char *errorString);
@@ -287,6 +301,25 @@ public:
    // HH: Added for Tribes 2 compatibility.
    S32  getSensorGroup() const   { return mSensorGroup; }
    void setSensorGroup(S32 group) { mSensorGroup = group; }
+   /// Set by the scripts once the client has its datablocks. Targets go to a
+   /// connection only after that (retail's flag at +0x836c).
+   bool getReceivedDataBlocks() const { return mReceivedDataBlocks; }
+   void setReceivedDataBlocks(bool on) { mReceivedDataBlocks = on; }
+   /// The server's side of conn.setSensorGroup: the colours the group sees
+   /// go first, then the group itself. Only the server sends these.
+   void assignSensorGroup(S32 group);
+   /// Sends the colours one viewer group sees, for the targets in mask.
+   void sendSensorGroupColours(U32 group, U32 mask, const ColorI *colours);
+   /// Sends what a target is called and how it sounds: the fields of
+   /// TargetManagerT2::InfoField, from the server's record of the target.
+   void sendTargetInfo(S32 target, U32 fields);
+   /// Tells this connection a target is gone, or that it should forget all.
+   void sendTargetFree(S32 target);
+   /// Plays a line of a target's voice pack at a position, on this connection.
+   void sendTargetAudio(S32 target, const NetStringHandle &file,
+                        SimObjectId description, const Point3F &position,
+                        bool update);
+   void sendResetTargets(bool tasksOnly);
    bool isScopingCommanderMap() const    { return mScopingCommanderMap; }
    void setScopingCommanderMap(bool on) { mScopingCommanderMap = on; }
    S32  getServerTarget() const           { return mServerTarget; }
@@ -354,6 +387,14 @@ public:
    
    /// Set the datablock sequence number.
    void setDataBlockSequence(U32 seq) { mDataBlockSequence = seq; }
+
+   /// End the datablock transfer the way Tribes 2 does. A remote client is sent
+   /// the checksum challenge, and dataBlocksDone waits for its answer; a local
+   /// connection has nothing to checksum, so dataBlocksDone runs at once.
+   void sendDataBlocksChallenge(U32 sequence);
+
+   /// Run dataBlocksDone. Called when the client answers the checksum challenge.
+   void finishDataBlocks(U32 sequence) { dataBlocksDone_callback(sequence); }
 
    /// @}
 
@@ -427,7 +468,7 @@ protected:
    DECLARE_CALLBACK( void, sensorJammed, (bool state) );
    DECLARE_CALLBACK( void, onControlObjectChange, () );
    DECLARE_CALLBACK( void, setLagIcon, (bool state) );
-   DECLARE_CALLBACK( void, onDataBlocksDone, (U32 sequence) );
+   DECLARE_CALLBACK( void, dataBlocksDone, (U32 sequence) );
    DECLARE_CALLBACK( void, onFlash, (bool state) );
 
    // HH: Added for Tribes 2 compatibility.

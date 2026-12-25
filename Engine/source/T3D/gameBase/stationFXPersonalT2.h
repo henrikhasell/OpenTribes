@@ -45,6 +45,7 @@ public:
    static void initPersistFields();
    bool preload(bool server, String &errorStr);
    bool unpackData(BitStream *stream, U32 classId);
+   void publishT2Data() override;
 
    DECLARE_CONOBJECT(StationFXPersonalData);
 };
@@ -78,6 +79,8 @@ public:
    void onRemove();
    bool onNewDataBlock(GameBaseData *dptr, bool reload);
    bool unpackUpdate(BitStream *stream, bool isInitial);
+   void getT2Body(T2Layout::Body *body, bool isInitial, U32 mask,
+                  NetConnection *conn) const;
 
    void processTick(const Move *move);
    void advanceTime(F32 dt);

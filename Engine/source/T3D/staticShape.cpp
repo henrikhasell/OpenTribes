@@ -31,13 +31,19 @@
 #include "T3D/gameBase/moveManager.h"
 #include "ts/tsShapeInstance.h"
 #include "T3D/staticShape.h"
+#include "T3D/gameBase/t2Layout.h"
 #include "math/mathIO.h"
 #include "sim/netConnection.h"
 #include "scene/sceneObjectLightingPlugin.h"
 
 extern void wireCube(F32 size,Point3F pos);
 
-static const U32 sgAllowedDynamicTypes = 0xffffff;
+// HH: Modified for Tribes 2 compatibility. Retail's StaticShape::onAdd
+// (0x00602ad1) takes only the sensor, station and generator bits from the
+// datablock's dynamicType (staticShape.cs, station.cs, deployables.cs give
+// them); any other bit a script names is dropped.
+static const U32 sgAllowedDynamicTypes = SensorObjectType |
+   StationObjectType | GeneratorObjectType;
 
 //----------------------------------------------------------------------------
 
@@ -94,6 +100,60 @@ StaticShapeData::StaticShapeData()
    shadowEnable = true;
 
    noIndividualDamage = false;
+}
+
+// HH: Added for Tribes 2 compatibility. A script's $TypeMasks value is in this
+// engine's bits; retail sends and reads them in its own (the values its
+// $TypeMasks variables hold). Bits retail has no type for are dropped.
+static U32 t2TypeBits(U32 mask)
+{
+   static const struct { U32 ours; U32 retail; } sMap[] =
+   {
+      { StaticObjectType,          0x00000001 },
+      { EnvironmentObjectType,     0x00000002 },
+      { TerrainObjectType,         0x00000004 },
+      { InteriorObjectType,        0x00000008 },
+      { WaterObjectType,           0x00000010 },
+      { TriggerObjectType,         0x00000020 },
+      { MarkerObjectType,          0x00000040 },
+      { ForceFieldObjectType,      0x00000100 },
+      { GameBaseObjectType,        0x00000400 },
+      { ShapeBaseObjectType,       0x00000800 },
+      { CameraObjectType,          0x00001000 },
+      { StaticShapeObjectType,     0x00002000 },
+      { PlayerObjectType,          0x00004000 },
+      { ItemObjectType,            0x00008000 },
+      { VehicleObjectType,         0x00010000 },
+      { VehicleBlockerObjectType,  0x00020000 },
+      { ProjectileObjectType,      0x00040000 },
+      { ExplosionObjectType,       0x00080000 },
+      { CorpseObjectType,          0x00100000 },
+      { TurretObjectType,          0x00200000 },
+      { DebrisObjectType,          0x00400000 },
+      { PhysicalZoneObjectType,    0x00800000 },
+      { DamagableItemObjectType,   0x08000000 },
+      { SensorObjectType,          0x10000000 },
+      { StationObjectType,         0x20000000 },
+      { GeneratorObjectType,       0x40000000 },
+   };
+
+   U32 retail = 0;
+   for(U32 i = 0; i < sizeof(sMap) / sizeof(sMap[0]); i++)
+      if(mask & sMap[i].ours)
+         retail |= sMap[i].retail;
+   return retail;
+}
+
+// HH: Added for Tribes 2 compatibility. StaticShapeData::packData (0x006029a1)
+// sends the script's dynamicType whole (a vehicle pad's StaticObjectType and
+// the satchel's StaticShapeObjectType go out as they are), though onAdd keeps
+// only three of its bits.
+void StaticShapeData::publishT2Data()
+{
+   Parent::publishT2Data();
+
+   T2Layout::publishDataBlockWord(T2Layout::T2DbDynamicType,
+                                  t2TypeBits(U32(dynamicTypeField)));
 }
 
 void StaticShapeData::initPersistFields()
@@ -247,6 +307,31 @@ void StaticShape::onUnmount(ShapeBase*,S32)
 {
    // Make sure the client get's the final server pos.
    setMaskBits(PositionMask);
+}
+
+// HH: Added for Tribes 2 compatibility. The layout reads the transform block
+// (the quaternion's flag and the scale) under the flag a shape's transform
+// sets, and the scale is read whenever the block is, so a unit scale goes out
+// too. The power is a bare flag every body carries, so it goes out on every
+// body. A moved shape sends its transform again.
+void StaticShape::getT2Body(T2Layout::Body *body, bool isInitial, U32 mask,
+                            NetConnection *conn) const
+{
+   Parent::getT2Body(body, isInitial, mask, conn);
+
+   body->hasPowered = true;
+   body->powered = mPowered;
+
+   if(!isInitial && !(mask & PositionMask))
+      return;
+
+   const MatrixF &transform = getTransform();
+   body->hasPosition = true;
+   body->position = transform.getPosition();
+   body->hasRotation = true;
+   body->rotation = transform;
+   body->hasScale = true;
+   body->scale = getScale();
 }
 
 

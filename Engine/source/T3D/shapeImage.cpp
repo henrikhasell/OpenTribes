@@ -411,6 +411,318 @@ bool ShapeBaseImageData::onAdd()
    return true;
 }
 
+// HH: Added for Tribes 2 compatibility. The states the layout just read, put
+// where this class keeps them. This reads where every other class reads --
+// under unpackData -- so a body written and read back carries them too.
+bool ShapeBaseImageData::unpackData( BitStream *stream, U32 classId )
+{
+   if( !Parent::unpackData( stream, classId ) )
+      return false;
+
+   readT2States();
+   return true;
+}
+
+
+void ShapeBaseImageData::readT2States()
+{
+   const Vector< T2Layout::ImageState > &states = T2Layout::lastImageStates();
+
+   U32 count = states.size();
+   if( count > MaxStates )
+   {
+      Con::warnf( "T2 image: a datablock carries %d states and this engine "
+                  "has room for %d; the rest are being dropped.", count,
+                  MaxStates );
+      count = MaxStates;
+   }
+
+   for( U32 i = 0; i < count; i++ )
+   {
+      const T2Layout::ImageState &state = states[i];
+      if( state.name.isEmpty() )
+         continue;
+
+      this->stateName[i] = StringTable->insert( state.name.c_str() );
+
+            // The server resolved these against the shape and sent what it
+            // resolved; preload installs them, because the layout they come
+            // from is only the one just read for as long as this unpack lasts.
+      this->t2HasStateSequences = true;
+      this->t2StateSequence[i] = state.hasSequence ? state.sequence : -1;
+      this->t2StateSequenceVis[i] =
+         state.hasSequenceVis ? state.sequenceVis : -1;
+      this->stateTimeoutValue[i] = state.hasTimeout ? state.timeout : 0.0f;
+      this->stateWaitForTimeout[i] = state.waitForTimeout;
+      this->stateFire[i] = state.fire;
+
+            // The repair gun's Deactivate is the only state in the game that clears
+            // this.
+      this->stateDirection[i] = state.direction;
+
+            // HH: Modified for Tribes 2 compatibility. The flash and the drain
+            // come in their own fields now, as retail sends them.
+      this->stateEjectShell[i] = state.ejectShell;
+      this->stateSequenceRandomFlash[i] = state.sequenceRandomFlash;
+      this->stateIgnoreLoadedForReady[i] = state.ignoreLoadedForReady;
+      this->stateEnergyDrain[i] = state.hasEnergyDrain ? state.energyDrain
+                                                       : 0.0f;
+      if( state.sound >= 0 )
+         *reinterpret_cast< U32 * >( &this->stateSound[i] ) =
+            ( ( U32( state.sound ) + DataBlockObjectIdFirst ) << 1 ) | 0x1;
+
+      this->stateLoaded[i] =
+         ( StateData::LoadedState ) state.loaded;
+      this->stateSpin[i] =
+         ( StateData::SpinState ) state.spin;
+      this->stateRecoil[i] =
+         ( StateData::RecoilState ) state.recoil;
+   }
+
+   // The ways out are states by number on the wire and states by name here,
+   // so they wait until every state this image has is named.
+   for( U32 i = 0; i < count; i++ )
+   {
+      const T2Layout::ImageState &state = states[i];
+
+      const char *to[ T2Layout::ImageState::TransitionCount ];
+      for( U32 t = 0; t < T2Layout::ImageState::TransitionCount; t++ )
+      {
+         const S32 which = state.transition[t];
+         to[t] = which >= 0 && U32(which) < count ? this->stateName[which]
+                                                  : NULL;
+      }
+
+      typedef T2Layout::ImageState S;
+      this->stateTransitionNotLoaded[i]   = to[ S::NotLoaded ];
+      this->stateTransitionLoaded[i]      = to[ S::Loaded ];
+      this->stateTransitionNoAmmo[i]      = to[ S::NoAmmo ];
+      this->stateTransitionAmmo[i]        = to[ S::Ammo ];
+      this->stateTransitionNoTarget[i]    = to[ S::NoTarget ];
+      this->stateTransitionTarget[i]      = to[ S::Target ];
+      this->stateTransitionNotWet[i]      = to[ S::NotWet ];
+      this->stateTransitionWet[i]         = to[ S::Wet ];
+      this->stateTransitionTriggerUp[i]   = to[ S::TriggerUp ];
+      this->stateTransitionTriggerDown[i] = to[ S::TriggerDown ];
+      this->stateTransitionTimeout[i]     = to[ S::Timeout ];
+   }
+}
+
+
+// HH: Added for Tribes 2 compatibility. What a Tribes 2 body carries for an
+// image: its shape, its mount and offsets, the shell it ejects, and its state
+// machine. The states go out in order and the layout takes the first n of its
+// own state blocks for them; readT2ImageStates is the other half of this.
+//
+// The scripts the states name stay here: a body carries no script, because the
+// server runs the state machine and the client only animates it.
+void ShapeBaseImageData::publishT2Data()
+{
+   Parent::publishT2Data();
+
+   T2Layout::publishDataBlockString( T2Layout::T2DbImageShapeFile,
+                                     shapeName ? shapeName : "" );
+   T2Layout::publishDataBlockWord( T2Layout::T2DbImageMountPoint, mountPoint );
+
+   // Where the script's offset and rotation put the image on its mount point,
+   // as the three parts of its position and then the three of its quaternion,
+   // with the flag that says that quaternion's w is negative. The client's
+   // reader builds the mount offset back from these; eyeOffset is not on the
+   // wire, since no retail script sets one.
+   //
+   // HH: Modified for Tribes 2 compatibility. An identity offset goes out as a
+   // set flag alone, as retail sends "0 0 0" (0x005f5741).
+   const bool identity = mountOffset.isIdentity();
+   T2Layout::publishDataBlockFlag( T2Layout::T2DbImageOffsetIdentity, identity );
+   if( !identity )
+   {
+      const Point3F pos = mountOffset.getPosition();
+      const QuatF rot( mountOffset );
+      const F32 offset[6] = { pos.x, pos.y, pos.z, rot.x, rot.y, rot.z };
+      for( U32 i = 0; i < 6; i++ )
+         T2Layout::publishDataBlockWhole( T2Layout::T2DbImageOffset + i, offset[i] );
+      T2Layout::publishDataBlockFlag( T2Layout::T2DbImageOffsetWNegative, rot.w < 0.0f );
+   }
+
+   // HH: Added for Tribes 2 compatibility. What follows the offset, in the
+   // order retail's body carries it.
+   T2Layout::publishDataBlockFlag( T2Layout::T2DbImageFirstPerson, firstPerson );
+   T2Layout::publishDataBlockWhole( T2Layout::T2DbImageMass, mass );
+   T2Layout::publishDataBlockFlag( T2Layout::T2DbImageUsesEnergy, usesEnergy );
+   T2Layout::publishDataBlockWhole( T2Layout::T2DbImageMinEnergy, minEnergy );
+
+   bool randomFlash = false;
+   for( U32 i = 0; i < MaxStates && !randomFlash; i++ )
+      randomFlash = stateName[ i ] && stateName[ i ][ 0 ] &&
+                    stateSequenceRandomFlash[ i ];
+   T2Layout::publishDataBlockFlag( T2Layout::T2DbImageHasFlash, randomFlash );
+
+   if( projectile )
+      T2Layout::publishDataBlockWord( T2Layout::T2DbImageProjectile,
+                                      projectile->getId() - DataBlockObjectIdFirst );
+
+   // The muzzle flash a deployable barrel gives, a ShockwaveData this engine
+   // has no field for, so it is read back from the datablock's own fields.
+   const char *flash = getDataField( StringTable->insert( "muzzleFlash" ), NULL );
+   SimDataBlock *flashBlock = NULL;
+   if( flash && flash[ 0 ] && Sim::findObject( flash, flashBlock ) )
+      T2Layout::publishDataBlockWord( T2Layout::T2DbImageMuzzleFlash,
+                                      flashBlock->getId() - DataBlockObjectIdFirst );
+
+   // A seeker's lock: seekRadius, maxSeekAngle, seekTime and useTargetAudio
+   // are script fields this engine does not register, so they are read back
+   // from the datablock's own fields.
+   if( isSeeker )
+   {
+      const F32 seekRadius = dAtof( getDataField( StringTable->insert( "seekRadius" ), NULL ) );
+      const F32 maxSeekAngle = dAtof( getDataField( StringTable->insert( "maxSeekAngle" ), NULL ) );
+      const F32 seekTime = dAtof( getDataField( StringTable->insert( "seekTime" ), NULL ) );
+      // Retail's default is true: the missile launcher, which leaves it
+      // unset, goes out with it set, and only the AA barrel clears it.
+      const char *targetAudio = getDataField( StringTable->insert( "useTargetAudio" ), NULL );
+      const bool useTargetAudio = !targetAudio || !targetAudio[ 0 ] || dAtob( targetAudio );
+      T2Layout::publishDataBlockWhole( T2Layout::T2DbImageSeekRadius, seekRadius );
+      T2Layout::publishDataBlockWhole( T2Layout::T2DbImageMaxSeekAngle, maxSeekAngle );
+      T2Layout::publishDataBlockWhole( T2Layout::T2DbImageSeekTime, seekTime );
+      T2Layout::publishDataBlockWhole( T2Layout::T2DbImageMinSeekHeat, minSeekHeat );
+      T2Layout::publishDataBlockFlag( T2Layout::T2DbImageUseTargetAudio, useTargetAudio );
+      T2Layout::publishDataBlockWhole( T2Layout::T2DbImageMinTargetingDistance,
+                                       minTargetingDistance );
+   }
+
+   // The light: retail's types are none, constant, pulsing and weapon fire,
+   // and its scripts give a light's length as lightTime, which this engine
+   // calls lightDuration and does not take from that name.
+   U32 light = 0;
+   switch( lightType )
+   {
+      case ConstantLight:
+      case SpotLight:       light = 1; break;
+      case PulsingLight:    light = 2; break;
+      case WeaponFireLight: light = 3; break;
+      default:              light = 0; break;
+   }
+   T2Layout::publishDataBlockWord( T2Layout::T2DbImageLightType, light );
+   if( light )
+   {
+      const char *time = getDataField( StringTable->insert( "lightTime" ), NULL );
+      const S32 lightTime = time && time[ 0 ] ? dAtoi( time ) : lightDuration;
+      T2Layout::publishDataBlockWhole( T2Layout::T2DbImageLightRadius, lightRadius );
+      T2Layout::publishDataBlockWord( T2Layout::T2DbImageLightTime, U32( lightTime ) );
+      const F32 colour[4] = { lightColor.red, lightColor.green,
+                              lightColor.blue, lightColor.alpha };
+      for( U32 i = 0; i < 4; i++ )
+         T2Layout::publishDataBlockFloat( T2Layout::T2DbImageLightColor + i,
+                                          mClampF( colour[ i ], 0.0f, 1.0f ), 7 );
+   }
+
+   T2Layout::publishDataBlockFlag( T2Layout::T2DbImageCloakable, cloakable );
+   T2Layout::publishDataBlockFlag( T2Layout::T2DbImageEmap, emap );
+
+   T2Layout::publishDataBlockWhole( T2Layout::T2DbImageShellExitDir + 0, shellExitDir.x );
+   T2Layout::publishDataBlockWhole( T2Layout::T2DbImageShellExitDir + 1, shellExitDir.y );
+   T2Layout::publishDataBlockWhole( T2Layout::T2DbImageShellExitDir + 2, shellExitDir.z );
+   T2Layout::publishDataBlockWhole( T2Layout::T2DbImageShellExitVariance, shellExitVariance );
+   T2Layout::publishDataBlockWhole( T2Layout::T2DbImageShellVelocity, shellVelocity );
+
+   if( casing )
+      T2Layout::publishDataBlockWord( T2Layout::T2DbImageCasing,
+                                      casing->getId() - DataBlockObjectIdFirst );
+   else if( casingID > 0 )
+      T2Layout::publishDataBlockWord( T2Layout::T2DbImageCasing,
+                                      U32( casingID ) - DataBlockObjectIdFirst );
+
+   // The states, which stop at the first one with no name.
+   U32 count = 0;
+   while( count < MaxStates && stateName[ count ] && stateName[ count ][ 0 ] )
+      count++;
+
+   Vector< T2Layout::ImageState > states;
+   states.setSize( count );
+   for( U32 i = 0; i < count; i++ )
+   {
+      T2Layout::ImageState &state = states[ i ];
+      typedef T2Layout::ImageState S;
+
+      state.name = stateName[ i ];
+
+      // A way out is a state by name here and a state by number there.
+      const char *to[ S::TransitionCount ];
+      to[ S::NotLoaded ]   = stateTransitionNotLoaded[ i ];
+      to[ S::Loaded ]      = stateTransitionLoaded[ i ];
+      to[ S::NoAmmo ]      = stateTransitionNoAmmo[ i ];
+      to[ S::Ammo ]        = stateTransitionAmmo[ i ];
+      to[ S::NoTarget ]    = stateTransitionNoTarget[ i ];
+      to[ S::Target ]      = stateTransitionTarget[ i ];
+      to[ S::NotWet ]      = stateTransitionNotWet[ i ];
+      to[ S::Wet ]         = stateTransitionWet[ i ];
+      to[ S::TriggerUp ]   = stateTransitionTriggerUp[ i ];
+      to[ S::TriggerDown ] = stateTransitionTriggerDown[ i ];
+      to[ S::Timeout ]     = stateTransitionTimeout[ i ];
+
+      for( U32 whence = 0; whence < S::TransitionCount; whence++ )
+      {
+         state.transition[ whence ] = -1;
+         if( !to[ whence ] || !to[ whence ][ 0 ] )
+            continue;
+         for( U32 which = 0; which < count; which++ )
+            if( !dStricmp( to[ whence ], stateName[ which ] ) )
+            {
+               state.transition[ whence ] = S32( which );
+               break;
+            }
+      }
+
+      state.hasTimeout = stateTimeoutValue[ i ] != 0.0f;
+      state.timeout = stateTimeoutValue[ i ];
+      state.waitForTimeout = stateWaitForTimeout[ i ];
+      state.fire = stateFire[ i ];
+      state.ejectShell = stateEjectShell[ i ];
+      state.direction = stateDirection[ i ];
+      state.loaded = U32( stateLoaded[ i ] );
+      state.spin = U32( stateSpin[ i ] );
+      state.recoil = U32( stateRecoil[ i ] );
+
+      // HH: Added for Tribes 2 compatibility. The drain behind its flag, the
+      // flag retail sets in every state, and the two flags after the
+      // sequences.
+      state.hasEnergyDrain = stateEnergyDrain[ i ] != 0.0f;
+      state.energyDrain = stateEnergyDrain[ i ];
+      char index[ 8 ];
+      dSprintf( index, sizeof( index ), "%u", i );
+      state.shockwave = dAtob( getDataField( StringTable->insert( "stateShockwave" ), index ) );
+      state.fifthFlag = true;
+      state.sequenceRandomFlash = stateSequenceRandomFlash[ i ];
+      state.ignoreLoadedForReady = stateIgnoreLoadedForReady[ i ];
+
+      state.sound = -1;
+      if( stateSound[ i ] )
+      {
+         const uintptr_t parked = uintptr_t( stateSound[ i ] );
+         const U32 id = ( parked & 0x1 ) ? U32( parked >> 1 )
+                                         : stateSound[ i ]->getId();
+         state.sound = S32( id - DataBlockObjectIdFirst );
+      }
+
+      // The sequences resolved against the shape, which is what retail's
+      // server sends rather than the names its scripts gave: a server looks
+      // them up in preload, a client was handed them and kept them.
+      const S32 sequence = t2HasStateSequences ? t2StateSequence[ i ]
+                                               : this->state[ i ].sequence[ 0 ];
+      const S32 sequenceVis = t2HasStateSequences ? t2StateSequenceVis[ i ]
+                                                  : this->state[ i ].sequenceVis[ 0 ];
+
+      state.hasSequence = sequence >= 0;
+      state.sequence = state.hasSequence ? sequence : 0;
+      state.hasSequenceVis = sequenceVis >= 0;
+      state.sequenceVis = state.hasSequenceVis ? sequenceVis : 0;
+      state.sequenceNegative = state.sequence < 0;
+      state.sequenceVisNegative = state.sequenceVis < 0;
+   }
+
+   T2Layout::publishImageStates( states );
+}
+
 bool ShapeBaseImageData::preload(bool server, String &errorStr)
 {
    if (!Parent::preload(server, errorStr))
@@ -664,7 +976,7 @@ void ShapeBaseImageData::initPersistFields()
       "the new script prefix-based animation sequence.\n"
       "@see ShapeBase::setImageScriptAnimPrefix()");
 
-   addField( "projectile", TYPEID< ProjectileData >(), Offset(projectile, ShapeBaseImageData),
+   addField( "projectile", TYPEID< GameBaseData >(), Offset(projectile, ShapeBaseImageData),
       "@brief The projectile fired by this Image\n\n" );
 
    addField( "cloakable", TypeBool, Offset(cloakable, ShapeBaseImageData),
@@ -2652,6 +2964,19 @@ void ShapeBase::updateImageState(U32 imageSlot,F32 dt)
    image.rDT = dt;
    F32 elapsed;
 
+   // HH: Modified for Tribes 2 compatibility. Retail's updateImageState
+   // (0x005f8f4c) drains the state's stateEnergyDrain for the whole tick, in
+   // the state the image is in when the tick starts. Draining only the part
+   // of the tick before the state's timeout drained nothing in a state with
+   // no timeout, such as the ELF gun's Fire.
+   if (imageData.usesEnergy)
+   {
+      F32 newEnergy = getEnergyLevel() - image.state->energyDrain * dt;
+      if (newEnergy < 0)
+         newEnergy = 0;
+      setEnergyLevel(newEnergy);
+   }
+
 TICKAGAIN:
 
    ShapeBaseImageData::StateData& stateData = *image.state;
@@ -2669,14 +2994,9 @@ TICKAGAIN:
    // Energy management
    if (imageData.usesEnergy) 
    {
-      F32 newEnergy = getEnergyLevel() - stateData.energyDrain * dt;
-      if (newEnergy < 0)
-         newEnergy = 0;
-      setEnergyLevel(newEnergy);
-
       if (!isGhost()) 
       {
-         bool ammo = newEnergy > imageData.minEnergy;
+         bool ammo = getEnergyLevel() > imageData.minEnergy;
          if (ammo != image.ammo) 
          {
             setMaskBits(ImageMask);

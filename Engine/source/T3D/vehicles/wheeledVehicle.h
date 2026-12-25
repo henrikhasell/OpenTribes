@@ -114,6 +114,7 @@ struct WheeledVehicleData: public VehicleData
    bool mirrorWheel(Wheel* we);
    // HH: Added for Tribes 2 compatibility.
    bool unpackData(BitStream *stream, U32 classId) override;
+   void publishT2Data() override;
 };
 
 
@@ -202,6 +203,8 @@ public:
    void getT2Subject(T2Layout::Subject *subject,
                      NetConnection *conn) const override;
    void onT2BodyRead(const T2Layout::Body &body) override;
+   void getT2Body(T2Layout::Body *body, bool isInitial, U32 mask,
+                  NetConnection *conn) const override;
 };
 
 
