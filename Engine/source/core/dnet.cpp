@@ -211,7 +211,17 @@ void ConnectionProtocol::processRawPacket(BitStream *pstream)
    // do all the notifies...
    for(U32 i = mHighestAckedSeq+1; i <= pkHighestAck; i++)
    {
+#ifdef TRIBESNEXT_QOL
+      // HH: Added for Tribes 2 compatibility. The 2025 QoL patch lets up to
+      // 42 packets wait for an ack (see NetConnection::checkPacketSendQoL),
+      // more than the 32-bit ack mask covers. Retail's loop (0x0043d630 to
+      // 0x0043d63d), which IFC22.dll leaves alone, shifts by the distance
+      // with x86's shl, which takes the count modulo 32; the same here,
+      // without the undefined shift.
+      bool packetTransmitSuccess = pkAckMask & (1U << ((pkHighestAck - i) & 31));
+#else
       bool packetTransmitSuccess = pkAckMask & (1 << (pkHighestAck - i));
+#endif
       handleNotify(packetTransmitSuccess);
       if(gLogToConsole)
          Con::printf("Ack %d %d", i, packetTransmitSuccess);
