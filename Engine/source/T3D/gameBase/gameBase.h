@@ -29,9 +29,6 @@
 #ifndef _PROCESSLIST_H_
 #include "T3D/gameBase/processList.h"
 #endif
-#ifndef _TICKCACHE_H_
-#include "T3D/gameBase/tickCache.h"
-#endif
 #ifndef _DYNAMIC_CONSOLETYPES_H_
 #include "console/dynamicTypes.h"
 #endif
@@ -189,8 +186,6 @@ class GameBase : public SceneObject
 
    /// @}
 
-   TickCache mTickCache;
-   
    // Control interface
    GameConnection* mControllingClient;
 
@@ -231,12 +226,8 @@ public:
    enum
    {
       NetOrdered        = BIT(Parent::MaxNetFlagBit+1), /// Process in same order on client and server.
-      NetNearbyAdded    = BIT(Parent::MaxNetFlagBit+2), /// Is set during client catchup when neighbors have been checked.
-      GhostUpdated      = BIT(Parent::MaxNetFlagBit+3), /// Is set whenever ghost updated (and reset) on the client, for hifi objects.
-      TickLast          = BIT(Parent::MaxNetFlagBit+4), /// Tick this object after all others.
-      NewGhost          = BIT(Parent::MaxNetFlagBit+5), /// This ghost was just added during the last update.
-      HiFiPassive       = BIT(Parent::MaxNetFlagBit+6), /// Do not interact with other hifi passive objects.
-      MaxNetFlagBit     = Parent::MaxNetFlagBit+6
+      TickLast          = BIT(Parent::MaxNetFlagBit+2), /// Tick this object after all others.
+      MaxNetFlagBit     = Parent::MaxNetFlagBit+2
    };
 
    /// @name Inherited Functionality.
@@ -298,36 +289,8 @@ public:
    // ProcessObject override
    void processTick( const Move *move ); 
 
-   /// @name GameBase NetFlags & Hifi-Net Interface   
+   /// @name GameBase NetFlags
    /// @{
-   
-   /// Set or clear the GhostUpdated bit in our NetFlags.
-   /// @see GhostUpdated
-   void setGhostUpdated( bool b ) { if (b) mNetFlags.set(GhostUpdated); else mNetFlags.clear(GhostUpdated); }
-
-   /// Returns true if the GhostUpdated bit in our NetFlags is set.
-   /// @see GhostUpdated
-   bool isGhostUpdated() const { return mNetFlags.test(GhostUpdated); }
-
-   /// Set or clear the NewGhost bit in our NetFlags.
-   /// @see NewGhost
-   void setNewGhost( bool n ) { if (n) mNetFlags.set(NewGhost); else mNetFlags.clear(NewGhost); }
-
-   /// Returns true if the NewGhost bit in out NetFlags is set.
-   /// @see NewGhost
-   bool isNewGhost() const { return mNetFlags.test(NewGhost); }
-
-   /// Set or clear the NetNearbyAdded bit in our NetFlags.
-   /// @see NetNearbyAdded
-   void setNetNearbyAdded( bool b ) { if (b) mNetFlags.set(NetNearbyAdded); else mNetFlags.clear(NetNearbyAdded); }
-
-   /// Returns true if the NetNearby bit in our NetFlags is set.
-   /// @see NetNearbyAdded
-   bool isNetNearbyAdded() const { return mNetFlags.test(NetNearbyAdded); }
-
-   /// Returns true if the HiFiPassive bit in our NetFlags is set.
-   /// @see HiFiPassive
-   bool isHifiPassive() const { return mNetFlags.test(HiFiPassive); }
 
    /// Returns true if the TickLast bit in our NetFlags is set.
    /// @see TickLast
@@ -336,12 +299,6 @@ public:
    /// Returns true if the NetOrdered bit in our NetFlags is set.
    /// @see NetOrdered
    bool isNetOrdered() const { return mNetFlags.test(NetOrdered); }
-   
-   /// Called during client catchup under the hifi-net model.
-   virtual void computeNetSmooth( F32 backDelta ) {}
-
-   /// Returns TickCache used under the hifi-net model.
-   TickCache& getTickCache() { return mTickCache; }
    /// @}
 
    /// @name Network

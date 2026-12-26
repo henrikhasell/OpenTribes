@@ -78,9 +78,6 @@ DITTS( F32, gTimeScale, 1.0 );
 DITTS( U32, gTimeAdvance, 0 );
 DITTS( U32, gFrameSkip, 0 );
 
-extern S32 sgBackgroundProcessSleepTime;
-extern S32 sgTimeManagerProcessInterval;
-
 extern FPSTracker gFPS;
 
 TimeManager* tm = NULL;
@@ -631,9 +628,6 @@ bool StandardMainLoop::doMainLoop()
    bool keepRunning = true;
 //   while(keepRunning)
    {
-      tm->setBackgroundThreshold(mClamp(sgBackgroundProcessSleepTime, 1, 200));
-      tm->setForegroundThreshold(mClamp(sgTimeManagerProcessInterval, 1, 200));
-      // update foreground/background status
       if(WindowManager->getFirstWindow())
       {
          static bool lastFocus = false;
@@ -642,8 +636,6 @@ bool StandardMainLoop::doMainLoop()
          {
 #ifndef TORQUE_SHIPPING
             Con::printf("Window focus status changed: focus: %d", newFocus);
-            if (!newFocus)
-               Con::printf("  Using background sleep time: %u", Platform::getBackgroundSleepTime());
 #endif
 
 #ifdef TORQUE_OS_MAC
@@ -653,20 +645,6 @@ bool StandardMainLoop::doMainLoop()
 #endif
             lastFocus = newFocus;
          }
-         
-#ifndef TORQUE_OS_MAC         
-         // under the web plugin do not sleep the process when the child window loses focus as this will cripple the browser perfomance
-         if (!Platform::getWebDeployment())
-            tm->setBackground(!newFocus);
-         else
-            tm->setBackground(false);
-#else
-         tm->setBackground(false);
-#endif
-      }
-      else
-      {
-         tm->setBackground(false);
       }
       
       PROFILE_START(MainLoop);

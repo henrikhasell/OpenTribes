@@ -186,7 +186,6 @@ namespace Platform
    U32 getRealMilliseconds();
 
    void advanceTime(U32 delta);
-   S32 getBackgroundSleepTime();
 
    // Platform control
    void init();

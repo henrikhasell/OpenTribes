@@ -381,7 +381,6 @@ NetConnection::NetConnection()
    mRoundTripTime = 0;
    mPacketLoss = 0;
    mNextTableHash = NULL;
-   mSendDelayCredit = 0;
    mConnectionState = NotConnected;
 
    mCurrentDownloadingFile = NULL;
@@ -821,12 +820,10 @@ void NetConnection::checkPacketSend(bool force)
 
    if(!force)
    {
-      if(curTime < mLastUpdateTime + delay - mSendDelayCredit)
+      // HH: Modified for Tribes 2 compatibility. Retail (0x005877e0) keeps no
+      // credit for overshooting the delay, which sets its packet rate.
+      if(curTime < mLastUpdateTime + delay)
          return;
-
-      mSendDelayCredit = curTime - (mLastUpdateTime + delay - mSendDelayCredit);
-      if(mSendDelayCredit > 1000)
-         mSendDelayCredit = 1000;
 
       if(mDemoWriteStream)
          recordBlock(BlockTypeSendPacket, 0, 0);

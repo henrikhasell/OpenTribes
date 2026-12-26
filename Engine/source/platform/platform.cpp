@@ -36,24 +36,12 @@ const F32 TypeTraits< F32 >::MAX = F32_MAX;
 const F32 TypeTraits< F32 >::ZERO = 0;
 const F32 Float_Inf = std::numeric_limits< F32 >::infinity();
 
-S32 sgBackgroundProcessSleepTime = 0;
-S32 sgTimeManagerProcessInterval = 1;
-
 Vector<Platform::KeyboardInputExclusion> gKeyboardExclusionList;
 bool gInitKeyboardExclusionList = false;
 static bool gWebDeployment = false;
 
 void Platform::initConsole()
 {
-   Con::addVariable("$platform::backgroundSleepTime", TypeS32, &sgBackgroundProcessSleepTime, "Controls processor time usage when the game window is out of focus.\n"
-	   "@ingroup Platform\n");
-   Con::addVariable("$platform::timeManagerProcessInterval", TypeS32, &sgTimeManagerProcessInterval, "Controls processor time usage when the game window is in focus.\n"
-	   "@ingroup Platform\n");
-}
-
-S32 Platform::getBackgroundSleepTime()
-{
-   return sgBackgroundProcessSleepTime;
 }
 
 ConsoleToolFunction(restartInstance, void, 1, 1, "restartInstance()")

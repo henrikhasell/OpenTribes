@@ -104,9 +104,6 @@ enum SceneObjectTypes
    /// @see GameBase
    GameBaseObjectType = BIT( 11 ),
 
-   /// An object that uses hifi networking.
-   GameBaseHiFiObjectType = BIT( 12 ),
-
    /// Any ShapeBase-derived object.
    /// @see ShapeBase
    ShapeBaseObjectType = BIT( 13 ),
