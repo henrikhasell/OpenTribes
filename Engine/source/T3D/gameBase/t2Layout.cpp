@@ -3183,6 +3183,11 @@ static bool writeBodyWord(const T2DataBlockLayout *layout, S32 at, U32 *word)
       case T2FieldStationObject:
          *word = sWriteBody.hasStationObject ? sWriteBody.stationObject : 0;
          return true;
+      // HH: Added for Tribes 2 compatibility. The emitter a particle emission
+      // dummy gives off, as a datablock id less DataBlockObjectIdFirst.
+      case T2FieldEmitterBlock:
+         *word = sWriteBody.hasEmitterBlock ? sWriteBody.emitterBlockId : 0;
+         return true;
       // HH: Added for Tribes 2 compatibility. The ghost index of the object a
       // missile chases, and its point as three raw float words, x then y then z,
       // which the reader takes back with wordFloat.
@@ -3382,6 +3387,12 @@ static bool ghostFlagAt(S32 at, bool *set)
             // station, which is the word the flag leads to.
             case T2FieldStationObject:
                *set = sWriteBody.hasStationObject;
+               return true;
+            // HH: Added for Tribes 2 compatibility. A particle emission
+            // dummy's emitter sits behind a flag of its own, set when the
+            // body names one.
+            case T2FieldEmitterBlock:
+               *set = sWriteBody.hasEmitterBlock;
                return true;
             // HH: Added for Tribes 2 compatibility. A waypoint's name, team
             // and hidden flag each sit behind a flag of their own, set when
@@ -5619,6 +5630,8 @@ void clearBody(Body *body)
    body->sourceSlot = 0;
    body->hasVehicleObject = false;
    body->hasStationObject = false;
+   body->hasEmitterBlock = false;
+   body->emitterBlockId = 0;
    body->targetChanged = false;
    body->hasTarget = false;
    body->target = -1;

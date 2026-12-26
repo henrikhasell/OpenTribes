@@ -91,6 +91,8 @@ namespace T2Layout
       U32     vehicleObject;
       bool    hasStationObject;     ///< a station effect named its station
       U32     stationObject;        ///< the station's ghost index
+      bool    hasEmitterBlock;      ///< a particle emission dummy named its
+      U32     emitterBlockId;       ///< emitter, less DataBlockObjectIdFirst
 
       /// What a seeking missile's body says about what it is chasing and how
       /// fast it was already going when it left the muzzle.

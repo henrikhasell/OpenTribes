@@ -177,12 +177,6 @@ static const StubT2::Field sT2JetEffectDataFields[] =
 };
 
 IMPLEMENT_DATABLOCK_T2_WRITES( JetEffectData );
-static const StubT2::Field sT2ParticleEmissionDummyDataFields[] =
-{
-   { "timeMultiple", T2Layout::T2DbEmissionDummyTimeMultiple, StubT2::Whole, NULL },
-};
-
-IMPLEMENT_DATABLOCK_T2_WRITES( ParticleEmissionDummyData );
 // A light names its nodes one way or the other by its type, and a script sets
 // only the set it means, so both namings are listed against the same slots.
 static const StubT2::Field sT2RunningLightDataFields[] =
