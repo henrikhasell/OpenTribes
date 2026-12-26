@@ -2339,6 +2339,12 @@ void ShapeBase::getT2Body(T2Layout::Body *body, bool isInitial, U32 mask,
          continue;
 
       const Sound &st = mSoundThread[i];
+      // HH: Modified for Tribes 2 compatibility. A first body leaves out a
+      // slot that is not playing, as a retail server's does: Firestorm's
+      // waypoints and items arrive with no sound block at all.
+      if (isInitial && !st.play)
+         continue;
+
       T2Layout::Body::Sound &slot = body->sounds[i];
       slot.present = true;
       slot.play = st.play;
