@@ -92,7 +92,11 @@ FireballAtmosphere::FireballAtmosphere()
      mDropHeight(500.0f),
      mDropDir(0.5f, 0.5f, -0.5f)
 {
-   mNetFlags.set(Ghostable | ScopeAlways);
+   // HH: Modified for Tribes 2 compatibility. A retail server scopes it as it
+   // does any other ghost, so it reaches a joining client after the
+   // always-scoped objects, in an ordinary ghost update; its bounds cover the
+   // whole world, so every camera scopes it.
+   mNetFlags.set(Ghostable);
 }
 
 void FireballAtmosphere::initPersistFields()
@@ -114,6 +118,12 @@ bool FireballAtmosphere::onAdd()
 {
    if(!Parent::onAdd())
       return false;
+
+   // HH: Added for Tribes 2 compatibility. Retail caps its debris at the
+   // start velocity (0x0069b1d8), on the datablock itself, so a server sends
+   // Firestorm's fireball debris with a terminal velocity of 300.
+   if(isServerObject() && mDataBlock && mDataBlock->fireball)
+      mDataBlock->fireball->terminalVelocity = mStartVelocity;
 
    mDropDir.normalizeSafe();
 
