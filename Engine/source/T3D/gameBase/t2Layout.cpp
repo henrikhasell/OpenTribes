@@ -1040,8 +1040,16 @@ static bool matchTarget(const T2DataBlockLayout *layout, S32 top, S16 *parts)
    if(!isBranch(here) || here->a != changed->a)
       return false;
 
+   // HH: Modified for Tribes 2 compatibility. Some recoveries read the id as
+   // a branch on its value, both of whose arms land past the block (a
+   // FireballAtmosphere's, a force field's, a beam's).
    const T2DataNode *id = nodeAt(layout, here->b);
-   if(!isWord(id, 9) || id->a != changed->a)
+   const bool idWord = isWord(id, 9) && id->a == changed->a;
+   const bool idBranch = id && id->op == OpReadBr && id->bits == 9 &&
+                         layout->select && id->a >= 0 &&
+                         layout->select[id->a] == changed->a &&
+                         layout->select[id->a + 1] == changed->a;
+   if(!idWord && !idBranch)
       return false;
 
    parts[T2TargetChanged] = S16(top);
@@ -1095,6 +1103,16 @@ static bool matchShapeTail(const T2DataBlockLayout *layout, S32 top,
    parts[T2MountGhost]      = S16(mounted->b);
    parts[T2MountNode]       = S16(ghost->a);
    return true;
+}
+
+/// Whether the target block starting at a change flag reads its id as a
+/// branch on its value rather than as a plain word.
+static bool targetIdIsBranch(const T2DataBlockLayout *layout, S32 changedAt)
+{
+   const T2DataNode *changed = nodeAt(layout, changedAt);
+   const T2DataNode *here = changed ? nodeAt(layout, changed->b) : NULL;
+   const T2DataNode *id = here ? nodeAt(layout, here->b) : NULL;
+   return id && id->op == OpReadBr;
 }
 
 static const T2ShapeMap *resolveShape(const T2DataBlockLayout *layout)
@@ -2791,7 +2809,11 @@ static bool writeBodyFlag(const T2DataBlockLayout *layout, S32 at, bool *set)
          case T2Mounted:
             *set = sWriteBody.hasMount && sWriteBody.mountGhost >= 0;
                                                                       return true;
-         case T2TargetChanged:  *set = sWriteBody.hasTarget;          return true;
+         // HH: Modified for Tribes 2 compatibility. Set on a first body and
+         // after a change, with or without a target behind it.
+         case T2TargetChanged:
+            *set = sWriteBody.targetChanged || sWriteBody.hasTarget;
+                                                                      return true;
          // The here flag names the id that follows it, and goes out with it.
          case T2TargetHere:     *set = sWriteBody.hasTarget;          return true;
          default:                                                     return false;
@@ -3645,7 +3667,10 @@ static bool runGraph(BitStream *stream, const T2DataBlockLayout *layout,
                      // A change with nothing behind it is a target or a mount
                      // taken away.
                      case T2TargetChanged:
-                        if(set)
+                        // HH: A block whose id the recovery reads as a branch
+                        // is labelled for the writer only; its reader keeps
+                        // the target rows it had.
+                        if(set && !targetIdIsBranch(layout, at))
                         {
                            sBody.hasTarget = true;
                            sBody.target = -1;
@@ -5594,6 +5619,7 @@ void clearBody(Body *body)
    body->sourceSlot = 0;
    body->hasVehicleObject = false;
    body->hasStationObject = false;
+   body->targetChanged = false;
    body->hasTarget = false;
    body->target = -1;
    body->quickSplash = false;

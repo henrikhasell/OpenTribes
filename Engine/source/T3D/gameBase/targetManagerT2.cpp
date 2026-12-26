@@ -489,6 +489,10 @@ void GameBase::setTarget(S32 target)
    mTarget = target;
    if(mTarget >= TargetManagerT2::TeamTargets)
       TargetManagerT2::server()->setTargetObject(mTarget, this);
+
+   // Clients learn of the change on the next body, as retail's does.
+   if(isServerObject())
+      setMaskBits(TargetMask);
 }
 
 //----------------------------------------------------------------------------

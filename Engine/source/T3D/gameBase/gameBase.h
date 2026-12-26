@@ -219,7 +219,11 @@ public:
    enum GameBaseMasks {      
       DataBlockMask     = Parent::NextFreeMask << 0,
       ExtendedInfoMask  = Parent::NextFreeMask << 1,
-      NextFreeMask      = Parent::NextFreeMask << 2
+      // HH: Added for Tribes 2 compatibility. The target changed: retail's
+      // setTarget (0x5e2fa0) raises its 0x4 bit, and GameBase::packUpdate
+      // (0x5e32d0) sends the target's block only under it.
+      TargetMask        = Parent::NextFreeMask << 2,
+      NextFreeMask      = Parent::NextFreeMask << 3
    };
 
    // net flags added by game base

@@ -105,6 +105,8 @@ namespace T2Layout
       Point3F seekPoint;
       bool    seekCoasting;         ///< its motor has not lit yet
 
+      bool    targetChanged;        ///< the body carries the target's
+                                    ///< block, which may say it has none
       bool    hasTarget;            ///< the body changed the target
       S32     target;               ///< the target manager's id, or -1
       bool    quickSplash;
