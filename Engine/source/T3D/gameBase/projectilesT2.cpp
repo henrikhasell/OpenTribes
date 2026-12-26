@@ -41,6 +41,7 @@
 #include "T3D/gameBase/gravityT2.h"
 #include "T3D/shapeBase.h"
 #include "environment/waterBlock.h"
+#include "T3D/gameBase/forceFieldBareT2.h"
 #include "sim/netConnection.h"
 #include "ts/tsShapeInstance.h"
 
@@ -930,6 +931,11 @@ class ProjectileT2 : public GameBase, public ISceneLight
    bool    mExploded;         ///< it only goes off once
    bool    mMarks;            ///< what it hit takes a decal
    VectorF mImpactNormal;
+   Point3F mExplodeAt;        ///< where it went off, which a server puts a
+                              ///< centimetre out of what it hit
+   bool    mPendingHit;       ///< a server's flight reached what ends it and
+                              ///< goes off on the next tick
+   SimObjectId mPendingTarget;///< what that was, if it takes a direct hit
    SFXSource *mSound;         ///< what it is heard as on the way
    SimObjectPtr<ParticleEmitter> mEmitter;  ///< the smoke it trails
    SimObjectPtr<ParticleEmitter> mBubbleEmitter;
@@ -947,6 +953,8 @@ class ProjectileT2 : public GameBase, public ISceneLight
    ParticleEmitter *createEmitter(U32 dataId);
    void step(F32 dt);
    void explode();
+   void explodeAt(const Point3F &at);
+   void endFlight();
    void ageTrail(F32 dt);
    void renderBolt(ObjectRenderInst *ri, SceneRenderState *state,
                    BaseMatInstance *overrideMat);
@@ -1045,12 +1053,12 @@ void ProjectileT2::getT2Body(T2Layout::Body *body, bool isInitial, U32 mask,
       if(mGrenadeFamily)
       {
          body->hasExplodePoint = true;
-         body->explodePoint = mPosition;
+         body->explodePoint = mExplodeAt;
       }
       else
       {
          body->hasPosition = true;
-         body->position = mPosition;
+         body->position = mExplodeAt;
       }
       body->hasImpactNormal = true;
       body->impactNormal = mImpactNormal;
@@ -1119,6 +1127,9 @@ ProjectileT2::ProjectileT2()
      mExploded(false),
      mMarks(false),
      mImpactNormal(0.0f, 0.0f, 1.0f),
+     mExplodeAt(0.0f, 0.0f, 0.0f),
+     mPendingHit(false),
+     mPendingTarget(0),
      mEmitAt(0.0f, 0.0f, 0.0f),
      mEmitMS(0.0f),
      mSourceObject(0),
@@ -1152,7 +1163,19 @@ bool ProjectileT2::onAdd()
    if(isServerObject() && !mInitialDirection.isZero())
    {
       mStart = mPosition = mInitialPosition;
-      mTrailAt = mEmitAt = mInitialPosition;
+
+      // HH: Added for Tribes 2 compatibility.
+      // A grenade's family starts 15 cm back along the line it was aimed
+      // (0x006343a0), so its first tick reaches 15 cm short of a linear
+      // projectile's.
+      if(mGrenadeFamily && mInitialDirection.len() > 0.0001f)
+      {
+         VectorF back = mInitialDirection;
+         back.normalize();
+         mStart = mPosition = mInitialPosition - back * 0.15f;
+      }
+
+      mTrailAt = mEmitAt = mStart;
       mVelocity = mInitialDirection;
       mNeedsSpeed = true;
       mBounces = mGrenadeFamily;
@@ -1410,6 +1433,11 @@ void ProjectileT2::onT2BodyRead(const T2Layout::Body &body)
 /// Projectile::explode).
 void ProjectileT2::explode()
 {
+   explodeAt(mPosition);
+}
+
+void ProjectileT2::explodeAt(const Point3F &at)
+{
    if(mExploded)
       return;
 
@@ -1418,10 +1446,12 @@ void ProjectileT2::explode()
    // The explosion goes to the ghosts in a body of its own. Without it a
    // client flies on with its own copy past the point the server stopped it.
    // A server's goes off a centimetre out of what stopped it (0x0062dc9f), so
-   // the splash's sight lines do not start inside that surface.
+   // the splash's sight lines do not start inside that surface. That point
+   // is the explosion's own: the object stays where its flight left it.
+   mExplodeAt = at;
    if(isServerObject())
    {
-      mPosition += mImpactNormal * 0.01f;
+      mExplodeAt += mImpactNormal * 0.01f;
       setMaskBits(ExplodeMask);
    }
 
@@ -1429,12 +1459,12 @@ void ProjectileT2::explode()
    // server is the only end that deals it: ProjectileData::onExplode calls
    // RadiusExplosion, which searches for what is near and damages it.
    if(isServerObject() && mData)
-      mData->onExplode_callback(this, mPosition, 1.0f);
+      mData->onExplode_callback(this, mExplodeAt, 1.0f);
 
       // The mark it leaves goes down where it went off (0x0062d9dc), facing
       // out of the surface it hit.
    if(mMarks && mData && mData->decal && gDecalManagerT2)
-      gDecalManagerT2->addDecal(mPosition, mImpactNormal, mData->decal);
+      gDecalManagerT2->addDecal(mExplodeAt, mImpactNormal, mData->decal);
 
    ExplosionData *data = NULL;
    if(!mData || !mData->explosionId ||
@@ -1445,9 +1475,9 @@ void ProjectileT2::explode()
    blast->onNewDataBlock(data, false);
 
    MatrixF mat(true);
-   mat.setPosition(mPosition);
+   mat.setPosition(mExplodeAt);
    blast->setTransform(mat);
-   blast->setInitialState(mPosition, mImpactNormal);
+   blast->setInitialState(mExplodeAt, mImpactNormal);
 
    if(!blast->registerObject())
    {
@@ -1477,13 +1507,26 @@ void ProjectileT2::processTick(const Move *move)
       return;
    }
 
+   if(mPendingHit)
+   {
+      endFlight();
+      retire();
+      return;
+   }
+
    if(mNeedsSpeed)
    {
       mVelocity *= mData->launchSpeed(isInWaterT2(getContainer(), mPosition));
       mNeedsSpeed = false;
    }
 
-   mAge += TickSec;
+   // HH: Modified for Tribes 2 compatibility.
+   // Retail flies a projectile 32 ms a tick, the tick's own length, where the
+   // engine's TickSec is 1/32 s (0x00634419 and 0x006367a3 multiply by 32 ms
+   // and 0.032 s).
+   const F32 tickSec = F32(TickMs) * 0.001f;
+
+   mAge += tickSec;
 
    // One that runs out of life goes off where it is if its datablock says so,
    // and otherwise simply stops being.
@@ -1496,7 +1539,7 @@ void ProjectileT2::processTick(const Move *move)
       return;
    }
 
-   step(TickSec);
+   step(tickSec);
 
    MatrixF mat(true);
    headingMatrixT2(&mat, mVelocity);
@@ -1690,9 +1733,6 @@ void ProjectileT2::step(F32 dt)
       // no gravity of its own holds its line.
    mVelocity.z += gWorldGravity * WorldGravityScale * mData->gravityMod * dt;
 
-   const Point3F from = mPosition;
-   const Point3F to = from + mVelocity * dt;
-
    SceneObject *source = NULL;
    SceneObject *vehicle = NULL;
    if(mNoSourceHit > 0.0f)
@@ -1702,74 +1742,145 @@ void ProjectileT2::step(F32 dt)
          Sim::findObject(mSourceObject, source);
       if(mVehicleObject)
          Sim::findObject(mVehicleObject, vehicle);
+   }
+
+   // HH: Modified for Tribes 2 compatibility.
+   // A bounce spends only the part of the tick it took to get there: retail
+   // flies the rest from just off the surface, up to five legs a tick
+   // (0x00634c0a, the rest of the tick at 0x00635175).
+   Point3F from = mPosition;
+   F32 rest = 1.0f;
+   for(U32 leg = 0; leg < 5; leg++)
+   {
+      const Point3F to = from + mVelocity * (dt * rest);
+      if(mFabs(to.x - from.x) < 0.0001f && mFabs(to.y - from.y) < 0.0001f &&
+         mFabs(to.z - from.z) < 0.0001f)
+      {
+         mPosition = to;
+         return;
+      }
+
       if(source)
          source->disableCollision();
       if(vehicle)
          vehicle->disableCollision();
-   }
 
-   RayInfo info;
-   disableCollision();
-   const bool hit = getContainer()->castRay(from, to,
-                                            sProjectileCollisionMask, &info);
-   enableCollision();
+      RayInfo info;
+      disableCollision();
+      const bool hit = getContainer()->castRay(from, to,
+                                               sProjectileCollisionMask, &info);
+      enableCollision();
 
-   if(source)
-      source->enableCollision();
-   if(vehicle)
-      vehicle->enableCollision();
+      if(source)
+         source->enableCollision();
+      if(vehicle)
+         vehicle->enableCollision();
 
-   if(!hit)
-   {
-      mPosition = to;
-      return;
-   }
-
-   mPosition = info.point;
-   mImpactNormal = info.normal;
-
-   const U32 hitMask = info.object ? info.object->getTypeMask() : 0;
-
-      // Only the ground and a building are marked (0x0062e09b, where the
-      // mask is Tribes 2's Terrain and Interior); a shot that hits a player,
-      // a vehicle or a deployable leaves nothing behind.
-   mMarks = (hitMask & sProjectileWorldMask) != 0;
-
-   const bool damageable = (hitMask & sProjectileDamageableMask) != 0 &&
-                           (hitMask & sProjectileWorldMask) == 0;
-
-      // A disc goes off on the first thing it touches; a grenade bounces
-      // until its arming delay has run and goes off on the first thing after
-      // that (0x00634e0f); an energy bolt also goes off on anything it can
-      // damage, however young it is (0x0069588e).
-   if(!mBounces || mAge * 1000.0f > F32(mData->armingDelayMS) ||
-      (mStopsOnDamageable && damageable))
-   {
-      mFlying = false;
-
-      // A direct hit is the target's damage before the explosion, which is
-      // the datablock's onCollision. Only a server deals it.
-      if(isServerObject() && damageable)
+      if(!hit)
       {
-         ShapeBase *target = dynamic_cast<ShapeBase *>(info.object);
-         if(target)
-            mData->onCollision_callback(this, target, 1.0f, mPosition,
-                                        mImpactNormal);
+         mPosition = to;
+         return;
       }
 
-      explode();
-      return;
+      mPosition = info.point;
+      mImpactNormal = info.normal;
+
+      const U32 hitMask = info.object ? info.object->getTypeMask() : 0;
+
+         // Only the ground and a building are marked (0x0062e09b, where the
+         // mask is Tribes 2's Terrain and Interior); a shot that hits a
+         // player, a vehicle or a deployable leaves nothing behind.
+      mMarks = (hitMask & sProjectileWorldMask) != 0;
+
+      const bool damageable = (hitMask & sProjectileDamageableMask) != 0 &&
+                              (hitMask & sProjectileWorldMask) == 0;
+
+         // A disc goes off on the first thing it touches; a grenade bounces
+         // until its arming delay has run and goes off on the first thing
+         // after that (0x00634e0f); an energy bolt also goes off on anything
+         // it can damage, however young it is (0x0069588e).
+      if(!mBounces || mAge * 1000.0f > F32(mData->armingDelayMS) ||
+         (mStopsOnDamageable && damageable))
+      {
+         mPendingTarget = 0;
+         if(damageable && info.object)
+            mPendingTarget = info.object->getId();
+
+         // HH: Modified for Tribes 2 compatibility.
+         // A disc works out when its flight meets what ends it, in whole
+         // milliseconds rounded down, and goes off on the first tick whose
+         // start is at or past that time (0x0062e07d). The flight stops at
+         // what it hit and goes off a tick later; one that meets it within
+         // the first millisecond of a tick goes off on that tick, from where
+         // the tick began, without moving. A grenade's family goes off where
+         // it hit, on the tick it hit (0x00634e2d).
+         if(!mBounces && (info.point - from).len() < mVelocity.len() * 0.001f)
+         {
+            mPosition = from;
+            mFlying = false;
+            const Point3F at = info.point;
+            SimObjectId target = mPendingTarget;
+            mPendingTarget = 0;
+            ShapeBase *shape = NULL;
+            if(isServerObject() && target && Sim::findObject(target, shape))
+               mData->onCollision_callback(this, shape, 1.0f, at,
+                                           mImpactNormal);
+            explodeAt(at);
+            return;
+         }
+
+         if(mBounces || !isServerObject())
+         {
+            endFlight();
+            return;
+         }
+
+         mPendingHit = true;
+         return;
+      }
+
+      // HH: Added for Tribes 2 compatibility.
+      // A grenade launched from a muzzle clamped onto a field starts its
+      // flight on the field's face, where the box test names no normal and
+      // the container makes one up (straight up). Retail's box test leaves
+      // that normal unset (see ForceFieldBare::entryFaceNormal) and its
+      // grenade came back off the field, so the face the leg starts on
+      // stands in.
+      if(info.t == 0.0f)
+         if(ForceFieldBare *field = dynamic_cast<ForceFieldBare *>(info.object))
+            field->entryFaceNormal(from, to, &info.normal);
+
+      const Point3F bounced =
+         mVelocity - info.normal * (mDot(mVelocity, info.normal) * 2.0f);
+      const Point3F tangent =
+         bounced - info.normal * mDot(bounced, info.normal);
+
+      mVelocity = (bounced - tangent * mData->friction) * mData->elasticity;
+
+         // Off the surface, so the next leg does not start inside it.
+      rest *= 1.0f - info.t;
+      from = info.point + info.normal * 0.05f;
+      mPosition = from;
    }
+}
 
-   const Point3F bounced =
-      mVelocity - info.normal * (mDot(mVelocity, info.normal) * 2.0f);
-   const Point3F tangent =
-      bounced - info.normal * mDot(bounced, info.normal);
+/// The tick after a server's flight reached what ends it: the direct hit, if
+/// it takes one, and the explosion where the flight stopped.
+void ProjectileT2::endFlight()
+{
+   mPendingHit = false;
+   mFlying = false;
 
-   mVelocity = (bounced - tangent * mData->friction) * mData->elasticity;
+      // A direct hit is the target's damage before the explosion, which is
+      // the datablock's onCollision.
+   ShapeBase *target = NULL;
+   if(isServerObject() && mPendingTarget &&
+      Sim::findObject(mPendingTarget, target))
+      mData->onCollision_callback(this, target, 1.0f, mPosition,
+                                  mImpactNormal);
+   mPendingTarget = 0;
 
-      // Off the surface, so the next step does not start inside it.
-   mPosition = info.point + info.normal * 0.05f;
+   explode();
 }
 
 void ProjectileT2::prepRenderImage(SceneRenderState *state)

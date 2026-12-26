@@ -22,6 +22,7 @@
 
 #include "platform/platform.h"
 #include "T3D/shapeBase.h"
+#include "T3D/player.h"   // HH: Added for Tribes 2 compatibility.
 #include "T3D/gameBase/targetsT2.h"
 
 #include "core/dnet.h"
@@ -1674,9 +1675,16 @@ void ShapeBase::processTick(const Move* move)
    // Call script on trigger state changes
    if (move && mDataBlock && isServerObject()) 
    {
+      // HH: Modified for Tribes 2 compatibility.
+      // A player standing in a force field that is not open does not tell
+      // the scripts of a trigger it presses or lets go, so it can throw no
+      // grenade or mine there; the change is told once it has left the
+      // field (0x005e85c3).
+      Player *player = dynamic_cast<Player *>(this);
       for (S32 i = 0; i < MaxTriggerKeys; i++) 
       {
-         if (move->trigger[i] != mTrigger[i]) 
+         if (move->trigger[i] != mTrigger[i] &&
+             !(player && player->isInForceField())) 
          {
             mTrigger[i] = move->trigger[i];
             mDataBlock->onTrigger_callback( this, i, move->trigger[i] );

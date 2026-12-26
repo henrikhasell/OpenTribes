@@ -824,6 +824,7 @@ public:
    bool canProne();
    bool haveContact() const { return !mContactTimer; }         ///< Is it in contact with something
    void getMuzzlePointAI( U32 imageSlot, Point3F *point );
+   bool isInForceField();   ///< HH: Added for Tribes 2 compatibility.
    F32 getMaxForwardVelocity() const { return (mDataBlock != NULL ? mDataBlock->maxForwardSpeed : 0); }
 
    virtual bool    isDisplacable() const;
