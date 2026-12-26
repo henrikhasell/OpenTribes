@@ -236,6 +236,7 @@ ExplosionData::ExplosionData()
    shockwave = NULL;
    shockwaveID = 0;
    shockwaveOnTerrain = false;
+   shockwaveName = StringTable->EmptyString();
 
    shakeCamera = false;
    camShakeFreq.set( 10.0f, 10.0f, 10.0f );
@@ -300,8 +301,13 @@ void ExplosionData::initPersistFields()
       "explosion.\n\n"
       "@see particleEmitter" );
 
-//   addField( "shockwave", TypeShockwaveDataPtr, Offset(shockwave, ExplosionData) );
-//   addField( "shockwaveOnTerrain", TypeBool, Offset(shockwaveOnTerrain, ExplosionData) );
+   // HH: Added for Tribes 2 compatibility. A retail server sends both
+   // (0x0061f474, 0x0061f565): a mortar's or a concussion grenade's
+   // shockwave, and whether it follows the ground.
+   addField( "shockwave", TypeString, Offset(shockwaveName, ExplosionData),
+      "@brief The shockwave this explosion sets off.\n\n@internal" );
+   addField( "shockwaveOnTerrain", TypeBool, Offset(shockwaveOnTerrain, ExplosionData),
+      "@brief Whether the shockwave follows the ground.\n\n@internal" );
 
    addField( "debris", TYPEID< DebrisData >(), Offset(debrisList, ExplosionData), EC_NUM_DEBRIS_TYPES,
       "List of DebrisData objects to spawn with this explosion." );
@@ -670,8 +676,11 @@ void ExplosionData::publishT2Data()
    T2Layout::publishDataBlockString( T2Layout::T2DbExplosionShape, shape );
 
    T2Layout::publishDataBlockFlag( T2Layout::T2DbFaceViewer, faceViewer );
+   // HH: Modified for Tribes 2 compatibility. Retail scales on the x87 and
+   // truncates (0x0061f23f), so 0.7 goes out as 13, not the 14 a float
+   // product rounds to; a double keeps the same digits.
    T2Layout::publishDataBlockWord( T2Layout::T2DbPlaySpeed,
-                                   U32( playSpeed / 0.05f ) );
+                                   T2Layout::t2ScaledWord( playSpeed, 20.0 ) );
 
    // The times a body keeps in ticks.
    T2Layout::publishDataBlockWord( T2Layout::T2DbDelayMS, delayMS / TickMs );
@@ -684,28 +693,37 @@ void ExplosionData::publishT2Data()
 
    T2Layout::publishDataBlockWhole( T2Layout::T2DbExplosionOffset, offset );
 
-   T2Layout::publishDataBlockWord( T2Layout::T2DbExplosionScaleX,
-                                   U32( explosionScale.x * 100.0f ) );
-   T2Layout::publishDataBlockWord( T2Layout::T2DbExplosionScaleY,
-                                   U32( explosionScale.y * 100.0f ) );
-   T2Layout::publishDataBlockWord( T2Layout::T2DbExplosionScaleZ,
-                                   U32( explosionScale.z * 100.0f ) );
+   // HH: Modified for Tribes 2 compatibility. Retail's packData (0x0061f162)
+   // sends the scale behind a flag that is clear for a unit scale.
+   if( explosionScale != Point3F( 1.0f, 1.0f, 1.0f ) )
+   {
+      T2Layout::publishDataBlockWord( T2Layout::T2DbExplosionScaleX,
+                                      T2Layout::t2ScaledWord( explosionScale.x, 100.0 ) );
+      T2Layout::publishDataBlockWord( T2Layout::T2DbExplosionScaleY,
+                                      T2Layout::t2ScaledWord( explosionScale.y, 100.0 ) );
+      T2Layout::publishDataBlockWord( T2Layout::T2DbExplosionScaleZ,
+                                      T2Layout::t2ScaledWord( explosionScale.z, 100.0 ) );
+   }
 
    // The keys, in the order the body carries them: a time apiece and three
    // words of size each, behind the select that says how many there are.
-   T2Layout::publishDataBlockWord( T2Layout::T2DbExplosionKeys,
-                                   EC_NUM_TIME_KEYS );
-   for( U32 i = 0; i < EC_NUM_TIME_KEYS; i++ )
+   // HH: Modified for Tribes 2 compatibility. Retail's count (0x0061f631)
+   // means to stop at the first time of 1 or more, but its loop reads the
+   // word one past the times, camShakeFreq.x, every pass: one key when that
+   // is 1 or more, which the default of 10 is, and all four otherwise.
+   const U32 keys = camShakeFreq.x >= 1.0f ? 1 : EC_NUM_TIME_KEYS;
+   T2Layout::publishDataBlockWord( T2Layout::T2DbExplosionKeys, keys );
+   for( U32 i = 0; i < keys; i++ )
       T2Layout::publishDataBlockWord( T2Layout::T2DbExplosionTime,
                                       U32( times[i] * 255.0f ) );
-   for( U32 i = 0; i < EC_NUM_TIME_KEYS; i++ )
+   for( U32 i = 0; i < keys; i++ )
    {
       T2Layout::publishDataBlockWord( T2Layout::T2DbExplosionSize,
-                                      U32( sizes[i].x * 100.0f ) );
+                                      T2Layout::t2ScaledWord( sizes[i].x, 100.0 ) );
       T2Layout::publishDataBlockWord( T2Layout::T2DbExplosionSize,
-                                      U32( sizes[i].y * 100.0f ) );
+                                      T2Layout::t2ScaledWord( sizes[i].y, 100.0 ) );
       T2Layout::publishDataBlockWord( T2Layout::T2DbExplosionSize,
-                                      U32( sizes[i].z * 100.0f ) );
+                                      T2Layout::t2ScaledWord( sizes[i].z, 100.0 ) );
    }
 
    if( soundProfile )
@@ -744,8 +762,16 @@ void ExplosionData::publishT2Data()
    T2Layout::publishDataBlockWord( T2Layout::T2DbExplosionDebrisVelocityVariance,
                                    U32( debrisVelocityVariance * 10.0f ) );
 
+   T2Layout::publishDataBlockFlag( T2Layout::T2DbExplosionShockwaveOnTerrain,
+                                   shockwaveOnTerrain );
    T2Layout::publishDataBlockFlag( T2Layout::T2DbExplosionShakeCamera,
                                    shakeCamera );
+
+   SimDataBlock *wave = shockwaveName && shockwaveName[0]
+      ? dynamic_cast< SimDataBlock * >( Sim::findObject( shockwaveName ) ) : NULL;
+   if( wave )
+      T2Layout::publishDataBlockWord( T2Layout::T2DbExplosionShockwave,
+                                      wave->getId() - DataBlockObjectIdFirst );
    T2Layout::publishDataBlockWhole( T2Layout::T2DbExplosionShakeFreqX, camShakeFreq.x );
    T2Layout::publishDataBlockWhole( T2Layout::T2DbExplosionShakeFreqY, camShakeFreq.y );
    T2Layout::publishDataBlockWhole( T2Layout::T2DbExplosionShakeFreqZ, camShakeFreq.z );

@@ -368,6 +368,7 @@ namespace T2Layout
       T2DbProjectileStringLast = T2DbProjectileString + 11,
       T2DbBeamHeadMultiplier,
       T2DbShockLanceEmitter,
+      T2DbShockLanceShockwave,
       T2DbElfEmitter,
       T2DbBeamHitColor,
       T2DbBeamHitScale,
@@ -438,6 +439,8 @@ namespace T2Layout
       T2DbExplosionDebrisVelocity,
       T2DbExplosionDebrisVelocityVariance,
       T2DbExplosionShakeCamera,
+      T2DbExplosionShockwaveOnTerrain,
+      T2DbExplosionShockwave,
       T2DbExplosionShakeFreqX,
       T2DbExplosionShakeFreqY,
       T2DbExplosionShakeFreqZ,
@@ -898,7 +901,11 @@ namespace T2Layout
       T2DbSplashWord,
       T2DbSplashRingColor,
       T2DbSplashRingTime,
-      T2DbSplashRingEmitter,
+      // HH: Modified for Tribes 2 compatibility. One field apiece: each id
+      // sits behind a flag of its own, which a shared list cannot plan.
+      T2DbSplashEmitter0,
+      T2DbSplashEmitter1,
+      T2DbSplashEmitter2,
 
       // PrecipitationData, settled against demo000's rain, snow and sand.
       T2DbPrecipSound,
