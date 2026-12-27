@@ -781,8 +781,11 @@ void Item::getT2Body(T2Layout::Body *body, bool isInitial, U32 mask,
    Parent::getT2Body(body, isInitial, mask, conn);
 
    body->flightWords = true;
-   body->hasScale = true;
-   body->scale = getScale();
+   // HH: Modified for Tribes 2 compatibility. Retail's Item::packUpdate
+   // (0x006063b0) sends the scale only when it is not exactly 1 1 1.
+   const Point3F &scale = getScale();
+   body->hasScale = scale.x != 1.0f || scale.y != 1.0f || scale.z != 1.0f;
+   body->scale = scale;
    body->hasRotate = true;
    body->rotate = mRotate;
    body->hasStatic = true;
@@ -837,7 +840,14 @@ void Item::setTransform(const MatrixF& mat)
       tmat.identity();
    tmat.setColumn(3,pos);
    Parent::setTransform(tmat);
-   if (!mStatic)
+   // HH: Modified for Tribes 2 compatibility. Retail's mission fields write
+   // the position and rotation straight into the matrix, so an item keeps the
+   // atRest its constructor gave it until something moves it once it is in
+   // the game (0x00604558). Torque 3D applies those fields through here before
+   // onAdd, which left Firestorm's flags not at rest: the scripts make them
+   // static at once, so nothing settled them again and their first bodies
+   // carried a zero velocity where retail's say they are at rest.
+   if (!mStatic && isProperlyAdded())
    {
       mAtRest = false;
       mAtRestCounter = 0;

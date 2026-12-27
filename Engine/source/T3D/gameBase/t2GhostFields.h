@@ -438,6 +438,12 @@ namespace T2Protocol
    // startVelocity, dropHeight and dropDir.
       { "FireballAtmosphere", 2, OpFlag,   1, T2FieldBodyWordsHere },
 
+   // HH: Added for Tribes 2 compatibility. Camera::packUpdate (0x005cc7e6):
+   // a flag set for the controlling connection after its first body, which
+   // ends the body, then MoveMask's flag over five raw floats.
+      { "Camera", 7, OpFlag,   1, T2FieldControlledHere },
+      { "Camera", 6, OpFlag,   1, T2FieldBodyWordsHere  },
+
    // RepairProjectile's eleven nodes: GameBase's datablock at 10, its target
    // at 9, then RepairProjectile::packUpdate's (0x006453f0): a flag for the
    // initial body at 2, a flag at 4 set when the connection has ghosted both
