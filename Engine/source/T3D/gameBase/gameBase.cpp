@@ -155,6 +155,30 @@ void GameBaseData::initPersistFields()
    endGroup("Scripting");
 
    Parent::initPersistFields();
+
+   // HH: Added for Tribes 2 compatibility.
+   // A Tribes 2 datablock no script gives a className answers with its own
+   // class: Armor::onCollision boards a player who touches a vehicle only
+   // when HAPCFlyer.className is "FlyingVehicleData", and no vehicle
+   // datablock sets one. Setting it still links the script namespace.
+   removeField( "className" );
+   addProtectedField( "className", TypeString, Offset(mClassName, GameBaseData),
+      &setClassNameField, &getClassNameField,
+      "Script class of the datablock; its own class when none is set.",
+      AbstractClassRep::FIELD_HideInInspectors );
+}
+
+bool GameBaseData::setClassNameField( void *object, const char *index, const char *data )
+{
+   static_cast<GameBaseData*>( object )->setClassNamespace( data );
+   return false;
+}
+
+const char *GameBaseData::getClassNameField( void *object, const char *data )
+{
+   GameBaseData *db = static_cast<GameBaseData*>( object );
+   const char *name = db->getClassNamespace();
+   return ( name && name[0] ) ? name : db->getClassName();
 }
 
 bool GameBaseData::preload(bool server, String &errorStr)
