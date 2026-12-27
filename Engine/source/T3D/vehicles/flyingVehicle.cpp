@@ -488,16 +488,25 @@ void FlyingVehicle::updateMove(const Move* move)
    mThrust.x = move->x;
    mThrust.y = move->y;
 
-   if (mThrust.y != 0.0f)
-      if (mThrust.y > 0)
-         mThrustDirection = ThrustForward;
+   // HH: Modified for Tribes 2 compatibility.
+   // Above the ceiling retail (0x610410) keeps only forward thrust, and only
+   // while the last tick's rotation has a non-negative x; otherwise the
+   // thrust and the jet are cut.
+   if (mCeilingFactor == 1.0f) {
+      if (mThrust.y != 0.0f)
+         if (mThrust.y > 0)
+            mThrustDirection = ThrustForward;
+         else
+            mThrustDirection = ThrustBackward;
       else
-         mThrustDirection = ThrustBackward;
-   else
-      mThrustDirection = ThrustDown;
-
-   if (mCeilingFactor != 1.0f)
+         mThrustDirection = ThrustDown;
+   }
+   else if (mDelta.rot[1].x >= 0.0f && mThrust.y > 0.0f)
+      mThrustDirection = ThrustForward;
+   else {
+      mThrust.set(0.0f, 0.0f);
       mJetting = false;
+   }
 }
 
 
