@@ -460,7 +460,11 @@ void GameBase::getT2Body(T2Layout::Body *body, bool isInitial, U32 mask,
 {
    Parent::getT2Body(body, isInitial, mask, conn);
 
-   if(mDataBlock)
+   // Retail names the datablock and the target only on a first body and
+   // when they change (GameBase::packUpdate, 0x005e32d0). A datablock sent
+   // again makes the client take it again, which put a vehicle turret's
+   // gunner's view back at its rest.
+   if(mDataBlock && (isInitial || (mask & DataBlockMask)))
    {
       body->hasDataBlock = true;
       body->dataBlockId = mDataBlock->getId() - DataBlockObjectIdFirst;
