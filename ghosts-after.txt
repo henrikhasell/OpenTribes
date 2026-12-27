@@ -1,0 +1,81 @@
+# Ghost first bodies, retail server vs OpenTribes server (after), Firestorm CTF join, vanilla retail client
+# Decoded with tools/wireshark/t2.lua (integer values printed exactly). Pairs by class and datablock.
+
+## Ghosts scoped at join
+same Camera Datablock: 46 g0/g0
+DIFF Item Datablock: 975 g8/g17
+    @@ -46,3 +46,3 @@
+     Node 11: no
+    -Node 10: 1070141403
+    +Node 10: 1070141402
+     Node 9: yes
+same Item Datablock: 704 g2/g11
+DIFF StaticShape Datablock: 208 g9/g18
+    @@ -41,3 +41,3 @@
+     Node 7: 0
+    -Node 6: 1046116295
+    +Node 6: 1046116299
+     Node 5: no
+same ForceFieldBare Datablock: 1019 g4/g13
+same ForceFieldBare Datablock: 1019 g5/g14
+DIFF StaticShape Datablock: 1003 g6/g15
+    @@ -48,3 +48,3 @@
+     Node 7: 0
+    -Node 6: 1060434560
+    +Node 6: 1060434562
+     Node 5: no
+DIFF StaticShape Datablock: 1003 g7/g16
+    @@ -48,3 +48,3 @@
+     Node 7: 0
+    -Node 6: 1060434560
+    +Node 6: 1060434562
+     Node 5: no
+same ForceFieldBare Datablock: 1019 g3/g12
+same FireballAtmosphere Datablock: 1045 g1/g19
+same ParticleEmissionDummy Datablock: 54 g19/g10
+DIFF ParticleEmissionDummy Datablock: 53 g18/g9
+    @@ -9,3 +9,3 @@
+     Node 6: 2147483648
+    -Node 7: 1060620553
+    +Node 7: 1060620554
+     Node 8: 3207738848
+    @@ -14,3 +14,3 @@
+     Node 11: 1060255200
+    -Node 12: 1060620553
+    +Node 12: 1060620554
+     Node 13: 1122616082
+DIFF Item Datablock: 975 g16/g7
+    @@ -46,3 +46,3 @@
+     Node 11: no
+    -Node 10: 1070141403
+    +Node 10: 1070141402
+     Node 9: yes
+same Item Datablock: 704 g13/g4
+DIFF StaticShape Datablock: 208 g17/g8
+    @@ -41,3 +41,3 @@
+     Node 7: 0
+    -Node 6: 1045459962
+    +Node 6: 1045459963
+     Node 5: no
+same ForceFieldBare Datablock: 1019 g10/g1
+same ForceFieldBare Datablock: 1019 g12/g3
+same ForceFieldBare Datablock: 1019 g11/g2
+DIFF StaticShape Datablock: 1003 g14/g5
+    @@ -48,3 +48,3 @@
+     Node 7: 0
+    -Node 6: 3207918208
+    +Node 6: 3207918210
+     Node 5: no
+DIFF StaticShape Datablock: 1003 g15/g6
+    @@ -48,3 +48,3 @@
+     Node 7: 0
+    -Node 6: 3207918208
+    +Node 6: 3207918210
+     Node 5: no
+
+## Always-scoped ghosts (ShapeBase classes)
+same MissionMarker Datablock: 19 g1023/g1023
+same MissionMarker Datablock: 19 g1022/g1022
+same WayPoint Datablock: 16 g1018/g1018
+same WayPoint Datablock: 16 g1016/g1016
+same WayPoint Datablock: 16 g1009/g1009
