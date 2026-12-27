@@ -1,0 +1,189 @@
+# Datablocks, retail server vs OpenTribes server (before), Firestorm CTF join, vanilla retail client
+
+## LightningData
+same 0 diff 1
+### retail 1029 / ot 1029 LightningData
+@@ -1,17 +1,9 @@
+-   Node 0: yes
+-   Datablock ref 26: datablock #
+-   Node 1: yes
+-   Datablock ref 25: datablock #
+-   Node 2: yes
+-   Datablock ref 24: datablock #
+-   Node 3: yes
+-   Datablock ref 23: datablock #
+-   Node 4: yes
+-   Datablock ref 22: datablock #
+-   Node 5: yes
+-   Datablock ref 21: datablock #
+-   Node 6: yes
+-   Datablock ref 20: datablock #
+-   Node 7: yes
+-   Datablock ref 19: datablock #
+-   String 8: special/skyLightning
++   Node 0: no
++   Node 1: no
++   Node 2: no
++   Node 3: no
++   Node 4: no
++   Node 5: no
++   Node 6: no
++   Node 7: no
++   String 8:
+@@ -25,2 +17 @@
+-   Node 16: yes
+-   Datablock ref 18: datablock #
++   Node 16: no
+
+## StationFXVehicleData
+same 0 diff 1
+### retail 839 / ot 839 StationFXVehicleData
+@@ -1,29 +1,29 @@
+-   Node 0: 1069547520
+-   Node 1: 1036831949
+-   Node 2: 1095237632
+-   Node 3: 1094713344
+-   Node 4: 26
+-   Node 5: 1078984704
+-   Node 6: 1075000115
+-   Node 7: 1077936128
+-   Node 8: 1069547520
+-   Node 9: 1086324736
+-   Node 10: 10
+-   Node 11: 4286585370
+-   Node 12: 13
+-   Node 13: 8
+-   Node 14: 1094713344
+-   Node 15: 1065772646
+-   Node 16: 1065772646
+-   Node 17: 1062836634
+-   String 18: GLOWFX
+-   String 19: LFX1
+-   String 20: RFX1
+-   String 21: LFX2
+-   String 22: RFX2
+-   String 23: LFX3
+-   String 24: RFX3
+-   String 25: LFX4
+-   String 26: RFX4
+-   String 27: special/stationGlow
+-   String 28: special/stationLight2
++   Node 0: 0
++   Node 1: 0
++   Node 2: 0
++   Node 3: 0
++   Node 4: 0
++   Node 5: 0
++   Node 6: 0
++   Node 7: 0
++   Node 8: 0
++   Node 9: 0
++   Node 10: 0
++   Node 11: 0
++   Node 12: 0
++   Node 13: 0
++   Node 14: 0
++   Node 15: 0
++   Node 16: 0
++   Node 17: 0
++   String 18:
++   String 19:
++   String 20:
++   String 21:
++   String 22:
++   String 23:
++   String 24:
++   String 25:
++   String 26:
++   String 27:
++   String 28:
+
+## StationFXPersonalData
+same 0 diff 1
+### retail 1001 / ot 1001 StationFXPersonalData
+@@ -5 +5 @@
+-   Node 4: 10
++   Node 4: 0
+
+## TurretData
+same 9 diff 1
+### retail 599 / ot 599 TurretData
+@@ -19,3 +19,3 @@
+-   Node 123: 0
+-   Node 124: 0
+-   Node 125: 200
++   Node 123: 255
++   Node 124: 255
++   Node 125: 255
+
+## FlyingVehicleData
+same 0 diff 3
+### retail 850 / ot 850 FlyingVehicleData
+@@ -106,3 +106,3 @@
+-   Node 76: 78
+-   Node 77: 55
+-   Node 78: 58
++   Node 76: 0
++   Node 77: 0
++   Node 78: 0
+### retail 876 / ot 876 FlyingVehicleData
+@@ -21,3 +21,3 @@
+-   Node 201: 0
+-   Node 202: 0
+-   Node 203: 200
++   Node 201: 255
++   Node 202: 255
++   Node 203: 255
+### retail 903 / ot 903 FlyingVehicleData
+@@ -21,3 +21,3 @@
+-   Node 201: 0
+-   Node 202: 0
+-   Node 203: 200
++   Node 201: 255
++   Node 202: 255
++   Node 203: 255
+
+## HoverVehicleData
+same 0 diff 2
+### retail 912 / ot 912 HoverVehicleData
+@@ -21,3 +21,3 @@
+-   Node 212: 0
+-   Node 213: 0
+-   Node 214: 200
++   Node 212: 255
++   Node 213: 255
++   Node 214: 255
+@@ -106,3 +106,3 @@
+-   Node 76: 930
+-   Node 77: 1631
+-   Node 78: 1
++   Node 76: 0
++   Node 77: 0
++   Node 78: 0
+### retail 943 / ot 943 HoverVehicleData
+@@ -21,3 +21,3 @@
+-   Node 212: 0
+-   Node 213: 0
+-   Node 214: 200
++   Node 212: 255
++   Node 213: 255
++   Node 214: 255
+@@ -106,3 +106,3 @@
+-   Node 76: 2155905152
+-   Node 77: 2155905152
+-   Node 78: 1585479808
++   Node 76: 0
++   Node 77: 0
++   Node 78: 0
+
+## WheeledVehicleData
+same 0 diff 1
+### retail 964 / ot 964 WheeledVehicleData
+@@ -21,3 +21,3 @@
+-   Node 203: 0
+-   Node 204: 0
+-   Node 205: 200
++   Node 203: 255
++   Node 204: 255
++   Node 205: 255
+

@@ -1,0 +1,47 @@
+# Datablocks, retail server vs OpenTribes server (after), Firestorm CTF join, vanilla retail client
+
+## LightningData
+same 1 diff 0
+
+## StationFXVehicleData
+same 1 diff 0
+
+## StationFXPersonalData
+same 1 diff 0
+
+## TurretData
+same 10 diff 0
+
+## FlyingVehicleData
+same 2 diff 1
+### retail 850 / ot 850 FlyingVehicleData
+@@ -106,3 +106,3 @@
+-   Node 76: 78
+-   Node 77: 55
+-   Node 78: 58
++   Node 76: 0
++   Node 77: 0
++   Node 78: 0
+
+## HoverVehicleData
+same 0 diff 2
+### retail 912 / ot 912 HoverVehicleData
+@@ -106,3 +106,3 @@
+-   Node 76: 930
+-   Node 77: 1631
+-   Node 78: 1
++   Node 76: 0
++   Node 77: 0
++   Node 78: 0
+### retail 943 / ot 943 HoverVehicleData
+@@ -106,3 +106,3 @@
+-   Node 76: 2155905152
+-   Node 77: 2155905152
+-   Node 78: 1585479808
++   Node 76: 0
++   Node 77: 0
++   Node 78: 0
+
+## WheeledVehicleData
+same 1 diff 0
+
