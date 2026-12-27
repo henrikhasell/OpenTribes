@@ -2174,11 +2174,13 @@ void Player::processTick(const Move* move)
       else {
          pMove = NullMove;
          cMove = *move;
-         //if (isMounted()) {
-            // Filter Jump trigger if mounted
-            //pMove.trigger[2] = move->trigger[2];
-            //cMove.trigger[2] = false;
-         //}
+         if (isMounted()) {
+            // A mounted player keeps the jump to itself, so a pilot or a
+            // turret gunner gets out with it, and the vehicle or turret never
+            // sees it (0x005d1ef2).
+            pMove.trigger[sVehicleDismountTrigger] = move->trigger[sVehicleDismountTrigger];
+            cMove.trigger[sVehicleDismountTrigger] = false;
+         }
          if (move->freeLook) {
             // Filter yaw/picth/roll when freelooking.
             pMove.yaw = move->yaw;
@@ -3285,8 +3287,9 @@ void Player::updateMove(const Move* move)
       mFalling = vel.z < mDataBlock->fallingSpeedThreshold;
    }
    
-   // Vehicle Dismount   
-   if ( !isGhost() && move->trigger[sVehicleDismountTrigger] && canJump())
+   // Vehicle Dismount: the jump trigger while mounted, whatever else holds
+   // (0x005d485e).  canJump() is never true for a mounted player.
+   if ( !isGhost() && move->trigger[sVehicleDismountTrigger] && isMounted())
       mDataBlock->doDismount_callback( this );
 
    // Enter/Leave Liquid
@@ -5063,10 +5066,10 @@ F32 Player::_doCollisionImpact( const Collision *collision, bool fallingCollisio
 
 void Player::_handleCollision( const Collision &collision )
 {
-   // Track collisions
+   // Track collisions, the one stood on among them: Tribes 2 boards a
+   // player who lands on a vehicle (Armor::onCollision finds the seat).
    if (  !isGhost() && 
-         collision.object && 
-         collision.object != mContactInfo.contactObject )
+         collision.object )
       queueCollision( collision.object, mVelocity - collision.object->getVelocity() );
 }
 
