@@ -60,6 +60,9 @@ struct TriggerData: public GameBaseData {
 
    bool onAdd();
    static void initPersistFields();
+
+   // HH: Added for Tribes 2 compatibility.
+   void publishT2Data() override;
 };
 
 class Trigger : public GameBase

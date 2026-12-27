@@ -145,14 +145,69 @@ ConsoleDocClass( TSShapeConstructorT2,
    "@internal" );
 
 IMPLEMENT_DATABLOCK_T2( CannedChatItem );
-IMPLEMENT_DATABLOCK_T2( AudioEnvironment );
+// HH: Modified for Tribes 2 compatibility. Every AudioEnvironment the game's
+// scripts make names an EAX room: retail sends a set useRoom flag, the room's
+// index among its names over five bits, then effectVolume over eight. The
+// room names are retail's enum, in EAX's order.
+class AudioEnvironment : public DataBlockT2
+{
+   typedef DataBlockT2 Parent;
+
+public:
+   DECLARE_CONOBJECT(AudioEnvironment);
+
+   bool unpackData(BitStream *stream, U32 classId)
+   {
+      StubT2::warn("datablock", getClassName());
+      return Parent::unpackData(stream, classId);
+   }
+
+   void publishT2Data()
+   {
+      Parent::publishT2Data();
+
+      static const char *sRooms[] =
+      {
+         "GENERIC", "PADDEDCELL", "ROOM", "BATHROOM", "LIVINGROOM",
+         "STONEROOM", "AUDITORIUM", "CONCERTHALL", "CAVE", "ARENA", "HANGAR",
+         "CARPETEDHALLWAY", "HALLWAY", "STONECORRIDOR", "ALLEY", "FOREST",
+         "CITY", "MOUNTAINS", "QUARRY", "PLAIN", "PARKINGLOT", "SEWERPIPE",
+         "UNDERWATER", "DRUGGED", "DIZZY", "PSYCHOTIC",
+      };
+
+      const char *useRoom = getDataField(StringTable->insert("useRoom"), NULL);
+      if(!useRoom || !dAtob(useRoom))
+         return;
+
+      U32 room = 0;
+      const char *name = getDataField(StringTable->insert("room"), NULL);
+      for(U32 i = 0; name && i < sizeof(sRooms) / sizeof(sRooms[0]); i++)
+         if(!dStricmp(name, sRooms[i]))
+            room = i;
+
+      const char *volume = getDataField(StringTable->insert("effectVolume"), NULL);
+      T2Layout::publishDataBlockFlag(T2Layout::T2DbEnvUseRoom, true);
+      T2Layout::publishDataBlockWord(T2Layout::T2DbEnvRoom, room);
+      T2Layout::publishDataBlockFloat(T2Layout::T2DbEnvEffectVolume,
+                                      volume && volume[0] ? F32(dAtof(volume)) : 0.0f, 8);
+   }
+};
+
+IMPLEMENT_CO_DATABLOCK_V1(AudioEnvironment);
+ConsoleDocClass( AudioEnvironment, "@brief A Tribes 2 datablock the port reads "
+                                   "by its layout.\n\n@internal" );
 IMPLEMENT_DATABLOCK_T2( AudioSampleEnvironment );
+// HH: Modified for Tribes 2 compatibility. Retail's constructor (0x0050dae0)
+// starts both distances at -1, audioScale at 0.125 and directional clear. An
+// AudioProfile that names the effect settles the distances when it is added
+// (AudioProfile::onAdd, audioT2.cpp); one no profile names keeps its -1s.
 static const StubT2::Field sT2EffectProfileFields[] =
 {
-   { "minDistance", T2Layout::T2DbEffectMinDistance, StubT2::Whole, NULL    },
-   { "maxDistance", T2Layout::T2DbEffectMaxDistance, StubT2::Whole, NULL    },
-   { "0.125",       T2Layout::T2DbEffectThird,       StubT2::Constant, NULL },
-   { "effectname",  T2Layout::T2DbEffectName,        StubT2::Text, NULL     },
+   { "minDistance", T2Layout::T2DbEffectMinDistance, StubT2::Whole, "-1"    },
+   { "maxDistance", T2Layout::T2DbEffectMaxDistance, StubT2::Whole, "-1"    },
+   { "audioScale",  T2Layout::T2DbEffectAudioScale,  StubT2::Whole, "0.125" },
+   { "directional", T2Layout::T2DbEffectDirectional, StubT2::Flag,  "0"     },
+   { "effectname",  T2Layout::T2DbEffectName,        StubT2::Text,  NULL    },
 };
 
 IMPLEMENT_DATABLOCK_T2_WRITES( EffectProfile );
@@ -177,20 +232,20 @@ static const StubT2::Field sT2JetEffectDataFields[] =
 };
 
 IMPLEMENT_DATABLOCK_T2_WRITES( JetEffectData );
-// A light names its nodes one way or the other by its type, and a script sets
-// only the set it means, so both namings are listed against the same slots.
+// HH: Modified for Tribes 2 compatibility. Retail's RunningLightData declares
+// only these fields (0x006a0940); the MPB's script also sets pointSize,
+// pointColor and pointNodeName, which retail ignores, so its lights go out
+// with the defaults. The fallbacks are retail's constructor's (0x006a05b6),
+// and the direction goes out normalised, as retail sends it.
 static const StubT2::Field sT2RunningLightDataFields[] =
 {
-   { "radius",        T2Layout::T2DbLightRadius,    StubT2::Whole, NULL   },
-   { "pointSize",     T2Layout::T2DbLightRadius,    StubT2::Whole, NULL   },
-   { "color",         T2Layout::T2DbLightColor,     StubT2::Colour, NULL  },
-   { "pointColor",    T2Layout::T2DbLightColor,     StubT2::Colour, NULL  },
-   { "type",          T2Layout::T2DbLightType,      StubT2::Word, NULL    },
-   { "length",        T2Layout::T2DbLightLength,    StubT2::Whole, NULL   },
+   { "radius",        T2Layout::T2DbLightRadius,    StubT2::Whole, "0.5"  },
+   { "color",         T2Layout::T2DbLightColor,     StubT2::Colour, "1 1 1 1" },
+   { "type",          T2Layout::T2DbLightType,      StubT2::Word, "0"     },
+   { "length",        T2Layout::T2DbLightLength,    StubT2::Whole, "1.0"  },
    { "nodeName",      T2Layout::T2DbLightNodeName,  StubT2::Text, NULL    },
-   { "pointNodeName", T2Layout::T2DbLightNodeName,  StubT2::Text, NULL    },
-   { "direction",     T2Layout::T2DbLightDirection, StubT2::Vector3, NULL },
-   { "offset",        T2Layout::T2DbLightOffset,    StubT2::Vector3, NULL },
+   { "direction",     T2Layout::T2DbLightDirection, StubT2::UnitVector3, "0 1 0" },
+   { "offset",        T2Layout::T2DbLightOffset,    StubT2::Vector3, "0 0 0" },
    { "texture",       T2Layout::T2DbLightTexture,   StubT2::Text, NULL    },
 };
 

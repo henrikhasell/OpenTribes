@@ -22,6 +22,7 @@
 
 #include "platform/platform.h"
 #include "T3D/trigger.h"
+#include "T3D/gameBase/t2Layout.h"
 
 #include "scene/sceneRenderState.h"
 #include "console/consoleTypes.h"
@@ -95,6 +96,15 @@ bool TriggerData::onAdd()
       return false;
 
    return true;
+}
+
+// HH: Added for Tribes 2 compatibility. Retail's TriggerData::packData sends
+// tickPeriodMS as a whole word (default 100, 0x0061b9b3).
+void TriggerData::publishT2Data()
+{
+   Parent::publishT2Data();
+   T2Layout::publishDataBlockWord(T2Layout::T2DbTriggerTickPeriod,
+                                  U32(tickPeriodMS));
 }
 
 void TriggerData::initPersistFields()

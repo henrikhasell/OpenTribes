@@ -313,6 +313,12 @@ namespace T2Protocol
       { "AudioDescription",  7, OpInt,    9, T2DbAudioConeInsideAngle    },
       { "AudioDescription",  8, OpInt,    9, T2DbAudioConeOutsideAngle   },
       { "AudioDescription",  9, OpFloat,  6, T2DbAudioConeOutsideVolume  },
+      { "AudioDescription", 10, OpSignedFloat, 9, T2DbAudioConeVectorPhi  },
+      { "AudioDescription", 11, OpSignedFloat, 8, T2DbAudioConeVectorTheta},
+      { "AudioDescription", 12, OpRaw,   32, T2DbAudioEnvironmentLevel   },
+      { "AudioDescription", 13, OpRaw,   32, T2DbAudioLoopCount          },
+      { "AudioDescription", 14, OpRaw,   32, T2DbAudioMinLoopGap         },
+      { "AudioDescription", 15, OpRaw,   32, T2DbAudioMaxLoopGap         },
 
    // ShapeBaseImageData::packData writes the mount point as a whole word, which
    // is the layout's node 2.
@@ -671,7 +677,8 @@ namespace T2Protocol
    // they are values no script reaches rather than fields of their own.
       { "EffectProfile",  0, OpRaw,    32, T2DbEffectMinDistance },
       { "EffectProfile",  1, OpRaw,    32, T2DbEffectMaxDistance },
-      { "EffectProfile",  2, OpRaw,    32, T2DbEffectThird       },
+      { "EffectProfile",  2, OpRaw,    32, T2DbEffectAudioScale  },
+      { "EffectProfile",  3, OpRaw,     8, T2DbEffectDirectional },
       { "EffectProfile",  4, OpString,  0, T2DbEffectName        },
 
    // RunningLightData, settled against a recorded retail server for its
@@ -915,6 +922,11 @@ namespace T2Protocol
    // HH: Added for Tribes 2 compatibility. StaticShapeData::packData
    // (0x006029a1) ends with the script's dynamicType as a raw word, after the
    // noIndividualDamage flag at 39. TurretData's run starts after it.
+      { "StaticShapeData", 39, OpFlag,   1, T2DbNoIndividualDamage    },
+      { "TriggerData",      0, OpRaw,   32, T2DbTriggerTickPeriod     },
+      { "AudioEnvironment", 0, OpFlag,    1, T2DbEnvUseRoom           },
+      { "AudioEnvironment", 17, OpSelect,  5, T2DbEnvRoom              },
+      { "AudioEnvironment", 15, OpRangedF32, 8, T2DbEnvEffectVolume    },
       { "StaticShapeData", 40, OpRaw,   32, T2DbDynamicType           },
       { "TurretData",      40, OpRaw,   32, T2DbDynamicType           },
 

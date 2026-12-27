@@ -84,6 +84,13 @@ class AudioProfile : public SFXProfile
 
 public:
 
+   bool onAdd() override;
+   bool preload( bool server, String &errorStr ) override;
+
+   /// Settle the distances of the EffectProfile this profile names, as
+   /// retail's onAdd and preload do.
+   void settleEffect();
+
    /// Take what the last datablock body read into this profile.
    void readT2Fields();
 
