@@ -1,0 +1,703 @@
+# Datablocks, retail server vs OpenTribes server (before), Firestorm CTF join, vanilla retail client
+# Decoded with tools/wireshark/t2.lua (integer values printed exactly), aligned by class sequence.
+
+## AudioDescription
+same 1 diff 12
+### retail 20 / ot 20 AudioDescription
+@@ -3 +3 @@
+-   Node 13: 4294967295
++   Node 13: 0
+@@ -7 +7 @@
+-   Node 5: 1084227584
++   Node 5: 1065353216
+@@ -11,4 +11,4 @@
+-   Node 9: 1
+-   Node 10: 255
+-   Node 11: 255
+-   Node 12: 1065353216
++   Node 9: 63
++   Node 10: 0
++   Node 11: 0
++   Node 12: 0
+### retail 21 / ot 21 AudioDescription
+@@ -3 +3 @@
+-   Node 13: 4294967295
++   Node 13: 0
+@@ -7 +7 @@
+-   Node 5: 1084227584
++   Node 5: 1065353216
+@@ -11,4 +11,4 @@
+-   Node 9: 1
+-   Node 10: 255
+-   Node 11: 255
+-   Node 12: 1065353216
++   Node 9: 63
++   Node 10: 0
++   Node 11: 0
++   Node 12: 0
+### retail 22 / ot 22 AudioDescription
+@@ -3 +3 @@
+-   Node 13: 4294967295
++   Node 13: 0
+@@ -7 +7 @@
+-   Node 5: 1092616192
++   Node 5: 1065353216
+@@ -11,4 +11,4 @@
+-   Node 9: 1
+-   Node 10: 255
+-   Node 11: 255
+-   Node 12: 1065353216
++   Node 9: 63
++   Node 10: 0
++   Node 11: 0
++   Node 12: 0
+### retail 23 / ot 23 AudioDescription
+@@ -3 +3 @@
+-   Node 13: 4294967295
++   Node 13: 0
+@@ -7 +7 @@
+-   Node 5: 1101004800
++   Node 5: 1065353216
+@@ -11,4 +11,4 @@
+-   Node 9: 1
+-   Node 10: 255
+-   Node 11: 255
+-   Node 12: 1065353216
++   Node 9: 63
++   Node 10: 0
++   Node 11: 0
++   Node 12: 0
+### retail 24 / ot 24 AudioDescription
+@@ -4 +4 @@
+-   Node 5: 1084227584
++   Node 5: 1065353216
+@@ -8,4 +8,4 @@
+-   Node 9: 1
+-   Node 10: 255
+-   Node 11: 255
+-   Node 12: 1065353216
++   Node 9: 63
++   Node 10: 0
++   Node 11: 0
++   Node 12: 0
+### retail 25 / ot 25 AudioDescription
+@@ -4 +4 @@
+-   Node 5: 1092616192
++   Node 5: 1065353216
+@@ -8,4 +8,4 @@
+-   Node 9: 1
+-   Node 10: 255
+-   Node 11: 255
+-   Node 12: 1065353216
++   Node 9: 63
++   Node 10: 0
++   Node 11: 0
++   Node 12: 0
+### retail 26 / ot 26 AudioDescription
+@@ -4 +4 @@
+-   Node 5: 1101004800
++   Node 5: 1065353216
+@@ -8,4 +8,4 @@
+-   Node 9: 1
+-   Node 10: 255
+-   Node 11: 255
+-   Node 12: 1065353216
++   Node 9: 63
++   Node 10: 0
++   Node 11: 0
++   Node 12: 0
+### retail 27 / ot 27 AudioDescription
+@@ -4 +4 @@
+-   Node 5: 1101004800
++   Node 5: 1065353216
+@@ -8,4 +8,4 @@
+-   Node 9: 1
+-   Node 10: 255
+-   Node 11: 255
+-   Node 12: 1065353216
++   Node 9: 63
++   Node 10: 0
++   Node 11: 0
++   Node 12: 0
+### retail 28 / ot 28 AudioDescription
+@@ -4 +4 @@
+-   Node 5: 1117782016
++   Node 5: 1065353216
+@@ -8,4 +8,4 @@
+-   Node 9: 1
+-   Node 10: 255
+-   Node 11: 255
+-   Node 12: 1065353216
++   Node 9: 63
++   Node 10: 0
++   Node 11: 0
++   Node 12: 0
+### retail 29 / ot 29 AudioDescription
+@@ -4 +4 @@
+-   Node 5: 1112014848
++   Node 5: 1065353216
+@@ -8,4 +8,4 @@
+-   Node 9: 1
+-   Node 10: 255
+-   Node 11: 255
+-   Node 12: 1065353216
++   Node 9: 63
++   Node 10: 0
++   Node 11: 0
++   Node 12: 0
+### retail 30 / ot 30 AudioDescription
+@@ -3 +3 @@
+-   Node 13: 4294967295
++   Node 13: 0
+### retail 1023 / ot 1023 AudioDescription
+@@ -4 +4 @@
+-   Node 5: 1120403456
++   Node 5: 1065353216
+@@ -8,3 +8,3 @@
+-   Node 9: 1
+-   Node 10: 255
+-   Node 11: 255
++   Node 9: 63
++   Node 10: 0
++   Node 11: 0
+
+## AudioProfile
+same 474 diff 11
+### retail 293 / ot 293 AudioProfile
+@@ -3 +3,2 @@
+-   Node 1: no
++   Node 1: yes
++   Datablock ref 6: datablock #
+### retail 399 / ot 399 AudioProfile
+@@ -3 +3,2 @@
+-   Node 1: no
++   Node 1: yes
++   Datablock ref 6: datablock #
+### retail 433 / ot 433 AudioProfile
+@@ -3 +3,2 @@
+-   Node 1: no
++   Node 1: yes
++   Datablock ref 6: datablock #
+### retail 434 / ot 434 AudioProfile
+@@ -3 +3,2 @@
+-   Node 1: no
++   Node 1: yes
++   Datablock ref 6: datablock #
+### retail 528 / ot 528 AudioProfile
+@@ -3 +3,2 @@
+-   Node 1: no
++   Node 1: yes
++   Datablock ref 6: datablock #
+### retail 529 / ot 529 AudioProfile
+@@ -3 +3,2 @@
+-   Node 1: no
++   Node 1: yes
++   Datablock ref 6: datablock #
+### retail 872 / ot 872 AudioProfile
+@@ -3 +3,2 @@
+-   Node 1: no
++   Node 1: yes
++   Datablock ref 6: datablock #
+### retail 874 / ot 874 AudioProfile
+@@ -3 +3,2 @@
+-   Node 1: no
++   Node 1: yes
++   Datablock ref 6: datablock #
+### extra in OT 1096 AudioProfile
+### extra in OT 1097 AudioProfile
+### extra in OT 1104 AudioProfile
+### retail 1124 / ot 1134 AudioProfile
+@@ -3 +3,2 @@
+-   Node 1: no
++   Node 1: yes
++   Datablock ref 6: datablock #
+### retail 1155 / ot 1165 AudioProfile
+@@ -3 +3,2 @@
+-   Node 1: no
++   Node 1: yes
++   Datablock ref 6: datablock #
+### retail 1198 / ot 1208 AudioProfile
+@@ -3 +3,2 @@
+-   Node 1: no
++   Node 1: yes
++   Datablock ref 6: datablock #
+### missing in OT 1499 AudioProfile
+### missing in OT 1500 AudioProfile
+### missing in OT 1507 AudioProfile
+
+## EffectProfile
+same 97 diff 65
+### retail 69 / ot 69 EffectProfile
+@@ -2 +2 @@
+-   Node 1: 1075880919
++   Node 1: 1075838976
+### retail 234 / ot 234 EffectProfile
+@@ -2 +2 @@
+-   Node 1: 1075880919
++   Node 1: 1075838976
+### retail 235 / ot 235 EffectProfile
+@@ -2 +2 @@
+-   Node 1: 1075880919
++   Node 1: 1075838976
+### retail 252 / ot 252 EffectProfile
+@@ -2 +2 @@
+-   Node 1: 1075880919
++   Node 1: 1075838976
+### retail 253 / ot 253 EffectProfile
+@@ -2 +2 @@
+-   Node 1: 1075880919
++   Node 1: 1075838976
+### retail 254 / ot 254 EffectProfile
+@@ -2 +2 @@
+-   Node 1: 1075880919
++   Node 1: 1075838976
+### retail 255 / ot 255 EffectProfile
+@@ -2 +2 @@
+-   Node 1: 3212836864
++   Node 1: 0
+### retail 256 / ot 256 EffectProfile
+@@ -2 +2 @@
+-   Node 1: 1075880919
++   Node 1: 1075838976
+### retail 282 / ot 282 EffectProfile
+@@ -2 +2 @@
+-   Node 1: 1075880919
++   Node 1: 1075838976
+### retail 283 / ot 283 EffectProfile
+@@ -2 +2 @@
+-   Node 1: 1075880919
++   Node 1: 1075838976
+### retail 284 / ot 284 EffectProfile
+@@ -2 +2 @@
+-   Node 1: 1075880919
++   Node 1: 1075838976
+### retail 285 / ot 285 EffectProfile
+@@ -2 +2 @@
+-   Node 1: 1075880919
++   Node 1: 1075838976
+### retail 286 / ot 286 EffectProfile
+@@ -2 +2 @@
+-   Node 1: 1075880919
++   Node 1: 1075838976
+### retail 323 / ot 323 EffectProfile
+@@ -2 +2 @@
+-   Node 1: 1075880919
++   Node 1: 1075838976
+### retail 324 / ot 324 EffectProfile
+@@ -2 +2 @@
+-   Node 1: 1075880919
++   Node 1: 1075838976
+### retail 325 / ot 325 EffectProfile
+@@ -2 +2 @@
+-   Node 1: 1075880919
++   Node 1: 1075838976
+### retail 326 / ot 326 EffectProfile
+@@ -2 +2 @@
+-   Node 1: 1075880919
++   Node 1: 1075838976
+### retail 327 / ot 327 EffectProfile
+@@ -2 +2 @@
+-   Node 1: 1075880919
++   Node 1: 1075838976
+### retail 352 / ot 352 EffectProfile
+@@ -2 +2 @@
+-   Node 1: 1075880919
++   Node 1: 1075838976
+### retail 353 / ot 353 EffectProfile
+@@ -2 +2 @@
+-   Node 1: 1075880919
++   Node 1: 1075838976
+### retail 354 / ot 354 EffectProfile
+@@ -2 +2 @@
+-   Node 1: 1075880919
++   Node 1: 1075838976
+### retail 355 / ot 355 EffectProfile
+@@ -2 +2 @@
+-   Node 1: 1075880919
++   Node 1: 1075838976
+### retail 394 / ot 394 EffectProfile
+@@ -2 +2 @@
+-   Node 1: 1075880919
++   Node 1: 1075838976
+### retail 395 / ot 395 EffectProfile
+@@ -2 +2 @@
+-   Node 1: 1075880919
++   Node 1: 1075838976
+### retail 396 / ot 396 EffectProfile
+@@ -2 +2 @@
+-   Node 1: 1075880919
++   Node 1: 1075838976
+### retail 412 / ot 412 EffectProfile
+@@ -2 +2 @@
+-   Node 1: 1075880919
++   Node 1: 1075838976
+### retail 413 / ot 413 EffectProfile
+@@ -2 +2 @@
+-   Node 1: 1075880919
++   Node 1: 1075838976
+### retail 424 / ot 424 EffectProfile
+@@ -2 +2 @@
+-   Node 1: 1075880919
++   Node 1: 1075838976
+### retail 426 / ot 426 EffectProfile
+@@ -2 +2 @@
+-   Node 1: 1075880919
++   Node 1: 1075838976
+### retail 427 / ot 427 EffectProfile
+@@ -2 +2 @@
+-   Node 1: 1075880919
++   Node 1: 1075838976
+### retail 466 / ot 466 EffectProfile
+@@ -2 +2 @@
+-   Node 1: 1075880919
++   Node 1: 1075838976
+### retail 468 / ot 468 EffectProfile
+@@ -2 +2 @@
+-   Node 1: 1075880919
++   Node 1: 1075838976
+### retail 505 / ot 505 EffectProfile
+@@ -2 +2 @@
+-   Node 1: 1075880919
++   Node 1: 1075838976
+### retail 506 / ot 506 EffectProfile
+@@ -2 +2 @@
+-   Node 1: 1075880919
++   Node 1: 1075838976
+### retail 512 / ot 512 EffectProfile
+@@ -2 +2 @@
+-   Node 1: 1075880919
++   Node 1: 1075838976
+### retail 513 / ot 513 EffectProfile
+@@ -2 +2 @@
+-   Node 1: 1075880919
++   Node 1: 1075838976
+### retail 514 / ot 514 EffectProfile
+@@ -2 +2 @@
+-   Node 1: 1075880919
++   Node 1: 1075838976
+### retail 544 / ot 544 EffectProfile
+@@ -2 +2 @@
+-   Node 1: 1075880919
++   Node 1: 1075838976
+### retail 664 / ot 664 EffectProfile
+@@ -2 +2 @@
+-   Node 1: 1084248556
++   Node 1: 1084227584
+### retail 688 / ot 688 EffectProfile
+@@ -2 +2 @@
+-   Node 1: 1075880919
++   Node 1: 1075838976
+### retail 692 / ot 692 EffectProfile
+@@ -2 +2 @@
+-   Node 1: 1075880919
++   Node 1: 1075838976
+### retail 698 / ot 698 EffectProfile
+@@ -2 +2 @@
+-   Node 1: 1075880919
++   Node 1: 1075838976
+### retail 706 / ot 706 EffectProfile
+@@ -2 +2 @@
+-   Node 1: 1075880919
++   Node 1: 1075838976
+### retail 710 / ot 710 EffectProfile
+@@ -2 +2 @@
+-   Node 1: 1075880919
++   Node 1: 1075838976
+### retail 742 / ot 742 EffectProfile
+@@ -2 +2 @@
+-   Node 1: 1075880919
++   Node 1: 1075838976
+### retail 967 / ot 967 EffectProfile
+@@ -2 +2 @@
+-   Node 1: 1081081856
++   Node 1: 0
+### retail 969 / ot 969 EffectProfile
+@@ -2 +2 @@
+-   Node 1: 1075880919
++   Node 1: 1075838976
+### extra in OT 1095 EffectProfile
+### extra in OT 1103 EffectProfile
+### retail 1118 / ot 1128 EffectProfile
+@@ -2 +2 @@
+-   Node 1: 1075880919
++   Node 1: 1075838976
+### retail 1119 / ot 1129 EffectProfile
+@@ -2 +2 @@
+-   Node 1: 1075880919
++   Node 1: 1075838976
+### retail 1120 / ot 1130 EffectProfile
+@@ -2 +2 @@
+-   Node 1: 1075880919
++   Node 1: 1075838976
+### retail 1121 / ot 1131 EffectProfile
+@@ -2 +2 @@
+-   Node 1: 1075880919
++   Node 1: 1075838976
+### retail 1122 / ot 1132 EffectProfile
+@@ -2 +2 @@
+-   Node 1: 1075880919
++   Node 1: 1075838976
+### retail 1148 / ot 1158 EffectProfile
+@@ -2 +2 @@
+-   Node 1: 1075880919
++   Node 1: 1075838976
+### retail 1149 / ot 1159 EffectProfile
+@@ -2 +2 @@
+-   Node 1: 1075880919
++   Node 1: 1075838976
+### retail 1150 / ot 1160 EffectProfile
+@@ -2 +2 @@
+-   Node 1: 1075880919
++   Node 1: 1075838976
+### retail 1189 / ot 1199 EffectProfile
+@@ -2 +2 @@
+-   Node 1: 1075880919
++   Node 1: 1075838976
+### retail 1190 / ot 1200 EffectProfile
+@@ -2 +2 @@
+-   Node 1: 1075880919
++   Node 1: 1075838976
+### retail 1191 / ot 1201 EffectProfile
+@@ -2 +2 @@
+-   Node 1: 1075880919
++   Node 1: 1075838976
+### retail 1192 / ot 1202 EffectProfile
+@@ -2 +2 @@
+-   Node 1: 1075880919
++   Node 1: 1075838976
+### retail 1193 / ot 1203 EffectProfile
+@@ -2 +2 @@
+-   Node 1: 1075880919
++   Node 1: 1075838976
+### retail 1262 / ot 1272 EffectProfile
+@@ -2 +2 @@
+-   Node 1: 1075880919
++   Node 1: 1075838976
+### retail 1263 / ot 1273 EffectProfile
+@@ -2 +2 @@
+-   Node 1: 1075880919
++   Node 1: 1075838976
+### retail 1275 / ot 1285 EffectProfile
+@@ -2 +2 @@
+-   Node 1: 1075880919
++   Node 1: 1075838976
+### retail 1277 / ot 1287 EffectProfile
+@@ -2 +2 @@
+-   Node 1: 1075880919
++   Node 1: 1075838976
+### retail 1278 / ot 1288 EffectProfile
+@@ -2 +2 @@
+-   Node 1: 1075880919
++   Node 1: 1075838976
+### missing in OT 1498 EffectProfile
+### missing in OT 1506 EffectProfile
+
+## AudioEnvironment
+same 0 diff 3
+### retail 32 / ot 32 AudioEnvironment
+@@ -1,2 +1,15 @@
+-   Node 0: yes
+-   Node 15: 153
++   Node 0: no
++   Node 1: 0
++   Node 2: 0
++   Node 3: 0
++   Node 4: 0
++   Node 5: 0
++   Node 6: 0
++   Node 7: 0
++   Node 8: 0
++   Node 9: 0
++   Node 10: 0
++   Node 11: 0
++   Node 12: 0
++   Node 13: 0
++   Node 15: 0
+### retail 33 / ot 33 AudioEnvironment
+@@ -1,2 +1,15 @@
+-   Node 0: yes
+-   Node 15: 102
++   Node 0: no
++   Node 1: 0
++   Node 2: 0
++   Node 3: 0
++   Node 4: 0
++   Node 5: 0
++   Node 6: 0
++   Node 7: 0
++   Node 8: 0
++   Node 9: 0
++   Node 10: 0
++   Node 11: 0
++   Node 12: 0
++   Node 13: 0
++   Node 15: 0
+### retail 34 / ot 34 AudioEnvironment
+@@ -1,2 +1,15 @@
+-   Node 0: yes
+-   Node 15: 102
++   Node 0: no
++   Node 1: 0
++   Node 2: 0
++   Node 3: 0
++   Node 4: 0
++   Node 5: 0
++   Node 6: 0
++   Node 7: 0
++   Node 8: 0
++   Node 9: 0
++   Node 10: 0
++   Node 11: 0
++   Node 12: 0
++   Node 13: 0
++   Node 15: 0
+
+## StaticShapeData
+same 48 diff 5
+### retail 218 / ot 218 StaticShapeData
+@@ -45 +45 @@
+-   Node 39: yes
++   Node 39: no
+### retail 219 / ot 219 StaticShapeData
+@@ -45 +45 @@
+-   Node 39: yes
++   Node 39: no
+### retail 1003 / ot 1003 StaticShapeData
+@@ -45 +45 @@
+-   Node 39: yes
++   Node 39: no
+### retail 1004 / ot 1004 StaticShapeData
+@@ -45 +45 @@
+-   Node 39: yes
++   Node 39: no
+### retail 1007 / ot 1007 StaticShapeData
+@@ -41 +41 @@
+-   Node 39: yes
++   Node 39: no
+
+## TriggerData
+same 0 diff 11
+### retail 1011 / ot 1011 TriggerData
+@@ -1 +1 @@
+-   Node 0: 200
++   Node 0: 0
+### retail 1012 / ot 1012 TriggerData
+@@ -1 +1 @@
+-   Node 0: 30
++   Node 0: 0
+### retail 1013 / ot 1013 TriggerData
+@@ -1 +1 @@
+-   Node 0: 1000
++   Node 0: 0
+### retail 1014 / ot 1014 TriggerData
+@@ -1 +1 @@
+-   Node 0: 30
++   Node 0: 0
+### retail 1015 / ot 1015 TriggerData
+@@ -1 +1 @@
+-   Node 0: 50
++   Node 0: 0
+### retail 1016 / ot 1016 TriggerData
+@@ -1 +1 @@
+-   Node 0: 100000
++   Node 0: 0
+### retail 1017 / ot 1017 TriggerData
+@@ -1 +1 @@
+-   Node 0: 200
++   Node 0: 0
+### retail 1080 / ot 1080 TriggerData
+@@ -1 +1 @@
+-   Node 0: 10
++   Node 0: 0
+### retail 1322 / ot 1332 TriggerData
+@@ -1 +1 @@
+-   Node 0: 1000
++   Node 0: 0
+### retail 1323 / ot 1333 TriggerData
+@@ -1 +1 @@
+-   Node 0: 1000
++   Node 0: 0
+### retail 1324 / ot 1334 TriggerData
+@@ -1 +1 @@
+-   Node 0: 1000
++   Node 0: 0
+
+## RunningLightData
+same 0 diff 11
+### retail 848 / ot 848 RunningLightData
+@@ -7,2 +7,2 @@
+-   Node 6: 1060439283
+-   Node 7: 3207922931
++   Node 6: 1065353216
++   Node 7: 3212836864
+### retail 849 / ot 849 RunningLightData
+@@ -4 +4 @@
+-   Node 3: 1065353216
++   Node 3: 0
+### retail 909 / ot 909 RunningLightData
+@@ -4 +4 @@
+-   Node 3: 1065353216
++   Node 3: 0
+@@ -6,2 +6,2 @@
+-   Node 5: 3207922931
+-   Node 6: 1060439283
++   Node 5: 3212836864
++   Node 6: 1065353216
+### retail 910 / ot 910 RunningLightData
+@@ -4 +4 @@
+-   Node 3: 1065353216
++   Node 3: 0
+@@ -6,2 +6,2 @@
+-   Node 5: 1060439283
+-   Node 6: 1060439283
++   Node 5: 1065353216
++   Node 6: 1065353216
+### retail 911 / ot 911 RunningLightData
+@@ -4 +4 @@
+-   Node 3: 1065353216
++   Node 3: 0
+### retail 939 / ot 939 RunningLightData
+@@ -4 +4 @@
+-   Node 3: 1065353216
++   Node 3: 0
+### retail 940 / ot 940 RunningLightData
+@@ -4 +4 @@
+-   Node 3: 1065353216
++   Node 3: 0
+### retail 941 / ot 941 RunningLightData
+@@ -4 +4 @@
+-   Node 3: 1065353216
++   Node 3: 0
+### retail 942 / ot 942 RunningLightData
+@@ -4 +4 @@
+-   Node 3: 1065353216
++   Node 3: 0
+### retail 961 / ot 961 RunningLightData
+@@ -1,2 +1,2 @@
+-   Node 0: 1056964608
+-   Node 1: 4294967295
++   Node 0: 1077936128
++   Node 1: 1308622847
+@@ -4,2 +4,2 @@
+-   Node 3: 1065353216
+-   String 4:
++   Node 3: 0
++   String 4: Headlight_node01
+@@ -7 +7 @@
+-   Node 6: 1065353216
++   Node 6: 0
+### retail 962 / ot 962 RunningLightData
+@@ -1,2 +1,2 @@
+-   Node 0: 1056964608
+-   Node 1: 4294967295
++   Node 0: 1077936128
++   Node 1: 1308622847
+@@ -4,2 +4,2 @@
+-   Node 3: 1065353216
+-   String 4:
++   Node 3: 0
++   String 4: Headlight_node02
+@@ -7 +7 @@
+-   Node 6: 1065353216
++   Node 6: 0
+

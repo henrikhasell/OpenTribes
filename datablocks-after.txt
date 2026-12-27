@@ -1,0 +1,89 @@
+# Datablocks, retail server vs OpenTribes server (after), Firestorm CTF join, vanilla retail client
+# Decoded with tools/wireshark/t2.lua (integer values printed exactly), aligned by class sequence.
+
+## AudioDescription
+same 13 diff 0
+
+## AudioProfile
+same 474 diff 11
+### retail 293 / ot 293 AudioProfile
+@@ -3 +3,2 @@
+-   Node 1: no
++   Node 1: yes
++   Datablock ref 6: datablock #
+### retail 399 / ot 399 AudioProfile
+@@ -3 +3,2 @@
+-   Node 1: no
++   Node 1: yes
++   Datablock ref 6: datablock #
+### retail 433 / ot 433 AudioProfile
+@@ -3 +3,2 @@
+-   Node 1: no
++   Node 1: yes
++   Datablock ref 6: datablock #
+### retail 434 / ot 434 AudioProfile
+@@ -3 +3,2 @@
+-   Node 1: no
++   Node 1: yes
++   Datablock ref 6: datablock #
+### retail 528 / ot 528 AudioProfile
+@@ -3 +3,2 @@
+-   Node 1: no
++   Node 1: yes
++   Datablock ref 6: datablock #
+### retail 529 / ot 529 AudioProfile
+@@ -3 +3,2 @@
+-   Node 1: no
++   Node 1: yes
++   Datablock ref 6: datablock #
+### retail 872 / ot 872 AudioProfile
+@@ -3 +3,2 @@
+-   Node 1: no
++   Node 1: yes
++   Datablock ref 6: datablock #
+### retail 874 / ot 874 AudioProfile
+@@ -3 +3,2 @@
+-   Node 1: no
++   Node 1: yes
++   Datablock ref 6: datablock #
+### extra in OT 1096 AudioProfile
+### extra in OT 1097 AudioProfile
+### extra in OT 1104 AudioProfile
+### retail 1124 / ot 1134 AudioProfile
+@@ -3 +3,2 @@
+-   Node 1: no
++   Node 1: yes
++   Datablock ref 6: datablock #
+### retail 1155 / ot 1165 AudioProfile
+@@ -3 +3,2 @@
+-   Node 1: no
++   Node 1: yes
++   Datablock ref 6: datablock #
+### retail 1198 / ot 1208 AudioProfile
+@@ -3 +3,2 @@
+-   Node 1: no
++   Node 1: yes
++   Datablock ref 6: datablock #
+### missing in OT 1499 AudioProfile
+### missing in OT 1500 AudioProfile
+### missing in OT 1507 AudioProfile
+
+## EffectProfile
+same 162 diff 0
+### extra in OT 1095 EffectProfile
+### extra in OT 1103 EffectProfile
+### missing in OT 1498 EffectProfile
+### missing in OT 1506 EffectProfile
+
+## AudioEnvironment
+same 3 diff 0
+
+## StaticShapeData
+same 53 diff 0
+
+## TriggerData
+same 11 diff 0
+
+## RunningLightData
+same 11 diff 0
+
