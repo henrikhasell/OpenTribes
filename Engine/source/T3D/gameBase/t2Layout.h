@@ -498,6 +498,14 @@ namespace T2Layout
       T2DbAudioConeInsideAngle,
       T2DbAudioConeOutsideAngle,
       T2DbAudioConeOutsideVolume,
+      // HH: Added for Tribes 2 compatibility. The rest of retail's
+      // AudioDescription::packData (0x0040c080).
+      T2DbAudioConeVectorPhi,
+      T2DbAudioConeVectorTheta,
+      T2DbAudioEnvironmentLevel,
+      T2DbAudioLoopCount,
+      T2DbAudioMinLoopGap,
+      T2DbAudioMaxLoopGap,
 
       T2DbMass,
       T2DbDrag,
@@ -950,11 +958,12 @@ namespace T2Layout
       T2DbShockwaveTexture,
       T2DbShockwaveTextureLast = T2DbShockwaveTexture + 1,
 
-      // EffectProfile: the two distances a script sets, a third value no
-      // script sets, and the effect it names.
+      // EffectProfile, as retail's packData writes it (0x0050dd50): the two
+      // distances, audioScale, directional and the effect it names.
       T2DbEffectMinDistance,
       T2DbEffectMaxDistance,
-      T2DbEffectThird,
+      T2DbEffectAudioScale,
+      T2DbEffectDirectional,
       T2DbEffectName,
 
       // RunningLightData. One set of nodes under two namings, which its type
@@ -975,6 +984,15 @@ namespace T2Layout
       // FireballAtmosphere throws, each the only thing its body carries.
       T2DbEmissionDummyTimeMultiple,
       T2DbFireballDebris,
+      // HH: Added for Tribes 2 compatibility. StaticShapeData's flag in
+      // front of its dynamicType.
+      // HH: Added for Tribes 2 compatibility. TriggerData's one word.
+      // HH: Added for Tribes 2 compatibility. AudioEnvironment's room path.
+      T2DbEnvUseRoom,
+      T2DbEnvRoom,
+      T2DbEnvEffectVolume,
+      T2DbTriggerTickPeriod,
+      T2DbNoIndividualDamage,
       T2DbDynamicType,              ///< HH: StaticShapeData's dynamicType, in
                                     ///< retail's type bits
 

@@ -65,6 +65,29 @@ void publish(SimObject *object, const Field *fields, U32 count)
             break;
          }
 
+         case UnitVector3:
+         {
+            F32 xyz[3] = { 0.0f, 0.0f, 0.0f };
+            dSscanf(value, "%g %g %g", &xyz[0], &xyz[1], &xyz[2]);
+            // The scale is in double precision, as retail's x87 build holds
+            // it, so 0 1 -1 goes out as 0 0.70710677 -0.70710677.
+            const F64 squared = F64(xyz[0]) * xyz[0] + F64(xyz[1]) * xyz[1] +
+                                F64(xyz[2]) * xyz[2];
+            if(squared != 0.0)
+            {
+               const F64 factor = 1.0 / mSqrtD(squared);
+               for(U32 c = 0; c < 3; c++)
+                  xyz[c] = F32(xyz[c] * factor);
+            }
+            else
+            {
+               xyz[0] = 0.0f; xyz[1] = 0.0f; xyz[2] = 1.0f;
+            }
+            for(U32 c = 0; c < 3; c++)
+               T2Layout::publishDataBlockWhole(field.slot + c, xyz[c]);
+            break;
+         }
+
          case Word:
             T2Layout::publishDataBlockWord(field.slot, U32(dAtoi(value)));
             break;

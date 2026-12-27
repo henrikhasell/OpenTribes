@@ -239,38 +239,110 @@ void AudioProfile::readT2Fields()
 }
 
 
-// HH: Added for Tribes 2 compatibility. readT2Fields the other way round.
-// The flags gate the rest: looping sends three whole words after it and is3D
-// sends the distances, the cone and three more. Those six nodes are not named
-// yet and go out as the layout's defaults.
+// HH: Added for Tribes 2 compatibility. readT2Fields the other way round,
+// as retail's AudioDescription::packData (0x0040c080) writes it: the volume,
+// the looping flag with the loop count and gaps behind it, the is3D flag with
+// the distances, cone, cone vector and environment level behind it, then the
+// channel. The values are the script's, checked as retail's onAdd
+// (0x0040be90) checks them, and retail's constructor defaults (0x0040bc40)
+// stand where the script gives none. minDistance, coneVector,
+// environmentLevel and the loop fields are not Torque 3D fields, so they are
+// read back from the script's dynamic fields.
+static const char *audioField( SimObject *object, const char *name )
+{
+   const char *value = object->getDataField( StringTable->insert( name ), NULL );
+   return value && value[ 0 ] ? value : NULL;
+}
+
+/// The reference and max distance as retail's AudioDescription holds them:
+/// the script's, or the constructor's 1 and 100, checked by onAdd only for a
+/// 3D description, which keeps the reference distance off zero and the max
+/// distance above it.
+static void retailDistances( AudioDescription *description, F32 *minDistance,
+                             F32 *maxDistance )
+{
+   const char *value = audioField( description, "minDistance" );
+   *minDistance = value ? F32( dAtof( value ) ) : 1.0f;
+   *maxDistance = description->mMaxDistance;
+   if( !description->mIs3D )
+      return;
+
+   *minDistance = getMax( *minDistance, 0.0f );
+   if( !( *maxDistance > *minDistance ) )
+      *maxDistance = F32( F64( *minDistance ) + F64( 0.01f ) );
+}
+
 void AudioDescription::publishT2Data()
 {
    Parent::publishT2Data();
 
    T2Layout::publishDataBlockFloat( T2Layout::T2DbAudioVolume,
-                                    mVolume, 6 );
-   T2Layout::publishDataBlockFlag( T2Layout::T2DbAudioLooping, mIsLooping );
-   T2Layout::publishDataBlockFlag( T2Layout::T2DbAudio3D, mIs3D );
+                                    mClampF( mVolume, 0.0f, 1.0f ), 6 );
 
-   if( mIs3D )
+   T2Layout::publishDataBlockFlag( T2Layout::T2DbAudioLooping, mIsLooping );
+   if( mIsLooping )
    {
-      T2Layout::publishDataBlockWhole( T2Layout::T2DbAudioReferenceDistance,
-                                       mMinDistance );
-      T2Layout::publishDataBlockWhole( T2Layout::T2DbAudioMaxDistance,
-                                       mMaxDistance );
-      T2Layout::publishDataBlockWord( T2Layout::T2DbAudioConeInsideAngle,
-                                      U32( mConeInsideAngle ) );
-      T2Layout::publishDataBlockWord( T2Layout::T2DbAudioConeOutsideAngle,
-                                      U32( mConeOutsideAngle ) );
-      T2Layout::publishDataBlockFloat( T2Layout::T2DbAudioConeOutsideVolume,
-                                       mConeOutsideVolume, 6 );
+      const char *value;
+      S32 loopCount = ( value = audioField( this, "loopCount" ) ) ? dAtoi( value ) : -1;
+      S32 minLoopGap = ( value = audioField( this, "minLoopGap" ) ) ? dAtoi( value ) : 0;
+      S32 maxLoopGap = ( value = audioField( this, "maxLoopGap" ) ) ? dAtoi( value ) : 0;
+      loopCount = getMax( loopCount, -1 );
+      maxLoopGap = getMax( maxLoopGap, minLoopGap );
+      minLoopGap = mClamp( minLoopGap, 0, maxLoopGap );
+      T2Layout::publishDataBlockWord( T2Layout::T2DbAudioLoopCount, U32( loopCount ) );
+      T2Layout::publishDataBlockWord( T2Layout::T2DbAudioMinLoopGap, U32( minLoopGap ) );
+      T2Layout::publishDataBlockWord( T2Layout::T2DbAudioMaxLoopGap, U32( maxLoopGap ) );
    }
 
-   // The mixer channel, which the read side parks in a `type` field.
+   T2Layout::publishDataBlockFlag( T2Layout::T2DbAudio3D, mIs3D );
+   if( mIs3D )
+   {
+      const char *value;
+      F32 minDistance, maxDistance;
+      retailDistances( this, &minDistance, &maxDistance );
+
+      const S32 coneInside = mClamp( S32( mConeInsideAngle ), 0, 360 );
+      const S32 coneOutside = mClamp( S32( mConeOutsideAngle ), coneInside, 360 );
+      const F32 outsideVolume = mClampF( mConeOutsideVolume, 0.0f, 1.0f );
+
+      Point3F coneVector( 0.0f, 0.0f, 1.0f );
+      if( ( value = audioField( this, "coneVector" ) ) )
+         dSscanf( value, "%g %g %g", &coneVector.x, &coneVector.y, &coneVector.z );
+      coneVector.normalizeSafe();
+
+      F32 environmentLevel = ( value = audioField( this, "environmentLevel" ) ) ? dAtof( value ) : 0.0f;
+      environmentLevel = mClampF( environmentLevel, 0.0f, 1.0f );
+
+      T2Layout::publishDataBlockWhole( T2Layout::T2DbAudioReferenceDistance,
+                                       minDistance );
+      T2Layout::publishDataBlockWhole( T2Layout::T2DbAudioMaxDistance,
+                                       maxDistance );
+      T2Layout::publishDataBlockWord( T2Layout::T2DbAudioConeInsideAngle,
+                                      U32( coneInside ) );
+      T2Layout::publishDataBlockWord( T2Layout::T2DbAudioConeOutsideAngle,
+                                      U32( coneOutside ) );
+      // Retail truncates the volume to a whole number and sends six bits of
+      // it, so a full volume goes out as 1.
+      T2Layout::publishDataBlockWord( T2Layout::T2DbAudioConeOutsideVolume,
+                                      U32( S32( outsideVolume ) ) );
+      // writeNormalVector( coneVector, 8 ).
+      const F32 phi = mAtan2( coneVector.x, coneVector.y ) / M_PI_F;
+      const F32 theta = mAtan2( coneVector.z,
+         mSqrt( coneVector.x * coneVector.x + coneVector.y * coneVector.y ) ) / M_HALFPI_F;
+      T2Layout::publishDataBlockSignedFloat( T2Layout::T2DbAudioConeVectorPhi, phi, 9 );
+      T2Layout::publishDataBlockSignedFloat( T2Layout::T2DbAudioConeVectorTheta, theta, 8 );
+      T2Layout::publishDataBlockWhole( T2Layout::T2DbAudioEnvironmentLevel,
+                                       environmentLevel );
+   }
+
+   // The mixer channel, which the read side parks in a `type` field; retail
+   // takes anything past its last channel as the default one.
    static StringTableEntry sType = StringTable->insert( "type" );
    const char *type = getDataField( sType, NULL );
-   T2Layout::publishDataBlockWord( T2Layout::T2DbAudioChannel,
-                                   type && type[ 0 ] ? U32( dAtoi( type ) ) : 0 );
+   S32 channel = type && type[ 0 ] ? dAtoi( type ) : 0;
+   if( channel >= 6 )
+      channel = 0;
+   T2Layout::publishDataBlockWord( T2Layout::T2DbAudioChannel, U32( channel ) );
 }
 
 
@@ -314,6 +386,76 @@ void AudioProfile::publishT2Data()
    T2Layout::publishDataBlockString( T2Layout::T2DbAudioFile, file.c_str() );
 }
 
+
+// HH: Added for Tribes 2 compatibility. Retail's AudioProfile::onAdd
+// (0x0040c513) settles the distances of the EffectProfile the profile names
+// against its description (EffectProfile 0x0050de60): a distance still at its
+// -1 becomes audioScale times the description's, the near one is kept off
+// zero and the far one is kept above it. Those are what the effect's body
+// carries, so a script's "minDistance = 2.5; maxDistance = 2.5;" goes out as
+// 2.5 and 2.51.
+bool AudioProfile::onAdd()
+{
+   if( !Parent::onAdd() )
+      return false;
+
+   settleEffect();
+   return true;
+}
+
+// HH: Added for Tribes 2 compatibility. Retail's preload settles the effect
+// again (0x0040c6dc), which matters for a script that declares the effect a
+// second time after the profile: grenade.cs redeclares GrenadeSwitchEffect
+// and GrenadeSwitchSound after grenadeLauncher.cs, and a redeclaration is
+// preloaded but not added.
+bool AudioProfile::preload( bool server, String &errorStr )
+{
+   if( !Parent::preload( server, errorStr ) )
+      return false;
+
+   settleEffect();
+   return true;
+}
+
+void AudioProfile::settleEffect()
+{
+   static StringTableEntry sDescription = StringTable->insert( "description" );
+   static StringTableEntry sEffect = StringTable->insert( "effect" );
+
+   const char *descriptionName = getDataField( sDescription, NULL );
+   const char *effectName = getDataField( sEffect, NULL );
+   if( !descriptionName || !descriptionName[ 0 ] || !effectName || !effectName[ 0 ] )
+      return;
+
+   AudioDescription *description =
+      dynamic_cast< AudioDescription* >( Sim::findObject( descriptionName ) );
+   SimObject *effect = Sim::findObject( effectName );
+   if( !description || !effect || dStricmp( effect->getClassName(), "EffectProfile" ) )
+      return;
+
+   F32 descMin, descMax;
+   retailDistances( description, &descMin, &descMax );
+
+   const char *value;
+   F32 minDistance = ( value = audioField( effect, "minDistance" ) ) ? F32( dAtof( value ) ) : -1.0f;
+   F32 maxDistance = ( value = audioField( effect, "maxDistance" ) ) ? F32( dAtof( value ) ) : -1.0f;
+   const F32 audioScale = ( value = audioField( effect, "audioScale" ) ) ? F32( dAtof( value ) ) : 0.125f;
+
+   if( minDistance < 0.0f )
+      minDistance = audioScale * descMin;
+   if( maxDistance < 0.0f )
+      maxDistance = audioScale * descMax;
+   if( !( minDistance >= 0.0f ) )
+      minDistance = 0.0f;
+   if( !( maxDistance > minDistance ) )
+      maxDistance = F32( F64( minDistance ) + F64( 0.01f ) );
+
+   char buffer[ 32 ];
+   dSprintf( buffer, sizeof( buffer ), "%.9g", minDistance );
+   effect->setDataField( StringTable->insert( "minDistance" ), NULL, buffer );
+   dSprintf( buffer, sizeof( buffer ), "%.9g", maxDistance );
+   effect->setDataField( StringTable->insert( "maxDistance" ), NULL, buffer );
+}
 
 bool AudioDescription::onAdd()
 {

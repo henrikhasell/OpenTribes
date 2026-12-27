@@ -152,6 +152,10 @@ void StaticShapeData::publishT2Data()
 {
    Parent::publishT2Data();
 
+   // HH: Added for Tribes 2 compatibility. Retail sends noIndividualDamage as
+   // a flag in front of the dynamic type; the generators and stations set it.
+   T2Layout::publishDataBlockFlag(T2Layout::T2DbNoIndividualDamage,
+                                  noIndividualDamage);
    T2Layout::publishDataBlockWord(T2Layout::T2DbDynamicType,
                                   t2TypeBits(U32(dynamicTypeField)));
 }

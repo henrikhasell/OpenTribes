@@ -27,6 +27,8 @@ namespace StubT2
       Word32,    ///< all 32 bits of a whole number, as a colour is packed
       Ticks,     ///< a time, as whole ticks rounded up and never under its
                  ///< fallback, which is the floor retail's onAdd holds
+      UnitVector3, ///< HH: a Vector3 that retail normalises before it
+                   ///< sends it (m_point3F_normalize, a zero one as 0 0 1)
    };
 
    struct Field
