@@ -140,6 +140,9 @@ namespace T2Protocol
                                     ///< published words still to go
       T2FieldEmitterBlock,          ///< the datablock id of the emitter a
                                     ///< ParticleEmissionDummy gives off
+      T2FieldBodyStringsHere,       ///< a flag over a run of strings the
+                                    ///< class publishes in order: set when it
+                                    ///< has published strings still to go
    };
 
    inline U32 t2FieldWords(U32 field)
@@ -437,6 +440,12 @@ namespace T2Protocol
    // it: dropRadius, dropsPerMinute, maxDropAngle, minDropAngle,
    // startVelocity, dropHeight and dropDir.
       { "FireballAtmosphere", 2, OpFlag,   1, T2FieldBodyWordsHere },
+
+   // HH: Added for Tribes 2 compatibility. Sun::packUpdate (0x5b13d0): a
+   // flag over the five flare textures, then UpdateMask's flag over nineteen
+   // raw floats.
+      { "Sun", 0, OpFlag,   1, T2FieldBodyStringsHere },
+      { "Sun", 1, OpFlag,   1, T2FieldBodyWordsHere   },
 
    // HH: Added for Tribes 2 compatibility. Camera::packUpdate (0x005cc7e6):
    // a flag set for the controlling connection after its first body, which
