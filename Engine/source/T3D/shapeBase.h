@@ -1519,6 +1519,7 @@ public:
    /// Tribes 2 keeps this until the object goes, and sends it in the damage
    /// block beside the momentum vector, which is how a ghost learns to burst.
    void setBlowApart() { mBlowApart = true; }
+   void setMomentumVector(const VectorF &dir) { damageDir = dir; }
 
    /// Take the damage a Tribes 2 ghost body carried, where it carried one.
    void readT2Damage(const T2Layout::Body &body);

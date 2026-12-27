@@ -5544,6 +5544,29 @@ DefineEngineMethod( ShapeBase, getDamagePercent, F32, (),,
    return object->getDamageValue();
 }
 
+// HH: Added for Tribes 2 compatibility.
+// Tribes 2's, at 0x005f25c0. VehicleData::onDestroyed and the player's death
+// set the way the debris and explosion are thrown; it is kept and sent with
+// the next damage update, and sets no mask bit itself.
+DefineEngineMethod( ShapeBase, setMomentumVector, void, ( const char* momentum ),,
+   "@brief Set the direction a destroyed object's explosion is thrown.\n\n"
+   "@internal")
+{
+   Point3F dir( 0.0f, 0.0f, 0.0f );
+   dSscanf( momentum, "%g %g %g", &dir.x, &dir.y, &dir.z );
+   object->setMomentumVector( dir );
+}
+
+// HH: Added for Tribes 2 compatibility.
+// Tribes 2's, at 0x005f25a0: the flag, and the damage update that carries it.
+DefineEngineMethod( ShapeBase, blowup, void, (),,
+   "@brief Mark the object to burst into its explosion and debris.\n\n"
+   "@internal")
+{
+   object->setBlowApart();
+   object->setMaskBits( ShapeBase::DamageMask );
+}
+
 DefineEngineMethod( ShapeBase, setDamageState, bool, ( const char* state ),,
    "@brief Set the object's damage state.\n\n"
 
