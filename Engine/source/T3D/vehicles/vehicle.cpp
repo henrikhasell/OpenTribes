@@ -1282,18 +1282,22 @@ bool Vehicle::updatePos(F32 dt)
       const F32 lastDist = state ? state->dist : 1e7f;
       mCollisionList.clear();
 
-      if (state && state->dist < sCollisionTol && resolveDisplacement(ns, state, halfDt)) {
-         displaced = true;
-         state = NULL;
-         continue;
-      }
+      // Contacts are only looked for once the closest point is within
+      // reach; until then the copy simply moves.
+      if (state && state->dist < sCollisionTol) {
+         if (resolveDisplacement(ns, state, halfDt)) {
+            displaced = true;
+            state = NULL;
+            continue;
+         }
 
-      mConvex.getCollisionInfo(mConvex.getTransform(), getScale(), &mCollisionList, sCollisionInfoTol);
-      collided |= resolveCollision(ns, mCollisionList);
-      resolveContacts(ns, mCollisionList, step);
-      if (collided) {
-         ns.force.set(0.0f, 0.0f, 0.0f);
-         ns.torque.set(0.0f, 0.0f, 0.0f);
+         mConvex.getCollisionInfo(mConvex.getTransform(), getScale(), &mCollisionList, sCollisionInfoTol);
+         collided |= resolveCollision(ns, mCollisionList);
+         resolveContacts(ns, mCollisionList, step);
+         if (collided) {
+            ns.force.set(0.0f, 0.0f, 0.0f);
+            ns.torque.set(0.0f, 0.0f, 0.0f);
+         }
       }
       stepIntegrate(mRigid, ns, step);
 
