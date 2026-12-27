@@ -9,6 +9,7 @@
 #include "math/mRandom.h"
 #include "scene/sceneContainer.h"
 #include "sim/netConnection.h"
+#include "T3D/gameBase/gameConnection.h"
 #include "T3D/gameBase/moveManager.h"
 #include "T3D/gameBase/t2Layout.h"
 #include "T3D/gameBase/targetManagerT2.h"
@@ -813,6 +814,36 @@ bool Turret::isValidTarget(ShapeBase *target)
    target->enableCollision();
    enableCollision();
    return !blocked;
+}
+
+/// 0x006577a0: a turret shoots along its own heading and pitch, whatever
+/// image is in the slot or wherever that image is mounted, unless a player
+/// aims it from its eyes.  The bomber's belly turret hangs upside down, and
+/// its barrels' and laser's own nodes face aft of its aim.
+void Turret::getMuzzleVector(U32 imageSlot, VectorF *vec)
+{
+   GameConnection *gc = getControllingClient();
+   if(gc && !gc->isAIControlled() && gc->isFirstPerson())
+   {
+      MatrixF mat;
+      getMuzzleTransform(imageSlot, &mat);
+      if(getCorrectedAim(mat, vec))
+         return;
+   }
+
+   const F32 h = mDegToRad(mHeading);
+   const F32 p = mDegToRad(mPitch);
+   const F32 sh = mSin(h), ch = mCos(h);
+   const F32 sp = mSin(p), cp = mCos(p);
+   VectorF dir(0.0f, 0.0f, 0.0f);
+   switch(mDataBlock ? mDataBlock->primaryAxis : TurretData::ZAxis)
+   {
+      case TurretData::YAxis:    dir.set(-sh * sp,  cp,  sp * ch); break;
+      case TurretData::RevYAxis: dir.set( sp * sh, -cp, -sp * ch); break;
+      case TurretData::ZAxis:    dir.set( sp * sh,  sp * ch,  cp); break;
+      case TurretData::RevZAxis: dir.set(-sp * sh,  sp * ch, -cp); break;
+   }
+   getTransform().mulV(dir, vec);
 }
 
 /// 0x00656a90: a target it can no longer have is dropped, and the scripts
