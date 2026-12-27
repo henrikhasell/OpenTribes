@@ -625,11 +625,13 @@ F32 FlyingVehicle::getHeight()
    ep.x = sp.x;
    ep.y = sp.y;
    ep.z = sp.z - r;
+   // HH: Modified for Tribes 2 compatibility.
+   // Retail's (0x610d10) casts against every type of object.
    disableCollision();
-   if( !mContainer->castRay(sp, ep, sClientCollisionMask, &collision) == true )
+   if( !mContainer->castRay(sp, ep, 0xffffffff, &collision) == true )
       collision.t = 1;
    enableCollision();
-   return (r * collision.t - height) / 10;
+   return (r * collision.t - height) * 0.1f;
 }
 
 
