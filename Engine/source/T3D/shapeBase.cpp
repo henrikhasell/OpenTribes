@@ -4285,6 +4285,16 @@ void ShapeBase::buildConvex(const Box3F& box, Convex* convex)
 
 void ShapeBase::queueCollision( SceneObject *obj, const VectorF &vec)
 {
+   queueCollisionEntry(obj, vec, NULL);
+}
+
+void ShapeBase::queueCollision( SceneObject *obj, F32 speed )
+{
+   queueCollisionEntry(obj, VectorF(0.0f, 0.0f, 0.0f), &speed);
+}
+
+void ShapeBase::queueCollisionEntry( SceneObject *obj, const VectorF &vec, const F32 *speed )
+{
    // Add object to list of collisions.
    SimTime time = Sim::getCurrentTime();
    S32 num = obj->getId();
@@ -4329,6 +4339,8 @@ void ShapeBase::queueCollision( SceneObject *obj, const VectorF &vec)
    ptr->object = obj;
    ptr->objectNumber = obj->getId();
    ptr->vector = vec;
+   ptr->hasSpeed = speed && *speed != -1e9f;
+   ptr->speed = ptr->hasSpeed ? *speed : 0.0f;
    ptr->expireTime = time + CollisionTimeoutValue;
    ptr->next = mTimeoutList;
 

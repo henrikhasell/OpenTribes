@@ -116,6 +116,10 @@ struct VehicleData: public ShapeBaseData
    // Script fields a server keeps to itself.
    S32 stuckTimerTicks;
    F32 stuckTimerAngle;
+   // HH: Added for Tribes 2 compatibility.
+   // Retail's +0x3bc, set by preload (0x608fe4): the cosine of
+   // stuckTimerAngle taken as radians, though the field is in degrees.
+   F32 stuckTimerCos;
 
    ParticleEmitterData * dustEmitter;
    S32 dustID;
@@ -209,10 +213,11 @@ class Vehicle: public ShapeBase
    GFXStateBlockRef  mSolidSB;
 
    CollisionList mCollisionList;
-   CollisionList mContacts;
    Rigid mRigid;
    ShapeBaseConvex mConvex;
-   int restCount;
+   // HH: Added for Tribes 2 compatibility.
+   // Retail's +0x984: collision ticks spent tipped past stuckTimerAngle.
+   S32 mStuckTicks;
 
    SimObjectPtr<ParticleEmitter> mDustEmitterList[VehicleData::VC_NUM_DUST_EMITTERS];
    SimObjectPtr<ParticleEmitter> mDamageEmitterList[VehicleData::VC_NUM_DAMAGE_EMITTERS];
@@ -220,12 +225,12 @@ class Vehicle: public ShapeBase
 
    //
    virtual bool onNewDataBlock( GameBaseData *dptr, bool reload );
-   void updatePos(F32 dt);
-   bool updateCollision(F32 dt);
+   bool updatePos(F32 dt);
    bool resolveCollision(Rigid& ns,CollisionList& cList);
-   bool resolveContacts(Rigid& ns,CollisionList& cList,F32 dt);
+   void resolveContacts(Rigid& ns,CollisionList& cList,F32 dt);
    bool resolveDisplacement(Rigid& ns,CollisionState *state,F32 dt);
-   bool findContacts(Rigid& ns,CollisionList& cList);
+   void notifyCollisionDamage(F32 collSpeed);
+   void checkStuck();
    void checkTriggers();
    static void findCallback(SceneObject* obj,void * key);
 
