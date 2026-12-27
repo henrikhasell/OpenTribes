@@ -40,6 +40,7 @@
 #include "sfx/sfxTypes.h"
 #include "gfx/primBuilder.h"
 #include "console/engineAPI.h"
+#include "T3D/gameBase/t2Layout.h"
 
 
 IMPLEMENT_CO_DATABLOCK_V1(LightningData);
@@ -252,6 +253,27 @@ LightningData::~LightningData()
 }
 
 //--------------------------------------------------------------------------
+// HH: Added for Tribes 2 compatibility. Retail's packData (0x00627350) sends
+// each of the eight thunder sounds behind a flag, the eight strike textures,
+// then the strike sound behind a flag. OpenTribes sent none of it.
+void LightningData::publishT2Data()
+{
+   Parent::publishT2Data();
+
+   for (U32 i = 0; i < MaxThunders; i++)
+      if (thunderSounds[i])
+         T2Layout::publishDataBlockWord(T2Layout::T2DbLightningThunder + i,
+            thunderSounds[i]->getId() - DataBlockObjectIdFirst);
+
+   for (U32 i = 0; i < MaxTextures; i++)
+      T2Layout::publishDataBlockString(T2Layout::T2DbLightningTexture + i,
+         strikeTextureNames[i] ? strikeTextureNames[i] : "");
+
+   if (strikeSound)
+      T2Layout::publishDataBlockWord(T2Layout::T2DbLightningStrikeSound,
+         strikeSound->getId() - DataBlockObjectIdFirst);
+}
+
 void LightningData::initPersistFields()
 {
    addField( "strikeSound", TYPEID< SFXTrack >(), Offset(strikeSound, LightningData),

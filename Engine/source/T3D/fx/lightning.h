@@ -81,6 +81,10 @@ class LightningData : public GameBaseData
    bool preload(bool server, String &errorStr);
 
    DECLARE_CONOBJECT(LightningData);
+
+   // HH: Added for Tribes 2 compatibility. LightningData::packData
+   // (0x00627350): the thunder sounds, the strike textures, the strike sound.
+   void publishT2Data() override;
    static void initPersistFields();
 };
 

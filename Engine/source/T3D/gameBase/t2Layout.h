@@ -988,6 +988,15 @@ namespace T2Layout
       // front of its dynamicType.
       // HH: Added for Tribes 2 compatibility. TriggerData's one word.
       // HH: Added for Tribes 2 compatibility. AudioEnvironment's room path.
+      // HH: Added for Tribes 2 compatibility. LightningData.
+      // HH: Added for Tribes 2 compatibility. StationFXPersonalData sends
+      // numArcSegments a second time, after its height (0x0069bf43).
+      T2DbStationNumArcSegmentsFirst,
+      T2DbLightningThunder,
+      T2DbLightningThunderLast = T2DbLightningThunder + 7,
+      T2DbLightningTexture,
+      T2DbLightningTextureLast = T2DbLightningTexture + 7,
+      T2DbLightningStrikeSound,
       T2DbEnvUseRoom,
       T2DbEnvRoom,
       T2DbEnvEffectVolume,

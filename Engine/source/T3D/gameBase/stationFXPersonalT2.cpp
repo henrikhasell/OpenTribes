@@ -129,6 +129,9 @@ void StationFXPersonalData::publishT2Data()
    T2Layout::publishDataBlockWhole(T2Layout::T2DbStationFadeDelay, fadeDelay);
    T2Layout::publishDataBlockWhole(T2Layout::T2DbStationLifetime, lifetime);
    T2Layout::publishDataBlockWhole(T2Layout::T2DbStationHeight, height);
+   // HH: Added for Tribes 2 compatibility. Retail's packData (0x0069bf43)
+   // sends numArcSegments here as well as after the radii.
+   T2Layout::publishDataBlockWord(T2Layout::T2DbStationNumArcSegmentsFirst, U32(numArcSegments));
    T2Layout::publishDataBlockWhole(T2Layout::T2DbStationNumDegrees, numDegrees);
    T2Layout::publishDataBlockWhole(T2Layout::T2DbStationTrailFadeTime, trailFadeTime);
    T2Layout::publishDataBlockWhole(T2Layout::T2DbStationLeftRadius, leftRadius);
