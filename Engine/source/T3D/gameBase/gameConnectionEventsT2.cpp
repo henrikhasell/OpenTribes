@@ -708,6 +708,48 @@ IMPLEMENT_CO_CLIENTEVENT_V1(SetObjectActiveImageEvent);
 ConsoleDocClass( SetObjectActiveImageEvent,
    "@brief Tells a client which image slot an object is holding up.\n\n@internal" );
 
+ConsoleMethod(GameConnection, setObjectActiveImage, void, 4, 4, "conn.setObjectActiveImage(obj, imageSlot)")
+{
+   // 0x5fe2c0 and 0x5faea0.  The client draws the reticle and weapon HUD of
+   // the image named here: a vehicle's or a vehicle turret's, once a pilot
+   // or gunner takes its seat.  An object this client has no ghost of yet
+   // sends nothing.
+   if (object == GameConnection::getConnectionToServer())
+      return;
+
+   ShapeBase *obj;
+   if (!Sim::findObject(argv[2], obj))
+   {
+      Con::errorf("GameConnection::cSetObjectActiveImage: invalid object %s", argv[2]);
+      return;
+   }
+   U32 slot = dAtoi(argv[3]);
+   if (slot >= ShapeBase::MaxMountedImages)
+   {
+      Con::errorf("GameConnection::cSetControlObjectActiveImage: image slot out of range [%d]", slot);
+      return;
+   }
+
+   S32 ghost = object->getGhostIndex(obj);
+   if (ghost == -1)
+      return;
+   object->postNetEvent(new SetObjectActiveImageEvent(ghost, slot));
+}
+
+ConsoleMethod(GameConnection, isVehicleTeleportEnabled, bool, 2, 2, "conn.isVehicleTeleportEnabled()")
+{
+   // 0x5fe4b0.  createVehicle reads it to teleport the buyer into the
+   // pilot's seat.
+   return object->isVehicleTeleportEnabled();
+}
+
+ConsoleMethod(GameConnection, setVehicleTeleportEnabled, void, 3, 3, "conn.setVehicleTeleportEnabled( bool )")
+{
+   // 0x5fe4d0.  serverCmdEnableVehicleTeleport passes the client's
+   // $pref::Vehicle::pilotTeleport.
+   object->setVehicleTeleportEnabled(dAtob(argv[2]));
+}
+
 //----------------------------------------------------------------------------
 
 class CRCChallengeResponseEvent : public NetEvent
