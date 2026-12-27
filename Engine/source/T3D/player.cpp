@@ -1720,6 +1720,7 @@ Player::Player()
 
    allowAllPoses();
    mMoveDisabled = false;
+   mPilot = false;
 
    mImpactSound = 0;
    mRecoverTicks = 0;
@@ -2597,8 +2598,6 @@ void Player::allowAllPoses()
    mAllowCrouching = true;
    mAllowProne = true;
    mAllowSwimming = true;
-
-   mT2ControlFlagB = false;
 }
 
 void Player::updateMove(const Move* move)
@@ -6435,7 +6434,7 @@ void Player::writePacketData(GameConnection *connection, BitStream *stream)
       stream->writeFlag(false);
 
    stream->writeFlag(mMoveDisabled);
-   stream->writeFlag(mT2ControlFlagB);
+   stream->writeFlag(mPilot);
 }
 
 
@@ -6485,7 +6484,7 @@ void Player::readPacketData(GameConnection *connection, BitStream *stream)
       setControlObject(0);
 
    mMoveDisabled = stream->readFlag();
-   mT2ControlFlagB = stream->readFlag();
+   mPilot = stream->readFlag();
 }
 
 
@@ -6796,6 +6795,14 @@ DefineEngineMethod( Player, clearControlObject, void, (),,
    "@see GameConnection::setControlObject()\n")
 {
    object->setControlObject(0);
+}
+
+DefineEngineMethod( Player, setPilot, void, ( bool pilot ),,
+   "@brief Mark the player as a vehicle's pilot, for the client's HUD.\n\n"
+   "@internal")
+{
+   // 0x5dc220.
+   object->setPilot( pilot );
 }
 
 DefineEngineMethod( Player, checkDismountPoint, bool, ( Point3F oldPos, Point3F pos ),,
