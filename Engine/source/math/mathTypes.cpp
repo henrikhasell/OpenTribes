@@ -781,12 +781,17 @@ DefineConsoleFunction( VectorLen, F32, ( VectorF v ),,
 
 //-----------------------------------------------------------------------------
 
-DefineConsoleFunction( VectorOrthoBasis, MatrixF, ( AngAxisF aa ),,
-   "Create an orthogonal basis from the given vector.\n"
-   "@param aaf The vector to create the orthogonal basis from.\n"
+DefineConsoleFunction( VectorOrthoBasis, MatrixF, ( const char* aaString ),,
+   "Create an orthogonal basis from the given axis and angle.\n"
+   "@param aaString The axis and angle, the angle in radians.\n"
    "@return A matrix representing the orthogonal basis.\n"
    "@ingroup Vectors" )
 {
+   // Tribes 2's scripts pass the rotation words of a transform, whose angle
+   // is in radians (serverCmdBuyVehicle places a bought vehicle with it).
+   // The AngAxisF console type would read the angle as degrees.
+   AngAxisF aa( Point3F( 0.0f, 0.0f, 1.0f ), 0.0f );
+   dSscanf( aaString, "%g %g %g %g", &aa.axis.x, &aa.axis.y, &aa.axis.z, &aa.angle );
    MatrixF mat;
    aa.setMatrix(&mat);
    return mat;
