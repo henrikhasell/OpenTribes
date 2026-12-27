@@ -706,7 +706,9 @@ F32 sqrDistanceEdges(const Point3F& start0, const Point3F& end0,
    const F32 fA11 = direction1.lenSquared();
    const F32 fB0  = mDot(kDiff, direction0);
    const F32 fC   = kDiff.lenSquared();
-   const F32 fDet = mFabs(fA00*fA11 - fA01*fA01);
+   // Retail takes the determinant's absolute value with an integer abs, so
+   // it is truncated to a whole number (0x419978).
+   const F32 fDet = F32(mAbs(S32(fA00*fA11 - fA01*fA01)));
    F32 fB1, fS, fT, fSqrDist, fTmp;
 
    if (fDet >= 0.00001)
