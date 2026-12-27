@@ -76,9 +76,12 @@ const U32 sIntergrationsPerTick = 1;
 // HH: Modified for Tribes 2 compatibility.
 F32 &sHoverVehicleGravity = gWorldGravity;
 
+// HH: Modified for Tribes 2 compatibility.
+// Retail's mask (0x618d20) adds the force fields to Torque's.
 const U32 sCollisionMoveMask = (TerrainObjectType        | InteriorObjectType   |
                                 PlayerObjectType         | StaticShapeObjectType |
-                                VehicleObjectType        | VehicleBlockerObjectType);
+                                VehicleObjectType        | VehicleBlockerObjectType |
+                                ForceFieldObjectType);
 
 const U32 sServerCollisionMask = sCollisionMoveMask; // ItemObjectType
 const U32 sClientCollisionMask = sCollisionMoveMask;
@@ -732,11 +735,14 @@ void HoverVehicle::updateForces(F32 /*dt*/)
    Point3F stabExtend(0, 0, -baseStabLen);
    currTransform.mulV(stabExtend);
 
+   // HH: Modified for Tribes 2 compatibility.
+   // Retail (0x6178cf) halves the box's minimum x twice over rather than
+   // the sum of its extents, so both stabilizers ride on its left edge.
    StabPoint stabPoints[2];
-   stabPoints[0].osPoint = Point3F((mObjBox.minExtents.x + mObjBox.maxExtents.x) * 0.5,
+   stabPoints[0].osPoint = Point3F((mObjBox.minExtents.x + mObjBox.minExtents.x) * 0.5,
                                    mObjBox.maxExtents.y,
                                    (mObjBox.minExtents.z + mObjBox.maxExtents.z) * 0.5);
-   stabPoints[1].osPoint = Point3F((mObjBox.minExtents.x + mObjBox.maxExtents.x) * 0.5,
+   stabPoints[1].osPoint = Point3F((mObjBox.minExtents.x + mObjBox.minExtents.x) * 0.5,
                                    mObjBox.minExtents.y,
                                    (mObjBox.minExtents.z + mObjBox.maxExtents.z) * 0.5);
    U32 j, i;
