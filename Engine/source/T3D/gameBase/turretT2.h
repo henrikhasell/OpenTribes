@@ -149,7 +149,14 @@ class Turret : public StaticShape
    void replaceBarrel();
 
 public:
+   enum TurretMasks {
+      AimMask      = Parent::NextFreeMask,
+      NextFreeMask = Parent::NextFreeMask << 1
+   };
+
    void getMuzzleVector(U32 imageSlot, VectorF *vec);
+   void getT2Body(T2Layout::Body *body, bool isInitial, U32 mask,
+                  NetConnection *conn) const;
    Turret();
 
    static void initPersistFields();

@@ -1036,14 +1036,17 @@ void Turret::processTick(const Move *move)
                break;
             case Activating:
                activate();
+               setMaskBits(AimMask);
                break;
             case Deactivating:
                deactivate();
+               setMaskBits(AimMask);
                break;
             case Active:
                if(!controlled && isServerObject())
                   aimAtTarget(&ownMove);
                aim(move, controlled);
+               setMaskBits(AimMask);
                break;
             case BarrelSwap:
                // Only the server knows the engineer swapping the barrel; it
@@ -1095,6 +1098,42 @@ void Turret::interpolateTick(F32 delta)
    setAimThreads(mRenderHeading + delta * mHeadingDelta,
                  mRenderPitch + delta * mPitchDelta);
    mShapeInstance->animate();
+}
+
+/// 0x00655e40, after StaticShape's body: a turret on a vehicle sends its
+/// capacitor's share; the controller's own copy stops there once it has its
+/// first body, its aim going in packet data; everyone else gets the aim
+/// whenever it moved, which an open turret does every tick (0x00655598).
+void Turret::getT2Body(T2Layout::Body *body, bool isInitial, U32 mask,
+                       NetConnection *conn) const
+{
+   Parent::getT2Body(body, isInitial, mask, conn);
+
+   if(mMount.object)
+   {
+      body->turretMounted = true;
+      body->turretCapacitor = mDataBlock && mDataBlock->maxCapacitorEnergy > 0.0f
+         ? mClampF(mCapacitor / mDataBlock->maxCapacitorEnergy, 0.0f, 1.0f)
+         : 0.0f;
+   }
+
+   const bool controller = conn && getControllingClient() == conn;
+   if(controller && !isInitial)
+   {
+      body->turretControlled = true;
+      return;
+   }
+
+   if(!isInitial && !(mask & AimMask))
+      return;
+
+   body->hasTurretAim = true;
+   body->turretHeading = mClampF(mHeading / 360.0f, 0.0f, 1.0f);
+   if(mDataBlock && mDataBlock->thetaMax != mDataBlock->thetaMin)
+      body->turretPitch = mClampF((mPitch - mDataBlock->thetaMin) /
+                                  (mDataBlock->thetaMax - mDataBlock->thetaMin),
+                                  0.0f, 1.0f);
+   body->turretActivation = mClampF(mActivation, 0.0f, 1.0f);
 }
 
 /// 0x00655ce0, after ShapeBase's energy.

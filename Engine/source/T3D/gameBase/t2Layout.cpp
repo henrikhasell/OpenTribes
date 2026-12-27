@@ -2927,6 +2927,12 @@ static bool writeBodyFlag(const T2DataBlockLayout *layout, S32 at, bool *set)
       case T2FieldBeamFollow:         *set = sWriteBody.beamFollow;       return true;
       // The team a field lets through is named only on a body that has one.
       case T2FieldTargetHere:         *set = sWriteBody.hasTarget;        return true;
+      // HH: Added for Tribes 2 compatibility. A turret's aim block, after
+      // whether it rides a vehicle and whether this is its controller's copy
+      // (Turret::packUpdate, 0x00655e5e).
+      case T2FieldTurretMounted:      *set = sWriteBody.turretMounted;    return true;
+      case T2FieldTurretControlled:   *set = sWriteBody.turretControlled; return true;
+      case T2FieldTurretAim:          *set = sWriteBody.hasTurretAim;     return true;
       // A StaticShape's power is a bare flag, so every body carries it.
       case T2FieldPowered:
          *set = sWriteBody.hasPowered && sWriteBody.powered;
@@ -3152,6 +3158,15 @@ static bool writeBodyWord(const T2DataBlockLayout *layout, S32 at, U32 *word)
       case T2FieldHeadYaw:
          *word = t2SignedFloatWord(sWriteBody.head.y, n.bits);     return true;
       case T2FieldYaw:         *word = writeYawWord(n.bits);        return true;
+      // HH: Added for Tribes 2 compatibility. A turret's aim as shares.
+      case T2FieldTurretHeading:
+         *word = t2FloatWord(sWriteBody.turretHeading, n.bits);    return true;
+      case T2FieldTurretPitch:
+         *word = t2FloatWord(sWriteBody.turretPitch, n.bits);      return true;
+      case T2FieldTurretActivation:
+         *word = t2FloatWord(sWriteBody.turretActivation, n.bits); return true;
+      case T2FieldTurretCapacitor:
+         *word = t2FloatWord(sWriteBody.turretCapacitor, n.bits);  return true;
       // An item's heading, a raw float the reader takes back as its yaw.
       case T2FieldZAngle:
          if(!sWriteBody.hasYaw)
@@ -5717,6 +5732,9 @@ void clearBody(Body *body)
    body->turretHeading = 0.0f;
    body->turretPitch = 0.0f;
    body->turretActivation = 0.0f;
+   body->turretMounted = false;
+   body->turretCapacitor = 0.0f;
+   body->turretControlled = false;
    body->beamInitial = false;
    body->beamHit = false;
    body->beamWet = false;
