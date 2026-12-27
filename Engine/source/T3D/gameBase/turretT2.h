@@ -149,6 +149,7 @@ class Turret : public StaticShape
    void replaceBarrel();
 
 public:
+   void getMuzzleVector(U32 imageSlot, VectorF *vec);
    Turret();
 
    static void initPersistFields();
