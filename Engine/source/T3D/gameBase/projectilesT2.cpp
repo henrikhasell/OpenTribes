@@ -2677,8 +2677,19 @@ public:
    void onT2BodyRead(const T2Layout::Body &body);
    void getT2Body(T2Layout::Body *body, bool isInitial, U32 mask,
                   NetConnection *conn) const;
+   void processTick(const Move *move);
    void advanceTime(F32 dt);
    void prepRenderImage(SceneRenderState *state);
+
+   /// Where a targeting beam is on something, as the scripts' getTargetPoint
+   /// has it; false while it reaches nothing.
+   bool getTargetPoint(Point3F *point) const
+   {
+      if(!mHit)
+         return false;
+      *point = mEnd;
+      return true;
+   }
 
    DECLARE_CONOBJECT(BeamProjectileT2);
 };
@@ -2916,6 +2927,38 @@ void BeamProjectileT2::getT2Body(T2Layout::Body *body, bool isInitial, U32 mask,
       body->hasSourceObject = true;
       body->sourceObject = U32(ghost);
       body->sourceSlot = U32(mLaunchSlot);
+   }
+}
+
+void BeamProjectileT2::processTick(const Move *move)
+{
+   Parent::processTick(move);
+
+   // A targeting beam's end follows where its source aims on the server
+   // too (0x006493d0), so getTargetPoint gives what it is on when it is let
+   // go: the bomber's beacon goes there (BomberTargetingImage::deconstruct).
+   if(!isServerObject() || mFades || !mData)
+      return;
+
+   ShapeBase *src = NULL;
+   if(!mLaunchSource || !Sim::findObject(SimObjectId(mLaunchSource), src))
+      return;
+
+   VectorF aim;
+   src->getMuzzlePoint(mLaunchSlot, &mStart);
+   src->getMuzzleVector(mLaunchSlot, &aim);
+   mEnd = mStart + aim * mData->range;
+
+   RayInfo info;
+   src->disableCollision();
+   mHit = getContainer()->castRay(mStart, mEnd,
+                                  sProjectileCollisionMask | WaterObjectType,
+                                  &info);
+   src->enableCollision();
+   if(mHit)
+   {
+      mEnd = info.point;
+      mWet = info.object && (info.object->getTypeMask() & WaterObjectType);
    }
 }
 
@@ -3186,6 +3229,20 @@ void BeamProjectileT2::renderBeam(ObjectRenderInst *, SceneRenderState *state,
 // beam's 0.15 seconds.
 IMPLEMENT_BEAM_T2( SniperProjectile, true,  0.32f );
 IMPLEMENT_BEAM_T2( TargetProjectile, false, 0.15f );
+
+DefineEngineMethod( TargetProjectile, getTargetPoint, const char *, (),,
+   "@brief Where the beam is on something, and 0, or \"0 0 0 -1\" while it "
+   "reaches nothing.\n\n@internal" )
+{
+   // 0x00647990.
+   Point3F point;
+   if(!object->getTargetPoint(&point))
+      return "0 0 0 -1";
+
+   char *ret = Con::getReturnBuffer(256);
+   dSprintf(ret, 256, "%f %f %f %d", point.x, point.y, point.z, 0);
+   return ret;
+}
 
 //----------------------------------------------------------------------------
 
