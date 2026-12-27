@@ -1500,6 +1500,7 @@ public:
 
    /// Returns the percentage of energy, 0.0 - 1.0
    F32  getEnergyValue();
+   F32  getT2EnergyLevel() const;   ///< HH: retail getEnergyLevel (0x5ea1f0)
 
    /// Returns the recharge rate
    F32  getRechargeRate() { return mRechargeRate; }

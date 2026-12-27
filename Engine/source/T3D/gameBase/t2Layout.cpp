@@ -1907,7 +1907,8 @@ static bool isBodyMask(const T2DataBlockLayout *layout, S32 at)
       return part == T2ThreadMask;
    if(soundAt(layout, at, &slot, &part))
       return part == T2SoundChanged;
-   if(shapeAt(layout, at, &part) && part == T2MountChanged)
+   if(shapeAt(layout, at, &part) &&
+      (part == T2MountChanged || part == T2InvincibleHere))
       return true;
    // The damage block's gate is the level, which a body carries when it has
    // any damage to send. The state and direction behind it are not gates.
@@ -2806,6 +2807,8 @@ static bool writeBodyFlag(const T2DataBlockLayout *layout, S32 at, bool *set)
       switch(part)
       {
          case T2MountChanged:   *set = sWriteBody.hasMount;           return true;
+         // HH: Added for Tribes 2 compatibility.
+         case T2InvincibleHere: *set = sWriteBody.hasInvincible;      return true;
          case T2Mounted:
             *set = sWriteBody.hasMount && sWriteBody.mountGhost >= 0;
                                                                       return true;
@@ -3044,6 +3047,14 @@ static bool writeBodyWord(const T2DataBlockLayout *layout, S32 at, U32 *word)
       switch(part)
       {
          case T2MountGhost:     *word = U32(sWriteBody.mountGhost); return true;
+         // HH: Added for Tribes 2 compatibility. Raw floats, as retail
+         // writes them (0x5ef01b).
+         case T2InvincibleTime:
+            dMemcpy(word, &sWriteBody.invincibleTime, sizeof(F32));
+            return true;
+         case T2InvincibleSpeed:
+            dMemcpy(word, &sWriteBody.invincibleSpeed, sizeof(F32));
+            return true;
          case T2MountNode:      *word = sWriteBody.mountNode;       return true;
          case T2TargetId:
             if(!sWriteBody.hasTarget)
@@ -3110,9 +3121,16 @@ static bool writeBodyWord(const T2DataBlockLayout *layout, S32 at, U32 *word)
 
             F32 phi, theta;
             vectorAngles(sWriteBody.damageDir, &phi, &theta);
-            *word = damagePart == T2DamageDirPhi
-               ? t2SignedFloatWord(phi / M_PI_F, n.bits)
-               : t2SignedFloatWord(theta / M_HALFPI_F, n.bits);
+            // HH: Modified for Tribes 2 compatibility. A whole normal is a
+            // 9-bit phi above an 8-bit theta (writeNormalVector), as the
+            // shield's is; one 17-bit float sent (0,0,1) as phi pi.
+            if(n.bits == 17)
+               *word = t2SignedFloatWord(phi / M_PI_F, 9) |
+                       (t2SignedFloatWord(theta / M_HALFPI_F, 8) << 9);
+            else
+               *word = damagePart == T2DamageDirPhi
+                  ? t2SignedFloatWord(phi / M_PI_F, n.bits)
+                  : t2SignedFloatWord(theta / M_HALFPI_F, n.bits);
             return true;
          }
          default:                                                    break;
