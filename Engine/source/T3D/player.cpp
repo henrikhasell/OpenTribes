@@ -5066,10 +5066,12 @@ F32 Player::_doCollisionImpact( const Collision *collision, bool fallingCollisio
 
 void Player::_handleCollision( const Collision &collision )
 {
-   // Track collisions, the one stood on among them: Tribes 2 boards a
-   // player who lands on a vehicle (Armor::onCollision finds the seat).
+   // Track collisions with shapes, the one stood on among them (0x005d88d1):
+   // Tribes 2 boards a player who lands on a vehicle (Armor::onCollision
+   // finds the seat).
    if (  !isGhost() && 
-         collision.object )
+         collision.object &&
+         ( collision.object->getTypeMask() & ShapeBaseObjectType ) )
       queueCollision( collision.object, mVelocity - collision.object->getVelocity() );
 }
 
@@ -5168,7 +5170,16 @@ bool Player::updatePos(const F32 travelTime)
    else
    {
       if ( mVelocity.isZero() )
+      {
          newPos = delta.posVec;
+
+         // Retail's player at rest still presses into what it stands on
+         // every tick and reports it, so one who gets out of a tank and
+         // stays on top is seated again once he may mount.
+         SceneObject *under = mContactInfo.contactObject;
+         if ( !isGhost() && under && ( under->getTypeMask() & ShapeBaseObjectType ) )
+            queueCollision( under, -under->getVelocity() );
+      }
       else
          newPos = _move( travelTime, &col );
    
