@@ -45,10 +45,12 @@
 
 //----------------------------------------------------------------------------
 
+// HH: Modified for Tribes 2 compatibility.
+// Retail's mask (0x7a5b48) adds the force fields to Torque's.
 const static U32 sCollisionMoveMask = ( TerrainObjectType        | InteriorObjectType   |
                                         WaterObjectType          | PlayerObjectType     |
                                         StaticShapeObjectType    | VehicleObjectType    |
-                                        VehicleBlockerObjectType );
+                                        VehicleBlockerObjectType | ForceFieldObjectType );
 static U32 sServerCollisionMask = sCollisionMoveMask; // ItemObjectType
 static U32 sClientCollisionMask = sCollisionMoveMask;
 
