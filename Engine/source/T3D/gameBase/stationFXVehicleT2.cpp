@@ -96,6 +96,43 @@ bool StationFXVehicleData::preload(bool server, String &errorStr)
    return true;
 }
 
+// HH: Added for Tribes 2 compatibility. unpackData the other way round, as
+// retail's packData (0x0069d37e) writes it: the glow, the arm lights, the
+// lifetime, the arc and sphere settings, then the glow node, each pair of
+// arm nodes and the two textures. OpenTribes sent the body as zeros.
+void StationFXVehicleData::publishT2Data()
+{
+   Parent::publishT2Data();
+
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbStationGlowTopHeight, glowTopHeight);
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbStationGlowBottomHeight, glowBottomHeight);
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbStationGlowTopRadius, glowTopRadius);
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbStationGlowBottomRadius, glowBottomRadius);
+   T2Layout::publishDataBlockWord(T2Layout::T2DbStationNumGlowSegments, U32(numGlowSegments));
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbStationGlowFadeTime, glowFadeTime);
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbStationArmLightDelay, armLightDelay);
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbStationArmLightLifetime, armLightLifetime);
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbStationArmLightFadeTime, armLightFadeTime);
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbStationLifetime, lifetime);
+   T2Layout::publishDataBlockWord(T2Layout::T2DbStationNumArcSegments, U32(numArcSegments));
+   T2Layout::publishDataBlockWord(T2Layout::T2DbStationSphereColor, T2Layout::t2ColorWord(sphereColor));
+   T2Layout::publishDataBlockWord(T2Layout::T2DbStationSpherePhiSegments, U32(spherePhiSegments));
+   T2Layout::publishDataBlockWord(T2Layout::T2DbStationSphereThetaSegments, U32(sphereThetaSegments));
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbStationSphereRadius, sphereRadius);
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbStationSphereScaleX, sphereScale.x);
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbStationSphereScaleY, sphereScale.y);
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbStationSphereScaleZ, sphereScale.z);
+
+   T2Layout::publishBodyString(glowNodeName ? glowNodeName : "");
+   for(U32 i = 0; i < NumArmNodes; i++)
+   {
+      T2Layout::publishBodyString(leftNodeName[i] ? leftNodeName[i] : "");
+      T2Layout::publishBodyString(rightNodeName[i] ? rightNodeName[i] : "");
+   }
+   for(U32 i = 0; i < NumTextures; i++)
+      T2Layout::publishBodyString(textureName[i] ? textureName[i] : "");
+}
+
 static ColorF colorOfWord(U32 word)
 {
    return ColorF(F32(word & 0xff) / 255.0f,

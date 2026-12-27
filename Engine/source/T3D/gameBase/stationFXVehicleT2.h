@@ -54,6 +54,7 @@ public:
    static void initPersistFields();
    bool preload(bool server, String &errorStr);
    bool unpackData(BitStream *stream, U32 classId);
+   void publishT2Data() override;   ///< HH: packData, 0x0069d37e
 
    DECLARE_CONOBJECT(StationFXVehicleData);
 };

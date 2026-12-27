@@ -212,7 +212,8 @@ ShapeBaseData::ShapeBaseData()
    cmdIcon( NULL ),
    cmdIconID( -1 ),
    sensorRadius( 0 ),
-   sensorColor( 255, 255, 255, 255 ),
+   // HH: Modified for Tribes 2 compatibility. Retail's constructor (0x005e3e2a).
+   sensorColor( 255, 0, 0, 200 ),
    canControl( false ),
    canObserve( false ),
    firstPersonOnly( false ),
