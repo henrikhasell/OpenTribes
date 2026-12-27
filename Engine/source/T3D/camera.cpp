@@ -34,6 +34,7 @@
 #include "console/engineAPI.h"
 #include "math/mathUtils.h"
 #include "math/mTransform.h"
+#include "T3D/gameBase/t2Layout.h"
 
 #define MaxPitch 1.5706f
 #define CameraRadius 0.05f;
@@ -1768,4 +1769,31 @@ DefineEngineMethod( Camera, lookAt, void, (Point3F point), ,
                    "@param point The position to point the camera at.")
 {
    object->lookAt(point);
+}
+
+
+// HH: Added for Tribes 2 compatibility. Camera::packUpdate (0x005cc7e6) sends
+// a flag that is set for the connection controlling the camera on any body but
+// its first, and ends the body there. Otherwise MoveMask's flag carries the
+// position and rotation as raw floats: x, y, then x again where z belongs (a
+// slip in retail's own writer, which a retail client reads back as its z),
+// then the rotation's x and z.
+void Camera::getT2Body(T2Layout::Body *body, bool isInitial, U32 mask,
+                       NetConnection *conn) const
+{
+   Parent::getT2Body(body, isInitial, mask, conn);
+
+   body->controlledHere = conn && !isInitial &&
+                          getControllingClient() == conn;
+   if (body->controlledHere || !(isInitial || (mask & MoveMask)))
+      return;
+
+   const Point3F pos = getTransform().getPosition();
+   const F32 values[5] = { pos.x, pos.y, pos.x, mRot.x, mRot.z };
+   for (U32 i = 0; i < 5; i++)
+   {
+      U32 word;
+      dMemcpy(&word, &values[i], sizeof(word));
+      T2Layout::publishBodyWord(word);
+   }
 }

@@ -91,6 +91,8 @@ namespace T2Layout
       U32     vehicleObject;
       bool    hasStationObject;     ///< a station effect named its station
       U32     stationObject;        ///< the station's ghost index
+      bool    hasEmitterBlock;      ///< a particle emission dummy named its
+      U32     emitterBlockId;       ///< emitter, less DataBlockObjectIdFirst
 
       /// What a seeking missile's body says about what it is chasing and how
       /// fast it was already going when it left the muzzle.
@@ -105,6 +107,8 @@ namespace T2Layout
       Point3F seekPoint;
       bool    seekCoasting;         ///< its motor has not lit yet
 
+      bool    targetChanged;        ///< the body carries the target's
+                                    ///< block, which may say it has none
       bool    hasTarget;            ///< the body changed the target
       S32     target;               ///< the target manager's id, or -1
       bool    quickSplash;
@@ -364,6 +368,7 @@ namespace T2Layout
       T2DbProjectileStringLast = T2DbProjectileString + 11,
       T2DbBeamHeadMultiplier,
       T2DbShockLanceEmitter,
+      T2DbShockLanceShockwave,
       T2DbElfEmitter,
       T2DbBeamHitColor,
       T2DbBeamHitScale,
@@ -434,6 +439,8 @@ namespace T2Layout
       T2DbExplosionDebrisVelocity,
       T2DbExplosionDebrisVelocityVariance,
       T2DbExplosionShakeCamera,
+      T2DbExplosionShockwaveOnTerrain,
+      T2DbExplosionShockwave,
       T2DbExplosionShakeFreqX,
       T2DbExplosionShakeFreqY,
       T2DbExplosionShakeFreqZ,
@@ -894,7 +901,11 @@ namespace T2Layout
       T2DbSplashWord,
       T2DbSplashRingColor,
       T2DbSplashRingTime,
-      T2DbSplashRingEmitter,
+      // HH: Modified for Tribes 2 compatibility. One field apiece: each id
+      // sits behind a flag of its own, which a shared list cannot plan.
+      T2DbSplashEmitter0,
+      T2DbSplashEmitter1,
+      T2DbSplashEmitter2,
 
       // PrecipitationData, settled against demo000's rain, snow and sand.
       T2DbPrecipSound,

@@ -80,6 +80,9 @@ class ExplosionData : public GameBaseData {
    ShockwaveData *         shockwave;
    S32                     shockwaveID;
    bool                    shockwaveOnTerrain;
+   // HH: Added for Tribes 2 compatibility. The shockwave a script names,
+   // which a server sends as an id.
+   StringTableEntry        shockwaveName;
 
    DebrisData *   debrisList[EC_NUM_DEBRIS_TYPES];
    S32            debrisIDList[EC_NUM_DEBRIS_TYPES];

@@ -4670,11 +4670,14 @@ public:
    String textureName[4];
    GFXTexHandle texture[4];
 
-      /// The emitter it sparks with, which is the one datablock of its own
-      /// its body carries. The shockwave its scripts also name is not on the
-      /// wire at all.
+      /// The emitter it sparks with.
    ParticleEmitterData *emitter;
    U32                  emitterId;
+
+      /// HH: Modified for Tribes 2 compatibility. The shockwave its scripts
+      /// name, which a retail server's body carries too (node 47, behind the
+      /// flag at node 31): BasicShocker's ShocklanceHit.
+   StringTableEntry     shockwaveName;
 
    ShockLanceProjectileDataT2();
    bool unpackData(BitStream *stream, U32 classId);
@@ -4704,7 +4707,8 @@ ShockLanceProjectileDataT2::ShockLanceProjectileDataT2()
      lightningAmp(0.25f),
      lightningWidth(0.05f),
      emitter(NULL),
-     emitterId(0)
+     emitterId(0),
+     shockwaveName(StringTable->EmptyString())
 {
    // What a lance a retail server has just made holds, before a script has
    // said otherwise; its textures start empty.
@@ -4755,6 +4759,9 @@ void ShockLanceProjectileDataT2::initPersistFields()
    addField("emitter",     TYPEID< ParticleEmitterData >(),
       Offset(emitter, ShockLanceProjectileDataT2), 1,
       "The sparks it throws where it lands.");
+   addField("shockwave",   TypeString,
+      Offset(shockwaveName, ShockLanceProjectileDataT2),
+      "The shockwave it sets off where it lands.");
 }
 
 void ShockLanceProjectileDataT2::publishT2Data()
@@ -4782,6 +4789,12 @@ void ShockLanceProjectileDataT2::publishT2Data()
                           : emitterId;
    if(id)
       T2Layout::publishDataBlockWord(T2Layout::T2DbShockLanceEmitter, id);
+
+   SimDataBlock *shockwave = shockwaveName && shockwaveName[0]
+      ? dynamic_cast<SimDataBlock *>(Sim::findObject(shockwaveName)) : NULL;
+   if(shockwave)
+      T2Layout::publishDataBlockWord(T2Layout::T2DbShockLanceShockwave,
+                                     shockwave->getId() - DataBlockObjectIdFirst);
 }
 
 void ShockLanceProjectileDataT2::publishT2Strings()
@@ -5340,7 +5353,7 @@ SeekerProjectileDataT2::SeekerProjectileDataT2()
      maxVelocity(65.0f),
      acceleration(10.0f),
      flechetteDelayMS(500),
-     exhaustTimeMS(0),
+     exhaustTimeMS(1000),
      exhaustNodeName(StringTable->EmptyString()),
      casingShapeName(StringTable->EmptyString()),
      puffEmitterId(0),

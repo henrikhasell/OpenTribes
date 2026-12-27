@@ -518,7 +518,12 @@ void SceneManager::scopeScene( CameraScopeQuery* query, NetConnection* netConnec
 
    // Scope all objects in the query area.
 
-   Box3F area( query->visibleDistance );
+   // HH: Modified for Tribes 2 compatibility. Box3F( F32 ) takes the length of
+   // a side, so the box only reached half the visible distance and anything
+   // further away along an axis was never tested: a retail client joining
+   // Firestorm got one base where a retail server scopes both. The box now
+   // reaches the whole distance, which the callback then tests as a sphere.
+   Box3F area( 2.0f * query->visibleDistance );
    area.setCenter( query->pos );
 
    getContainer()->findObjects( area, 0xFFFFFFFF, _scopeCallback, &info );

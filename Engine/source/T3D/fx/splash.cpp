@@ -194,11 +194,19 @@ bool SplashData::unpackData(BitStream *stream, U32 classId)
    for( U32 i = 0; i < NUM_TIME_KEYS && i < timeOf.size(); i++ )
       dMemcpy( &times[i], &timeOf[i], sizeof( F32 ) );
 
-   const Vector<U32> &emitters = T2Layout::lastDataBlockValues(T2Layout::T2DbSplashRingEmitter);
-   for( U32 i = 0; i < NUM_EMITTERS && i < emitters.size(); i++ )
-      emitterIDList[i] = S32( emitters[i] );
-
+   // HH: Modified for Tribes 2 compatibility. One field per emitter, read as
+   // the shared list was.
+   static const U32 sEmitters[NUM_EMITTERS] =
+   {
+      T2Layout::T2DbSplashEmitter0, T2Layout::T2DbSplashEmitter1,
+      T2Layout::T2DbSplashEmitter2,
+   };
    U32 word;
+   U32 next = 0;
+   for( U32 i = 0; i < NUM_EMITTERS; i++ )
+      if( T2Layout::lastDataBlockWord(sEmitters[i], &word) )
+         emitterIDList[next++] = S32( word );
+
    if( T2Layout::lastDataBlockWord(T2Layout::T2DbExplosion, &word) )
       explosionId = S32( word );
 
@@ -208,6 +216,81 @@ bool SplashData::unpackData(BitStream *stream, U32 classId)
          textureName[i] = StringTable->insert( String("textures/") + strings[i] );
 
    return true;
+}
+
+// HH: Added for Tribes 2 compatibility. unpackData the other way round: the
+// eighteen words, then the explosion and the emitters behind a flag apiece,
+// the ring's four colours and times, and the two textures without their
+// textures/ folder. A server that published nothing sent every splash as
+// zeros, so a retail client drew no splash and gave off none of its
+// particles.
+void SplashData::publishT2Data()
+{
+   Parent::publishT2Data();
+
+   const F32 floats[] =
+   {
+      scale.x, scale.y, scale.z,
+   };
+   for( U32 i = 0; i < 3; i++ )
+   {
+      U32 word;
+      dMemcpy( &word, &floats[i], sizeof( word ) );
+      T2Layout::publishDataBlockWord( T2Layout::T2DbSplashWord, word );
+   }
+   T2Layout::publishDataBlockWord( T2Layout::T2DbSplashWord, U32( delayMS ) );
+   T2Layout::publishDataBlockWord( T2Layout::T2DbSplashWord, U32( delayVariance ) );
+   T2Layout::publishDataBlockWord( T2Layout::T2DbSplashWord, U32( lifetimeMS ) );
+   T2Layout::publishDataBlockWord( T2Layout::T2DbSplashWord, U32( lifetimeVariance ) );
+
+   const F32 rest[] =
+   {
+      width, 0.0f, velocity, height, acceleration, texWrap, texFactor,
+      ejectionFreq, ejectionAngle, ringLifetime, startRadius,
+   };
+   for( U32 i = 0; i < sizeof( rest ) / sizeof( rest[0] ); i++ )
+   {
+      U32 word;
+      dMemcpy( &word, &rest[i], sizeof( word ) );
+      // The second of them is the segment count, a whole number.
+      if( i == 1 )
+         word = U32( numSegments );
+      T2Layout::publishDataBlockWord( T2Layout::T2DbSplashWord, word );
+   }
+
+   if( explosion || explosionId > 0 )
+      T2Layout::publishDataBlockWord( T2Layout::T2DbExplosion,
+         ( explosion ? explosion->getId() : U32( explosionId ) ) - DataBlockObjectIdFirst );
+
+   static const U32 sEmitters[NUM_EMITTERS] =
+   {
+      T2Layout::T2DbSplashEmitter0, T2Layout::T2DbSplashEmitter1,
+      T2Layout::T2DbSplashEmitter2,
+   };
+   for( U32 i = 0; i < NUM_EMITTERS; i++ )
+      if( emitterList[i] || emitterIDList[i] > 0 )
+         T2Layout::publishDataBlockWord( sEmitters[i],
+            ( emitterList[i] ? emitterList[i]->getId() : U32( emitterIDList[i] ) )
+               - DataBlockObjectIdFirst );
+
+   // Each colour as four rounded bytes, red first.
+   for( U32 i = 0; i < NUM_TIME_KEYS; i++ )
+      T2Layout::publishDataBlockWord( T2Layout::T2DbSplashRingColor,
+                                      T2Layout::t2ColorWord( colors[i] ) );
+   for( U32 i = 0; i < NUM_TIME_KEYS; i++ )
+   {
+      U32 word;
+      dMemcpy( &word, &times[i], sizeof( word ) );
+      T2Layout::publishDataBlockWord( T2Layout::T2DbSplashRingTime, word );
+   }
+
+   for( U32 i = 0; i < NUM_TEX; i++ )
+   {
+      const char *name = textureName[i] ? textureName[i] : "";
+      if( const char *leaf = dStrstr( name, "textures/" ) )
+         name = leaf + dStrlen( "textures/" );
+      T2Layout::publishBodyString( name );
+   }
 }
 
 //--------------------------------------------------------------------------

@@ -1040,8 +1040,16 @@ static bool matchTarget(const T2DataBlockLayout *layout, S32 top, S16 *parts)
    if(!isBranch(here) || here->a != changed->a)
       return false;
 
+   // HH: Modified for Tribes 2 compatibility. Some recoveries read the id as
+   // a branch on its value, both of whose arms land past the block (a
+   // FireballAtmosphere's, a force field's, a beam's).
    const T2DataNode *id = nodeAt(layout, here->b);
-   if(!isWord(id, 9) || id->a != changed->a)
+   const bool idWord = isWord(id, 9) && id->a == changed->a;
+   const bool idBranch = id && id->op == OpReadBr && id->bits == 9 &&
+                         layout->select && id->a >= 0 &&
+                         layout->select[id->a] == changed->a &&
+                         layout->select[id->a + 1] == changed->a;
+   if(!idWord && !idBranch)
       return false;
 
    parts[T2TargetChanged] = S16(top);
@@ -1095,6 +1103,16 @@ static bool matchShapeTail(const T2DataBlockLayout *layout, S32 top,
    parts[T2MountGhost]      = S16(mounted->b);
    parts[T2MountNode]       = S16(ghost->a);
    return true;
+}
+
+/// Whether the target block starting at a change flag reads its id as a
+/// branch on its value rather than as a plain word.
+static bool targetIdIsBranch(const T2DataBlockLayout *layout, S32 changedAt)
+{
+   const T2DataNode *changed = nodeAt(layout, changedAt);
+   const T2DataNode *here = changed ? nodeAt(layout, changed->b) : NULL;
+   const T2DataNode *id = here ? nodeAt(layout, here->b) : NULL;
+   return id && id->op == OpReadBr;
 }
 
 static const T2ShapeMap *resolveShape(const T2DataBlockLayout *layout)
@@ -1889,7 +1907,8 @@ static bool isBodyMask(const T2DataBlockLayout *layout, S32 at)
       return part == T2ThreadMask;
    if(soundAt(layout, at, &slot, &part))
       return part == T2SoundChanged;
-   if(shapeAt(layout, at, &part) && part == T2MountChanged)
+   if(shapeAt(layout, at, &part) &&
+      (part == T2MountChanged || part == T2InvincibleHere))
       return true;
    // The damage block's gate is the level, which a body carries when it has
    // any damage to send. The state and direction behind it are not gates.
@@ -2788,10 +2807,16 @@ static bool writeBodyFlag(const T2DataBlockLayout *layout, S32 at, bool *set)
       switch(part)
       {
          case T2MountChanged:   *set = sWriteBody.hasMount;           return true;
+         // HH: Added for Tribes 2 compatibility.
+         case T2InvincibleHere: *set = sWriteBody.hasInvincible;      return true;
          case T2Mounted:
             *set = sWriteBody.hasMount && sWriteBody.mountGhost >= 0;
                                                                       return true;
-         case T2TargetChanged:  *set = sWriteBody.hasTarget;          return true;
+         // HH: Modified for Tribes 2 compatibility. Set on a first body and
+         // after a change, with or without a target behind it.
+         case T2TargetChanged:
+            *set = sWriteBody.targetChanged || sWriteBody.hasTarget;
+                                                                      return true;
          // The here flag names the id that follows it, and goes out with it.
          case T2TargetHere:     *set = sWriteBody.hasTarget;          return true;
          default:                                                     return false;
@@ -3022,6 +3047,14 @@ static bool writeBodyWord(const T2DataBlockLayout *layout, S32 at, U32 *word)
       switch(part)
       {
          case T2MountGhost:     *word = U32(sWriteBody.mountGhost); return true;
+         // HH: Added for Tribes 2 compatibility. Raw floats, as retail
+         // writes them (0x5ef01b).
+         case T2InvincibleTime:
+            dMemcpy(word, &sWriteBody.invincibleTime, sizeof(F32));
+            return true;
+         case T2InvincibleSpeed:
+            dMemcpy(word, &sWriteBody.invincibleSpeed, sizeof(F32));
+            return true;
          case T2MountNode:      *word = sWriteBody.mountNode;       return true;
          case T2TargetId:
             if(!sWriteBody.hasTarget)
@@ -3088,9 +3121,16 @@ static bool writeBodyWord(const T2DataBlockLayout *layout, S32 at, U32 *word)
 
             F32 phi, theta;
             vectorAngles(sWriteBody.damageDir, &phi, &theta);
-            *word = damagePart == T2DamageDirPhi
-               ? t2SignedFloatWord(phi / M_PI_F, n.bits)
-               : t2SignedFloatWord(theta / M_HALFPI_F, n.bits);
+            // HH: Modified for Tribes 2 compatibility. A whole normal is a
+            // 9-bit phi above an 8-bit theta (writeNormalVector), as the
+            // shield's is; one 17-bit float sent (0,0,1) as phi pi.
+            if(n.bits == 17)
+               *word = t2SignedFloatWord(phi / M_PI_F, 9) |
+                       (t2SignedFloatWord(theta / M_HALFPI_F, 8) << 9);
+            else
+               *word = damagePart == T2DamageDirPhi
+                  ? t2SignedFloatWord(phi / M_PI_F, n.bits)
+                  : t2SignedFloatWord(theta / M_HALFPI_F, n.bits);
             return true;
          }
          default:                                                    break;
@@ -3160,6 +3200,11 @@ static bool writeBodyWord(const T2DataBlockLayout *layout, S32 at, U32 *word)
       // station effect plays on, which the client resolves to draw its arms.
       case T2FieldStationObject:
          *word = sWriteBody.hasStationObject ? sWriteBody.stationObject : 0;
+         return true;
+      // HH: Added for Tribes 2 compatibility. The emitter a particle emission
+      // dummy gives off, as a datablock id less DataBlockObjectIdFirst.
+      case T2FieldEmitterBlock:
+         *word = sWriteBody.hasEmitterBlock ? sWriteBody.emitterBlockId : 0;
          return true;
       // HH: Added for Tribes 2 compatibility. The ghost index of the object a
       // missile chases, and its point as three raw float words, x then y then z,
@@ -3360,6 +3405,12 @@ static bool ghostFlagAt(S32 at, bool *set)
             // station, which is the word the flag leads to.
             case T2FieldStationObject:
                *set = sWriteBody.hasStationObject;
+               return true;
+            // HH: Added for Tribes 2 compatibility. A particle emission
+            // dummy's emitter sits behind a flag of its own, set when the
+            // body names one.
+            case T2FieldEmitterBlock:
+               *set = sWriteBody.hasEmitterBlock;
                return true;
             // HH: Added for Tribes 2 compatibility. A waypoint's name, team
             // and hidden flag each sit behind a flag of their own, set when
@@ -3645,7 +3696,10 @@ static bool runGraph(BitStream *stream, const T2DataBlockLayout *layout,
                      // A change with nothing behind it is a target or a mount
                      // taken away.
                      case T2TargetChanged:
-                        if(set)
+                        // HH: A block whose id the recovery reads as a branch
+                        // is labelled for the writer only; its reader keeps
+                        // the target rows it had.
+                        if(set && !targetIdIsBranch(layout, at))
                         {
                            sBody.hasTarget = true;
                            sBody.target = -1;
@@ -5594,6 +5648,9 @@ void clearBody(Body *body)
    body->sourceSlot = 0;
    body->hasVehicleObject = false;
    body->hasStationObject = false;
+   body->hasEmitterBlock = false;
+   body->emitterBlockId = 0;
+   body->targetChanged = false;
    body->hasTarget = false;
    body->target = -1;
    body->quickSplash = false;

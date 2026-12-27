@@ -138,6 +138,8 @@ namespace T2Protocol
       T2FieldBodyWordsHere,         ///< a flag over a run of words the class
                                     ///< publishes in order: set when it has
                                     ///< published words still to go
+      T2FieldEmitterBlock,          ///< the datablock id of the emitter a
+                                    ///< ParticleEmissionDummy gives off
    };
 
    inline U32 t2FieldWords(U32 field)
@@ -247,6 +249,9 @@ namespace T2Protocol
 
       { "ParticleEmissionDummy",  2, OpRaw, 32, T2FieldTransform },
       { "ParticleEmissionDummy", 18, OpRaw, 32, T2FieldScale     },
+   // HH: Added for Tribes 2 compatibility. After the scale, a flag and the
+   // emitter's datablock id, which a retail server sends on the first body.
+      { "ParticleEmissionDummy", 23, OpDataBlockId, 11, T2FieldEmitterBlock },
 
    // PhysicalZone::unpackUpdate (0x0068b290): under the initial mask the
    // transform, the scale, the polyhedron's three runs, the two mods and the
@@ -432,6 +437,12 @@ namespace T2Protocol
    // it: dropRadius, dropsPerMinute, maxDropAngle, minDropAngle,
    // startVelocity, dropHeight and dropDir.
       { "FireballAtmosphere", 2, OpFlag,   1, T2FieldBodyWordsHere },
+
+   // HH: Added for Tribes 2 compatibility. Camera::packUpdate (0x005cc7e6):
+   // a flag set for the controlling connection after its first body, which
+   // ends the body, then MoveMask's flag over five raw floats.
+      { "Camera", 7, OpFlag,   1, T2FieldControlledHere },
+      { "Camera", 6, OpFlag,   1, T2FieldBodyWordsHere  },
 
    // RepairProjectile's eleven nodes: GameBase's datablock at 10, its target
    // at 9, then RepairProjectile::packUpdate's (0x006453f0): a flag for the

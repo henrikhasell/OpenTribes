@@ -177,12 +177,6 @@ static const StubT2::Field sT2JetEffectDataFields[] =
 };
 
 IMPLEMENT_DATABLOCK_T2_WRITES( JetEffectData );
-static const StubT2::Field sT2ParticleEmissionDummyDataFields[] =
-{
-   { "timeMultiple", T2Layout::T2DbEmissionDummyTimeMultiple, StubT2::Whole, NULL },
-};
-
-IMPLEMENT_DATABLOCK_T2_WRITES( ParticleEmissionDummyData );
 // A light names its nodes one way or the other by its type, and a script sets
 // only the set it means, so both namings are listed against the same slots.
 static const StubT2::Field sT2RunningLightDataFields[] =
@@ -215,14 +209,14 @@ static const StubT2::Field sT2ShockwaveDataFields[] =
    { "numVertSegments",T2Layout::T2DbShockwaveVertSegments, StubT2::Word,     NULL },
    { "velocity",       T2Layout::T2DbShockwaveVelocity,     StubT2::Whole,    NULL },
    { "height",         T2Layout::T2DbShockwaveHeight,       StubT2::Whole,    NULL },
-   { "verticalCurve",  T2Layout::T2DbShockwaveVerticalCurve,StubT2::Whole,    NULL },
+   { "verticalCurve",  T2Layout::T2DbShockwaveVerticalCurve,StubT2::Whole,    "1.0" },
    { "acceleration",   T2Layout::T2DbShockwaveAcceleration, StubT2::Whole,    NULL },
    { "texWrap",        T2Layout::T2DbShockwaveTexWrap,      StubT2::Whole,    NULL },
-   { "is2D",           T2Layout::T2DbShockwaveIs2D,         StubT2::Word,     "0"  },
-   { "orientToNormal", T2Layout::T2DbShockwaveOrientToNormal, StubT2::Word,   "0"  },
-   { "mapToTerrain",   T2Layout::T2DbShockwaveMapToTerrain, StubT2::Word,     "0"  },
-   { "renderBottom",   T2Layout::T2DbShockwaveRenderBottom, StubT2::Word,     "0"  },
-   { "renderSquare",   T2Layout::T2DbShockwaveRenderSquare, StubT2::Word,     "0"  },
+   { "is2D",           T2Layout::T2DbShockwaveIs2D,         StubT2::Flag,     "0"  },
+   { "orientToNormal", T2Layout::T2DbShockwaveOrientToNormal, StubT2::Flag,   "0"  },
+   { "mapToTerrain",   T2Layout::T2DbShockwaveMapToTerrain, StubT2::Flag,     "1"  },
+   { "renderBottom",   T2Layout::T2DbShockwaveRenderBottom, StubT2::Flag,     "0"  },
+   { "renderSquare",   T2Layout::T2DbShockwaveRenderSquare, StubT2::Flag,     "0"  },
    { "colors0",        T2Layout::T2DbShockwaveColor + 0,    StubT2::Colour,   NULL },
    { "colors1",        T2Layout::T2DbShockwaveColor + 1,    StubT2::Colour,   NULL },
    { "colors2",        T2Layout::T2DbShockwaveColor + 2,    StubT2::Colour,   NULL },

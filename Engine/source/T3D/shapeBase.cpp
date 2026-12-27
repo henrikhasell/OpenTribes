@@ -1910,6 +1910,24 @@ F32 ShapeBase::getEnergyLevel()
    return mEnergy; 
 }
 
+// HH: Added for Tribes 2 compatibility. Retail's getEnergyLevel (0x5ea1f0):
+// the share of maxEnergy left, unclamped, or the mount's share for a shape
+// that inherits its mount's energy, and nothing for one with no mount.
+F32 ShapeBase::getT2EnergyLevel() const
+{
+   if (!mDataBlock)
+      return 0.0f;
+   const ShapeBase *source = this;
+   if (mDataBlock->inheritEnergyFromMount)
+   {
+      source = mShapeBaseMount;
+      if (!source || !source->mDataBlock)
+         return 0.0f;
+   }
+   const F32 maxEnergy = source->mDataBlock->maxEnergy;
+   return maxEnergy > 0.0f ? source->mEnergy / maxEnergy : 0.0f;
+}
+
 F32 ShapeBase::getEnergyValue()
 {
    if ( mDataBlock->inheritEnergyFromMount && mShapeBaseMount )
@@ -2249,24 +2267,24 @@ void ShapeBase::getT2Body(T2Layout::Body *body, bool isInitial, U32 mask,
       body->damageDir = damageDir;
    }
 
-   // The flash goes out once, on the body after the shield turned a hit away.
-   // The energy is the share left, which the ghost reads as its strength.
-   if (mDataBlock && !isInitial && (mask & ShieldMask))
+   // HH: Modified for Tribes 2 compatibility. The shield block goes out on a
+   // first body and on the body after the shield turned a hit away, as
+   // retail's packUpdate writes it (0x5eef77): the last normal, then the
+   // energy as getEnergyLevel (0x5ea1f0) has it, which the ghost reads as the
+   // flash's strength.
+   if (mDataBlock && (isInitial || (mask & ShieldMask)))
    {
-      const F32 maxEnergy = mDataBlock->maxEnergy;
       body->hasShield = true;
       body->shieldNormal = mShieldNormal;
-      body->shieldEnergy = maxEnergy > 0.0f
-                           ? mClampF(mEnergy / maxEnergy, 0.0f, 1.0f) : 0.0f;
+      body->shieldEnergy = getT2EnergyLevel();
    }
 
    // The cloak block, as retail's packUpdate writes it (0x5eeeb2): whether
    // the shape is cloaked, then a fade once its delay is up (its direction
-   // and length), or else whether the shape shows at all. A first body that
-   // would only say "uncloaked and shown" leaves it out, which a ghost reads
-   // the same way.
-   const bool cloakDefault = !mCloaked && !mFading && mFadeVal == 1.0f;
-   if (isInitial ? !cloakDefault : (mask & CloakMask) != 0)
+   // and length), or else whether the shape shows at all.
+   // HH: Modified for Tribes 2 compatibility. Retail's first body always
+   // carries it, even for a shape that is uncloaked and shown.
+   if (isInitial || (mask & CloakMask))
    {
       body->hasCloaked = true;
       body->cloaked = mCloaked;
@@ -2279,11 +2297,26 @@ void ShapeBase::getT2Body(T2Layout::Body *body, bool isInitial, U32 mask,
    }
 
    const U32 imageSlots = getMin((U32)MaxMountedImages, (U32)T2Layout::MaxImages);
+   // The invincibility block, behind the same flag as the cloak and shield
+   // (0x5eeff6): the effect's time and speed as raw floats.
+   if (isInitial || (mask & InvincibleMask))
+   {
+      body->hasInvincible = true;
+      body->invincibleTime = mInvincibleTime;
+      body->invincibleSpeed = mInvincibleSpeed;
+   }
+
    if (isInitial || (mask & ImageMask))
    {
       for (U32 i = 0; i < imageSlots; i++)
       {
          const MountedImage &image = mMountedImageList[i];
+         // HH: Modified for Tribes 2 compatibility. A first body leaves out
+         // an empty slot, as retail's packUpdate clears its mask bit when the
+         // slot has no datablock (0x5eeb46).
+         if (isInitial && !image.dataBlock)
+            continue;
+
          T2Layout::Body::Image &slot = body->images[i];
 
          slot.present = true;
@@ -2339,6 +2372,12 @@ void ShapeBase::getT2Body(T2Layout::Body *body, bool isInitial, U32 mask,
          continue;
 
       const Sound &st = mSoundThread[i];
+      // HH: Modified for Tribes 2 compatibility. A first body leaves out a
+      // slot that is not playing, as a retail server's does: Firestorm's
+      // waypoints and items arrive with no sound block at all.
+      if (isInitial && !st.play)
+         continue;
+
       T2Layout::Body::Sound &slot = body->sounds[i];
       slot.present = true;
       slot.play = st.play;
@@ -2359,12 +2398,15 @@ void ShapeBase::getT2Body(T2Layout::Body *body, bool isInitial, U32 mask,
    if (conn && (isInitial || (mask & MountedMask) ||
                 (mMount.object && conn->getGhostIndex(mMount.object) < 0)))
    {
-      if (!mMount.object)
+      // HH: Modified for Tribes 2 compatibility. A first body says nothing
+      // about a mount the shape does not have, as retail's packUpdate leaves
+      // the flag clear then (0x5ef0a6); only a later body says "got off".
+      if (!mMount.object && !isInitial)
       {
          body->hasMount = true;
          body->mountGhost = -1;
       }
-      else
+      else if (mMount.object)
       {
          const S32 ghost = conn->getGhostIndex(mMount.object);
          if (ghost >= 0)
@@ -3327,7 +3369,11 @@ void ShapeBase::updateThread(Thread& st)
 					mShapeInstance->setPos( st.thread, ( st.timescale > 0.f ) ? 1.0f : 0.0f );
 					mShapeInstance->setTimeScale(st.thread,0);
 					stopThreadSound(st);
-               st.state = Thread::Stop;
+					// HH: Modified for Tribes 2 compatibility. A thread that
+					// ran to its end stays in Play with atEnd set, as a retail
+					// server sends a flag stand's "activate" thread. Torque 3D
+					// moved it to Stop, which sent state 1 and made a later
+					// setThreadDir snap it back to its first frame.
 				}
 				else
 				{

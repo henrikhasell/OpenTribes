@@ -241,6 +241,7 @@ namespace T2Protocol
       { "ExplosionData",  15, OpInt,   14, T2DbExplosionDebrisVelocityVariance },
 
    // Node 21 is shockwaveOnTerrain, which only a shockwave reads.
+      { "ExplosionData",  21, OpFlag,   1, T2DbExplosionShockwaveOnTerrain },
       { "ExplosionData",  22, OpFlag,   1, T2DbExplosionShakeCamera   },
       { "ExplosionData",  23, OpRaw,   32, T2DbExplosionShakeFreqX    },
       { "ExplosionData",  24, OpRaw,   32, T2DbExplosionShakeFreqY    },
@@ -254,6 +255,7 @@ namespace T2Protocol
 
    // Eleven flagged ids follow, read from node 104 down: the shockwave, the
    // debris, the four emitters and the five sub-explosions.
+      { "ExplosionData", 104, OpDataBlockId, 11, T2DbExplosionShockwave },
       { "ExplosionData", 103, OpDataBlockId, 11, T2DbExplosionDebris   },
       { "ExplosionData", 102, OpDataBlockId, 11, T2DbExplosionEmitter0 },
       { "ExplosionData", 101, OpDataBlockId, 11, T2DbExplosionEmitter1 },
@@ -536,6 +538,7 @@ namespace T2Protocol
    // for a datablock that set only `shockwave`, and 495 -- the id of what it
    // was given -- for one that set `emitter`.
       { "ShockLanceProjectileData",  46, OpDataBlockId, 11, T2DbShockLanceEmitter },
+      { "ShockLanceProjectileData",  47, OpDataBlockId, 11, T2DbShockLanceShockwave },
 
    // SeekerProjectileData::packData (0x00637b10) writes its own middle between
    // the two runs matchProjectileData names by their shape: the lifetime, the
@@ -983,9 +986,9 @@ namespace T2Protocol
       { "SplashData", 27, OpRaw,         32, T2DbSplashRingTime    },
       { "SplashData", 28, OpRaw,         32, T2DbSplashRingTime    },
       { "SplashData", 29, OpRaw,         32, T2DbSplashRingTime    },
-      { "SplashData", 35, OpDataBlockId, 11, T2DbSplashRingEmitter },
-      { "SplashData", 34, OpDataBlockId, 11, T2DbSplashRingEmitter },
-      { "SplashData", 33, OpDataBlockId, 11, T2DbSplashRingEmitter },
+      { "SplashData", 35, OpDataBlockId, 11, T2DbSplashEmitter0    },
+      { "SplashData", 34, OpDataBlockId, 11, T2DbSplashEmitter1    },
+      { "SplashData", 33, OpDataBlockId, 11, T2DbSplashEmitter2    },
       { "SplashData", 36, OpDataBlockId, 11, T2DbExplosion         },
 
    // StationFXPersonalData::packData (0x0069bee0) in its order, every field

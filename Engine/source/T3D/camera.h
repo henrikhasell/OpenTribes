@@ -228,6 +228,11 @@ class Camera: public ShapeBase
       virtual void writePacketData( GameConnection* conn, BitStream* stream );
       virtual void readPacketData( GameConnection* conn, BitStream* stream );
 
+      // HH: Added for Tribes 2 compatibility. Camera::packUpdate's tail
+      // (0x005cc7e6) on top of ShapeBase's body.
+      void getT2Body( T2Layout::Body *body, bool isInitial, U32 mask,
+                      NetConnection *conn ) const override;
+
       DECLARE_CONOBJECT( Camera );
       DECLARE_CATEGORY( "Game" );
       DECLARE_DESCRIPTION( "Represents a position, direction and field of view to render a scene from." );

@@ -442,13 +442,19 @@ void GameBase::getT2Body(T2Layout::Body *body, bool isInitial, U32 mask,
       body->dataBlockId = mDataBlock->getId() - DataBlockObjectIdFirst;
    }
 
-   // The target's id goes out on every body that has one. A ghost shows the
+   // The target's block goes out on a first body and after the target
+   // changes, as GameBase::packUpdate (0x5e32d0) sends it: a flag for the
+   // change, then whether there is a target, then its id. A ghost shows the
    // name and health of the target it names, so a station or generator that
    // sends none is never named.
-   if(getTarget() >= 0)
+   if(isInitial || (mask & TargetMask))
    {
-      body->hasTarget = true;
-      body->target = getTarget();
+      body->targetChanged = true;
+      if(getTarget() >= 0)
+      {
+         body->hasTarget = true;
+         body->target = getTarget();
+      }
    }
 
    if(isInitial)

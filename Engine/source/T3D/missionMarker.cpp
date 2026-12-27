@@ -212,8 +212,12 @@ WayPoint::WayPoint()
 
 void WayPoint::setHidden(bool hidden)
 {
-   // Skip ShapeBase::setHidden (only ever added to scene if in the editor)
-   ShapeBase::Parent::setHidden( hidden );
+   // HH: Modified for Tribes 2 compatibility. A hidden waypoint stays a ghost
+   // that is always in scope, and its body says it is hidden, as a retail
+   // server sends Firestorm's three CnH waypoints to a CTF client. Going
+   // through SceneObject::setHidden cleared ScopeAlways, so they were never
+   // sent at all. The marker is only ever in the scene in the editor.
+   SimObject::setHidden( hidden );
    if(isServerObject())
       setMaskBits(UpdateHiddenMask);
 }
