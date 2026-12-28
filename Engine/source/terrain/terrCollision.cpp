@@ -46,82 +46,46 @@ S32 sVertexList[5][5] = {
    { 4, 0,1,2,3 } // Convex square
 };
 
-// Number of edges followed by edge index pairs
+// HH: Modified for Tribes 2 compatibility.
+// Number of edges followed by edge index pairs. Retail's tables
+// (0x793f44, 0x794204): every triangle is closed, and the square has its
+// diagonal, so a vehicle's hull meets each terrain edge it reaches.
 S32 sEdgeList45[16][11] = {
-   { 0 },                  //
    { 0 },
    { 0 },
-   { 1, 0,1 },             // 0-1
    { 0 },
-   { 1, 0,1 },             // 0-2
-   { 1, 0,1 },             // 1-2
-   { 3, 0,1,1,2,2,0 },     // 0-1,1-2,2-0
+   { 1, 0,1 },
    { 0 },
-   { 0,},                  //
+   { 1, 0,1 },
+   { 1, 0,1 },
+   { 3, 0,1,1,2,2,0 },
    { 0 },
-   { 1, 0,1 },             // 0-1,
-   { 0, },                 //
-   { 1, 0,1 },             // 0-2,
-   { 1, 0,1 },             // 1-2
-   { 3, 0,1,1,2,0,2 },
+   { 1, 0,1 },
+   { 0 },
+   { 2, 0,1,0,2 },
+   { 1, 0,1 },
+   { 3, 0,1,1,2,2,0 },
+   { 2, 0,1,1,2 },
+   { 5, 0,1,1,2,2,3,3,0,0,2 },
 };
 
 S32 sEdgeList135[16][11] = {
    { 0 },
    { 0 },
    { 0 },
-   { 1, 0,1 },             // 0-1
+   { 1, 0,1 },
    { 0 },
    { 0 },
-   { 1, 0,1 },             // 1-2
-   { 2, 0,1,1,2 },         // 0-1,1-2
-   { 0 },
-   { 0, },                 //
-   { 1, 0,1 },             // 1-3
-   { 2, 0,1,1,2 },         // 0-1,1-3,
-   { 0 },                  //
-   { 0 },                  //
-   { 2, 0,1,2,0 },         // 1-2,3-1
-   { 3, 0,1,1,2,1,3 },
-};
-
-// On split squares, the FaceA diagnal is also removed
-S32 sEdgeList45A[16][11] = {
-   { 0 },                  //
-   { 0 },
-   { 0 },
-   { 1, 0,1 },             // 0-1
-   { 0 },
-   { 0 },                  //
-   { 1, 0,1 },             // 1-2
-   { 2, 0,1,1,2 },         // 0-1,1-2
-   { 0 },
-   { 0,},                  //
-   { 0 },
-   { 1, 0,1 },             // 0-1
-   { 0, },                 //
-   { 0, 0,1 },             //
-   { 1, 0,1 },             // 1-2
-   { 3, 0,1,1,2 },
-};
-
-S32 sEdgeList135A[16][11] = {
-   { 0 },
-   { 0 },
-   { 0 },
-   { 1, 0,1 },             // 0-1
-   { 0 },
-   { 0 },
-   { 1, 0,1 },             // 1-2
-   { 2, 0,1,1,2 },         // 0-1,1-2
-   { 0 },
-   { 0 },                  //
-   { 0 },                  //
-   { 1, 0,1 },             // 0-1
-   { 0 },                  //
-   { 0 },                  //
-   { 1, 0,1 },             // 1-2
-   { 3, 0,1,1,2 },
+   { 1, 0,1 },
+   { 2, 0,1,1,2 },
+   { 1, 0,1 },
+   { 1, 0,1 },
+   { 1, 0,1 },
+   { 3, 0,1,1,2,2,0 },
+   { 1, 0,1 },
+   { 2, 0,2,1,2 },
+   { 3, 0,1,1,2,2,0 },
+   { 5, 0,1,1,2,2,3,3,0,1,3 },
 };
 
 
@@ -257,9 +221,9 @@ void TerrainConvex::getFeatures(const MatrixF& mat,const VectorF& n, ConvexFeatu
    }
 
    // Emit Edges
-   S32* ep = (square && halfA)?
-      (split45 ? sEdgeList45A[pm]: sEdgeList135A[pm]):
-      (split45 ? sEdgeList45[pm]: sEdgeList135[pm]);
+   // HH: Modified for Tribes 2 compatibility.
+   // Retail (0x5953bf) has no separate tables for a split square's halves.
+   S32* ep = split45 ? sEdgeList45[pm]: sEdgeList135[pm];
 
    S32 numEdges = *ep;
    S32 edgeListStart = cf->mEdgeList.size();

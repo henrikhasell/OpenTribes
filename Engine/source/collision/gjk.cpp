@@ -33,10 +33,14 @@
 
 //----------------------------------------------------------------------------
 
-static F32 rel_error = 1E-5f;     // relative error in the computed distance
+// HH: Modified for Tribes 2 compatibility.
+// Retail's distance (0x4175f0) works to a tenth of Torque's relative error
+// (0x74eb80) and gives up only after 100 iterations (0x417a92).
+static F32 rel_error = 1E-6f;     // relative error in the computed distance
 static F32 sTolerance = 1E-3f;    // Distance tolerance
 static F32 sEpsilon2 = 1E-20f;    // Zero length vector
 static U32 sIteration = 15;       // Stuck in a loop?
+static U32 sDistanceIteration = 100;
 
 S32 num_iterations = 0;
 S32 num_irregularities = 0;
@@ -364,7 +368,7 @@ F32 GjkCollisionState::distance(const MatrixF& a2w, const MatrixF& b2w,
          return dist;
 
       ++num_iterations;
-      if (degenerate(w) || num_iterations > sIteration) {
+      if (degenerate(w) || num_iterations > sDistanceIteration) {
          ++num_irregularities;
          return dist;
       }
