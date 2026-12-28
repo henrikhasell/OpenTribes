@@ -48,6 +48,29 @@
 #include "materials/materialDefinition.h"
 #include "T3D/gameBase/t2Layout.h"   // HH: Added for Tribes 2 compatibility.
 
+#include "T3D/vehicles/retailX87.h"
+
+#ifdef OT_RETAIL_X87_PHYSICS
+// HH: Added for Tribes 2 compatibility (troubleshooting build only).
+// Retail's physics runs on the x87, under Wine at the default 64-bit
+// (extended) precision. This build compiles the vehicle and collision code
+// for the x87 and makes sure of that precision for a vehicle's tick.
+namespace {
+struct RetailX87Precision
+{
+   unsigned short saved;
+   RetailX87Precision()
+   {
+      unsigned short cw;
+      __asm__ volatile ("fnstcw %0" : "=m"(saved));
+      cw = saved | 0x300;
+      __asm__ volatile ("fldcw %0" : : "m"(cw));
+   }
+   ~RetailX87Precision() { __asm__ volatile ("fldcw %0" : : "m"(saved)); }
+};
+}
+#endif
+
 
 namespace {
 
@@ -839,6 +862,10 @@ void Vehicle::processTick(const Move* move)
 {
    PROFILE_SCOPE( Vehicle_ProcessTick );
 
+#ifdef OT_RETAIL_X87_PHYSICS
+   RetailX87Precision x87Precision;
+#endif
+
    Parent::processTick(move);
 
    // Warp to catch up to server
@@ -1107,7 +1134,11 @@ void Vehicle::updateMove(const Move* move)
 void Vehicle::setPosition(const Point3F& pos,const QuatF& rot)
 {
    MatrixF mat;
+#ifdef OT_RETAIL_X87_PHYSICS
+   retailX87::quatSetMatrix(rot, &mat);
+#else
    rot.setMatrix(&mat);
+#endif
    mat.setColumn(3,pos);
    Parent::setTransform(mat);
 }
@@ -1206,8 +1237,130 @@ void stepResolveCollision(Rigid& body, Rigid& state, const Point3F& p, const Poi
    stepApplyImpulse(body, state, r, impulse);
 }
 
+#ifdef OT_RETAIL_X87_PHYSICS
+// HH: Added for Tribes 2 compatibility (troubleshooting build only).
+// The rigid body's contact maths with retail's x87 rounding.
+using retailX87::D;
+
+// Rigid::getVelocity (0x5c5c50): the spin's cross product is stored as a
+// float before the linear velocity is added.
+void x87GetVelocity(const Rigid& state, const Point3F& r, Point3F* v)
+{
+   const Point3F& w = state.angVelocity;
+   const F32 cx = F32(D(w.y) * r.z - D(w.z) * r.y);
+   const F32 cy = F32(D(w.z) * r.x - D(w.x) * r.z);
+   const F32 cz = F32(D(w.x) * r.y - D(w.y) * r.x);
+   v->set(F32(D(cx) + state.linVelocity.x), F32(D(cy) + state.linVelocity.y), F32(D(cz) + state.linVelocity.z));
+}
+
+F32 x87Dot(const Point3F& a, const Point3F& b)
+{
+   return F32(D(a.y) * b.y + D(a.x) * b.x + D(a.z) * b.z);
+}
+
+// Rigid::getZeroImpulse (0x5c5b40), returned unrounded.
+D x87ZeroImpulse(const Rigid& body, const Rigid& state, const Point3F& r, const Point3F& n)
+{
+   const D ax = D(r.y) * n.z - D(r.z) * n.y;
+   const F32 ay = F32(D(r.z) * n.x - D(r.x) * n.z);
+   const F32 az = F32(D(r.x) * n.y - D(r.y) * n.x);
+   const F32* I = state.invWorldInertia;
+   const F32 bx = F32(D(I[1]) * ay + D(I[0]) * ax + D(I[2]) * az);
+   const F32 by = F32(D(I[5]) * ay + D(I[4]) * ax + D(I[6]) * az);
+   const D bz = D(I[9]) * ay + D(I[8]) * ax + D(I[10]) * az;
+   const D cx = D(by) * r.z - bz * r.y;
+   const D cy = bz * r.x - D(bx) * r.z;
+   const D cz = D(bx) * r.y - D(by) * r.x;
+   return 1.0 / ((cy * n.y + cx * n.x) + cz * n.z + body.oneOverMass);
+}
+
+// Rigid::updateVelocity (0x5c57a0).
+void x87UpdateVelocity(const Rigid& body, Rigid& state)
+{
+   const Point3F& L = state.linMomentum;
+   state.linVelocity.set(F32(D(L.x) * body.oneOverMass), F32(D(L.y) * body.oneOverMass),
+                         F32(D(L.z) * body.oneOverMass));
+   retailX87::mulV(state.invWorldInertia, state.angMomentum, &state.angVelocity);
+}
+
+// Rigid::applyImpulse (0x5c5820): the y of the torque is stored as a float.
+void x87ApplyImpulse(Rigid& body, Rigid& state, const Point3F& r, const Point3F& imp)
+{
+   body.atRest = false;
+   Point3F& L = state.linMomentum;
+   L.set(F32(D(L.x) + imp.x), F32(D(L.y) + imp.y), F32(D(L.z) + imp.z));
+   state.linVelocity.set(F32(D(L.x) * body.oneOverMass), F32(D(L.y) * body.oneOverMass),
+                         F32(D(L.z) * body.oneOverMass));
+   const D tx = D(r.y) * imp.z - D(r.z) * imp.y;
+   const F32 ty = F32(D(r.z) * imp.x - D(r.x) * imp.z);
+   const D tz = D(r.x) * imp.y - D(r.y) * imp.x;
+   Point3F& A = state.angMomentum;
+   A.set(F32(tx + A.x), F32(D(A.y) + ty), F32(tz + A.z));
+   retailX87::mulV(state.invWorldInertia, A, &state.angVelocity);
+}
+
+// Rigid::resolveCollision (0x5c5930).
+void x87ResolveCollision(Rigid& body, Rigid& state, const Point3F& p, const Point3F& normal)
+{
+   body.atRest = false;
+   const Point3F r = p - state.linPosition;
+   Point3F v;
+   x87GetVelocity(state, r, &v);
+   const F32 n = F32(-(D(v.y) * normal.y + D(v.x) * normal.x + D(v.z) * normal.z));
+   if (!(n >= 0.0f))
+      return;
+   const F32 zi = F32(x87ZeroImpulse(body, state, r, normal));
+   const F32 k = F32((1.0 + body.restitution) * n * zi);
+   Point3F impulse(F32(D(normal.x) * k), F32(D(normal.y) * k), F32(D(normal.z) * k));
+   Point3F uv(F32(D(normal.x) * n + v.x), F32(D(normal.y) * n + v.y), F32(D(normal.z) * n + v.z));
+   const F32 ul = retailX87::length(uv);
+   if (ul != 0.0f) {
+      const D f = 1.0 / -D(ul);
+      uv.set(F32(uv.x * f), F32(uv.y * f), F32(uv.z * f));
+      const D zt = x87ZeroImpulse(body, state, r, uv);
+      const F32 fr = F32(D(n) * zi * body.friction * zt);
+      impulse.set(F32(D(uv.x) * fr + impulse.x), F32(D(uv.y) * fr + impulse.y), F32(D(uv.z) * fr + impulse.z));
+   }
+   x87ApplyImpulse(body, state, r, impulse);
+}
+#endif
+
 void stepIntegrate(Rigid& body, Rigid& state, F32 dt)
 {
+#ifdef OT_RETAIL_X87_PHYSICS
+   {
+      // Rigid::integrate (0x5c54b0) with retail's rounding.
+      using namespace retailX87;
+      Point3F& p = state.linPosition;
+      const Point3F& v = state.linVelocity;
+      p.set(F32(D(v.x) * dt + p.x), F32(D(v.y) * dt + p.y), F32(D(v.z) * dt + p.z));
+      Point3F& L = state.linMomentum;
+      L.set(F32(D(state.force.x) * dt + L.x), F32(D(state.force.y) * dt + L.y), F32(D(state.force.z) * dt + L.z));
+      state.linVelocity.set(F32(D(L.x) * body.oneOverMass), F32(D(L.y) * body.oneOverMass),
+                            F32(D(L.z) * body.oneOverMass));
+
+      const F32 angle = length(body.angVelocity);
+      if (angle != 0.0f) {
+         const F32 half = F32(D(angle) * dt * -0.5);
+         const F32 s = F32(std::sin(D(half)));
+         const F32 c = F32(std::cos(D(half)));
+         const D k = (1.0 / angle) * s;
+         QuatF dq;
+         dq.x = F32(state.angVelocity.x * k);
+         dq.y = F32(state.angVelocity.y * k);
+         dq.z = F32(state.angVelocity.z * k);
+         dq.w = c;
+         const QuatF tmp = state.angPosition;
+         quatMul(state.angPosition, tmp, dq);
+         quatNormalize(state.angPosition);
+      }
+      Point3F& A = state.angMomentum;
+      A.set(F32(D(state.torque.x) * dt + A.x), F32(D(state.torque.y) * dt + A.y), F32(D(state.torque.z) * dt + A.z));
+      worldInertia(state.angPosition, body.invObjectInertia, &state.invWorldInertia);
+      mulV(state.invWorldInertia, A, &state.angVelocity);
+      return;
+   }
+#endif
    state.linPosition += state.linVelocity * dt;
    state.linMomentum += state.force * dt;
    state.linVelocity = state.linMomentum * body.oneOverMass;
@@ -1263,7 +1416,11 @@ bool Vehicle::updatePos(F32 dt)
 
    MatrixF mat;
    mConvex.transform = &mat;
+#ifdef OT_RETAIL_X87_PHYSICS
+   retailX87::rigidTransform(mRigid, &mat);
+#else
    mRigid.getTransform(&mat);
+#endif
    CollisionState* state = mConvex.findClosestState(mConvex.getTransform(), getScale(), sCollisionTol);
 
    const F32 halfDt = F32(dt * 0.5);
@@ -1296,7 +1453,11 @@ bool Vehicle::updatePos(F32 dt)
       }
       stepIntegrate(mRigid, ns, step);
 
+#ifdef OT_RETAIL_X87_PHYSICS
+      retailX87::rigidTransform(ns, &mat);
+#else
       ns.getTransform(&mat);
+#endif
       state = mConvex.findClosestState(mConvex.getTransform(), getScale(), sCollisionTol);
       if (state && state->dist <= sPenetrationTol && state->dist <= lastDist) {
          step *= 0.25f;
@@ -1429,7 +1590,11 @@ void Vehicle::notifyCollisionDamage(F32 collSpeed)
 void Vehicle::checkStuck()
 {
    MatrixF mat;
+#ifdef OT_RETAIL_X87_PHYSICS
+   retailX87::rigidTransform(mRigid, &mat);
+#else
    mRigid.getTransform(&mat);
+#endif
    const F32 upZ = mat(2, 2);
 
    bool stuck = upZ < -0.25f;
@@ -1481,9 +1646,15 @@ bool Vehicle::resolveCollision(Rigid& ns, CollisionList& cList)
 
          Point3F v;
          Point3F r = c.point - ns.linPosition;
+#ifdef OT_RETAIL_X87_PHYSICS
+         x87GetVelocity(ns, r, &v);
+         if (x87Dot(v, c.normal) < sContactVel) {
+            x87ResolveCollision(mRigid, ns, c.point, c.normal);
+#else
          ns.getVelocity(r, &v);
          if (mDot(v, c.normal) < sContactVel) {
             stepResolveCollision(mRigid, ns, c.point, c.normal);
+#endif
             again = collided = true;
 
             if (!isGhost() && c.object->getTypeMask() & ShapeBaseObjectType)
@@ -1512,6 +1683,31 @@ void Vehicle::resolveContacts(Rigid& ns, CollisionList& cList, F32 dt)
 
       Point3F v;
       Point3F r = c.point - ns.linPosition;
+#ifdef OT_RETAIL_X87_PHYSICS
+      {
+         // resolveContacts (0x60cdf9) with retail's x87 rounding.
+         x87GetVelocity(ns, r, &v);
+         const F32 vn = x87Dot(v, c.normal);
+         if (!(vn > sContactVel))
+            continue;
+         const F32 zi = F32(x87ZeroImpulse(mRigid, mRigid, r, c.normal));
+         const F32 depth = F32((D(sCollisionTol) - c.distance) * D(F32(1.0 / 0.07)));
+         const F32 s = F32(D(depth) * depth * zi * 400.0 - 2.0 * vn);
+         const F32 sdt = F32(D(s) * dt);
+         Point3F f(F32(D(c.normal.x) * sdt), F32(D(c.normal.y) * sdt), F32(D(c.normal.z) * sdt));
+         const Point3F uv(F32(D(v.x) - D(c.normal.x) * vn), F32(D(v.y) - D(c.normal.y) * vn),
+                          F32(D(v.z) - D(c.normal.z) * vn));
+         const F32 ul = retailX87::length(uv);
+         if (s > 0.0f && ul != 0.0f) {
+            const D k = D(s) * mRigid.friction * dt / ul;
+            f.set(F32(f.x - uv.x * k), F32(f.y - uv.y * k), F32(f.z - uv.z * k));
+         }
+         p.set(F32(D(p.x) + f.x), F32(D(p.y) + f.y), F32(D(p.z) + f.z));
+         l.set(F32((D(r.y) * f.z - D(r.z) * f.y) + l.x), F32((D(r.z) * f.x - D(r.x) * f.z) + l.y),
+               F32((D(r.x) * f.y - D(r.y) * f.x) + l.z));
+         continue;
+      }
+#endif
       ns.getVelocity(r, &v);
       const F32 vn = mDot(v, c.normal);
       if (!(vn > sContactVel))
@@ -1535,7 +1731,11 @@ void Vehicle::resolveContacts(Rigid& ns, CollisionList& cList, F32 dt)
 
    ns.linMomentum += p;
    ns.angMomentum += l;
+#ifdef OT_RETAIL_X87_PHYSICS
+   x87UpdateVelocity(mRigid, ns);
+#else
    stepUpdateVelocity(mRigid, ns);
+#endif
 }
 
 

@@ -21,6 +21,11 @@ option(TORQUE_TESTS    "Build the engine's in-tree unit tests" OFF)
 # scripts.  TRIBESNEXT_QOL adds the general natives the 2025 QoL patch lists
 # under Physics/Math and Commands, and needs TRIBESNEXT.
 option(TRIBESNEXT      "Build the TribesNext login" ON)
+# Troubleshooting only: run the vehicle physics and collision code with the
+# retail exe's x87 arithmetic (extended-precision intermediates, floats rounded
+# where retail stores them), so a comparison with a retail server shows logic
+# differences rather than rounding. x86 only.
+option(OT_RETAIL_X87_PHYSICS "Reproduce retail's x87 rounding in vehicle physics (troubleshooting)" OFF)
 include(CMakeDependentOption)
 cmake_dependent_option(TRIBESNEXT_QOL
     "Build the natives the TribesNext QoL patch adds (Physics/Math, Commands)" ON
@@ -86,6 +91,23 @@ target_compile_options(${TORQUE_APP_NAME} PRIVATE
     -Wpointer-arith
     $<$<COMPILE_LANGUAGE:CXX>:-Wno-deprecated-declarations>
     $<$<COMPILE_LANGUAGE:CXX>:-Wno-class-memaccess>)
+
+if(OT_RETAIL_X87_PHYSICS)
+    target_compile_definitions(${TORQUE_APP_NAME} PRIVATE OT_RETAIL_X87_PHYSICS)
+    set_source_files_properties(
+        ${CMAKE_SOURCE_DIR}/Engine/source/T3D/vehicles/vehicle.cpp
+        ${CMAKE_SOURCE_DIR}/Engine/source/T3D/vehicles/flyingVehicle.cpp
+        ${CMAKE_SOURCE_DIR}/Engine/source/T3D/rigid.cpp
+        ${CMAKE_SOURCE_DIR}/Engine/source/T3D/shapeBase.cpp
+        ${CMAKE_SOURCE_DIR}/Engine/source/collision/convex.cpp
+        ${CMAKE_SOURCE_DIR}/Engine/source/collision/gjk.cpp
+        ${CMAKE_SOURCE_DIR}/Engine/source/collision/boxConvex.cpp
+        ${CMAKE_SOURCE_DIR}/Engine/source/terrain/terrCollision.cpp
+        ${CMAKE_SOURCE_DIR}/Engine/source/math/mQuat.cpp
+        ${CMAKE_SOURCE_DIR}/Engine/source/math/mMatrix.cpp
+        ${CMAKE_SOURCE_DIR}/Engine/source/math/mMath_C.cpp
+        PROPERTIES COMPILE_OPTIONS "-mfpmath=387;-ffloat-store")
+endif()
 
 target_link_libraries(${TORQUE_APP_NAME} PRIVATE
     torque::vendored

@@ -42,6 +42,7 @@
 #include "T3D/missionArea.h"
 #include "T3D/gameBase/gravityT2.h"   // HH: Added for Tribes 2 compatibility.
 #include "T3D/gameBase/t2Layout.h"    // HH: Added for Tribes 2 compatibility.
+#include "T3D/vehicles/retailX87.h"     // HH: Added for Tribes 2 compatibility.
 
 //----------------------------------------------------------------------------
 
@@ -457,7 +458,11 @@ void FlyingVehicle::updateMove(const Move* move)
    if (move == &NullMove)
       mSteering.set(0,0);
 
+#ifdef OT_RETAIL_X87_PHYSICS
+   F32 speed = retailX87::length(mRigid.linVelocity);
+#else
    F32 speed = mRigid.linVelocity.len();
+#endif
    if (speed < mDataBlock->maxAutoSpeed)
       mSteering *= mDataBlock->autoInputDamping;
 
@@ -515,6 +520,11 @@ void FlyingVehicle::updateMove(const Move* move)
 void FlyingVehicle::updateForces(F32 /*dt*/)
 {
    PROFILE_SCOPE( FlyingVehicle_UpdateForces );
+
+#ifdef OT_RETAIL_X87_PHYSICS
+   updateForcesRetailX87();
+   return;
+#endif
 
    MatrixF currPosMat;
    mRigid.getTransform(&currPosMat);
@@ -620,6 +630,159 @@ void FlyingVehicle::updateForces(F32 /*dt*/)
 }
 
 
+
+#ifdef OT_RETAIL_X87_PHYSICS
+//----------------------------------------------------------------------------
+// HH: Added for Tribes 2 compatibility (troubleshooting build only).
+// updateForces as retail's x87 computes it (0x610490): the same terms in the
+// same order, each sum a double, each accumulator a float. Retail also keeps
+// two of its products as floats ([ebp-0xc0], [ebp-0xbc]) and the side-slip
+// dot product ([ebp-0xa4]).
+void FlyingVehicle::updateForcesRetailX87()
+{
+   using namespace retailX87;
+   const FlyingVehicleData* db = mDataBlock;
+   MatrixF mat;
+   rigidTransform(mRigid, &mat);
+   Point3F xv, yv, zv;
+   mat.getColumn(0, &xv);
+   mat.getColumn(1, &yv);
+   mat.getColumn(2, &zv);
+   const Point3F& v = mRigid.linVelocity;
+   const F32 speed = length(v);
+   const D G = sFlyingVehicleGravity;
+
+   F32 fx = 0.0f, fy = 0.0f, fz = F32(G * mMass * mGravityMod);
+   F32 tx = 0.0f, ty = 0.0f, tz = 0.0f;
+
+   const D md = db->minDrag;
+   fx = F32(fx - D(v.x) * md);
+   fy = F32(fy - D(v.y) * md);
+   fz = F32(fz - D(v.z) * md);
+   const D rd = db->rotationalDrag;
+   const Point3F& am = mRigid.angMomentum;
+   tx = F32(tx - D(am.x) * rd);
+   ty = F32(ty - D(am.y) * rd);
+   tz = F32(tz - D(am.z) * rd);
+
+   if (speed < db->maxAutoSpeed) {
+      const D autoScale = 1.0 - D(speed) / db->maxAutoSpeed;
+      const D gf = db->autoAngularForce * autoScale;
+      const D up = D(yv.y) * 0.0 + D(yv.x) * 0.0 + D(yv.z) * 1.0;
+      const F32 gx = F32(D(xv.x) * gf);
+      tx = F32(tx - D(gx) * up);
+      ty = F32(ty - D(xv.y) * gf * up);
+      tz = F32(tz - D(xv.z) * gf * up);
+      const D sf = db->autoLinearForce * autoScale;
+      const D dy = D(yv.y) * v.y + D(yv.x) * v.x + D(yv.z) * v.z;
+      fx = F32(fx - D(yv.x) * sf * dy);
+      fy = F32(fy - D(yv.y) * sf * dy);
+      fz = F32(fz - D(yv.z) * sf * dy);
+      const D dx = D(xv.y) * v.y + D(xv.x) * v.x + D(xv.z) * v.z;
+      fx = F32(fx - D(xv.x) * sf * dx);
+      fy = F32(fy - D(xv.y) * sf * dx);
+      fz = F32(fz - D(xv.z) * sf * dx);
+   }
+
+   F32 vf = F32(-G * mMass * mGravityMod);
+   const F32 h = getHeight();
+   if (h <= 1.0f) {
+      if (h > 0.0f) {
+         const F32 t = F32(D(vf) * h * 0.1);
+         vf = F32(vf - D(t));
+      }
+      else
+         vf = F32(-D(h) * db->jetForce + vf);
+   }
+   fx = F32(D(zv.x) * vf + fx);
+   fy = F32(D(zv.y) * vf + fy);
+   fz = F32(D(zv.z) * vf + fz);
+
+   const F32 side = F32(D(xv.y) * v.y + D(xv.x) * v.x + D(xv.z) * v.z);
+   const D hsf = db->horizontalSurfaceForce;
+   fx = F32(fx - D(xv.x) * speed * side * hsf);
+   fy = F32(fy - D(xv.y) * speed * side * hsf);
+   fz = F32(fz - D(xv.z) * speed * side * hsf);
+   const D vsf = db->verticalSurfaceForce;
+   const D lift = D(zv.y) * v.y + D(zv.x) * v.x + D(zv.z) * v.z;
+   fx = F32(fx - D(zv.x) * speed * lift * vsf);
+   fy = F32(fy - D(zv.y) * speed * lift * vsf);
+   fz = F32(fz - D(zv.z) * speed * lift * vsf);
+
+   const D cf = mCeilingFactor;
+   const D jf = db->jetForce;
+   if (mJetting) {
+      if (mThrustDirection == ThrustForward) {
+         if (speed < db->maxForwardSpeed) {
+            fx = F32(D(yv.x) * jf * cf + fx);
+            fy = F32(D(yv.y) * jf * cf + fy);
+            fz = F32(D(yv.z) * jf * cf + fz);
+         }
+      }
+      else if (mThrustDirection == ThrustBackward) {
+         fx = F32(fx - D(yv.x) * jf * cf);
+         fy = F32(fy - D(yv.y) * jf * cf);
+         fz = F32(fz - D(yv.z) * jf * cf);
+      }
+      else {
+         const D vtm = db->vertThrustMultiple;
+         fx = F32(D(zv.x) * jf * vtm * cf + fx);
+         fy = F32(D(zv.y) * jf * vtm * cf + fy);
+         fz = F32(D(zv.z) * jf * vtm * cf + fz);
+      }
+   }
+
+   if (speed < db->maxForwardSpeed) {
+      const D ty_ = D(mThrust.y) * db->maneuveringForce * cf;
+      fx = F32(D(yv.x) * ty_ + fx);
+      fy = F32(D(yv.y) * ty_ + fy);
+      fz = F32(D(yv.z) * ty_ + fz);
+   }
+   const D tx_ = D(mThrust.x) * db->maneuveringForce * cf;
+   fx = F32(D(xv.x) * tx_ + fx);
+   fy = F32(D(xv.y) * tx_ + fy);
+   fz = F32(D(xv.z) * tx_ + fz);
+
+   D sx = D(mSteering.x) / db->maxSteeringAngle;
+   sx *= F32(std::fabs(sx));
+   D sy = D(mSteering.y) / db->maxSteeringAngle;
+   sy *= F32(std::fabs(sy));
+   const D stf = db->steeringForce;
+   const F32 px = F32(D(xv.x) * sy);
+   tx = F32(tx - D(px) * stf);
+   ty = F32(ty - D(xv.y) * sy * stf);
+   tz = F32(tz - D(xv.z) * sy * stf);
+   tx = F32(tx - D(zv.x) * sx * stf);
+   ty = F32(ty - D(zv.y) * sx * stf);
+   tz = F32(tz - D(zv.z) * sx * stf);
+   const D srf = db->steeringRollForce;
+   tx = F32(D(yv.x) * sx * srf + tx);
+   ty = F32(D(yv.y) * sx * srf + ty);
+   tz = F32(D(yv.z) * sx * srf + tz);
+   D ar = (D(xv.y) * 0.0 + D(xv.x) * 0.0 + D(xv.z) * 1.0) * db->autoAngularForce;
+   ar -= D(db->rollForce) * side;
+   tx = F32(D(yv.x) * ar + tx);
+   ty = F32(D(yv.y) * ar + ty);
+   tz = F32(D(yv.z) * ar + tz);
+
+   fx = F32(D(fx) + mAppliedForce.x);
+   fy = F32(D(fy) + mAppliedForce.y);
+   fz = F32(D(fz) + mAppliedForce.z);
+
+   const D b = D(mBuoyancy) * G * mGravityMod;
+   fx = F32(fx - 0.0 * b);
+   fy = F32(fy - 0.0 * b);
+   fz = F32(fz - 1.0 * b);
+   const D dr = mDrag;
+   fx = F32(fx - D(v.x) * dr);
+   fy = F32(fy - D(v.y) * dr);
+   fz = F32(fz - D(v.z) * dr);
+
+   mRigid.force.set(F32(D(fx) * mOneOverMass), F32(D(fy) * mOneOverMass), F32(D(fz) * mOneOverMass));
+   mRigid.torque.set(F32(D(tx) * mOneOverMass), F32(D(ty) * mOneOverMass), F32(D(tz) * mOneOverMass));
+}
+#endif
+
 //----------------------------------------------------------------------------
 
 F32 FlyingVehicle::getHeight()
@@ -638,6 +801,9 @@ F32 FlyingVehicle::getHeight()
    if( !mContainer->castRay(sp, ep, 0xffffffff, &collision) == true )
       collision.t = 1;
    enableCollision();
+#ifdef OT_RETAIL_X87_PHYSICS
+   return F32((retailX87::D(r) * collision.t - height) * retailX87::D(0.1f));
+#endif
    return (r * collision.t - height) * 0.1f;
 }
 

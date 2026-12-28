@@ -22,6 +22,7 @@
 
 #include "platform/platform.h"
 #include "collision/convex.h"
+#include "T3D/vehicles/retailX87.h"   // HH: Added for Tribes 2 compatibility.
 
 #include "platform/types.h"
 #include "core/dataChunker.h"
@@ -197,17 +198,29 @@ void ConvexFeature::testEdge(ConvexFeature* cf,const Point3F& s1, const Point3F&
       const Point3F& s2 = mVertexList[edge->vertex[0]];
       const Point3F& e2 = mVertexList[edge->vertex[1]];
 
+#ifdef OT_RETAIL_X87_PHYSICS
+      typedef long double D;
+      const D d2x = D(e2.x) - s2.x, d2y = D(e2.y) - s2.y, d2z = D(e2.z) - s2.z;
+      const D cx = d1.y * d2z - d1.z * d2y, cy = d1.z * d2x - d1.x * d2z, cz = d1.x * d2y - d1.y * d2x;
+      if (cx * cx + cy * cy + cz * cz < 1e-9)
+         continue;
+#else
       Point3F c;
       mCross(d1, e2 - s2, &c);
       if (c.lenSquared() < 1e-9)
          continue;
+#endif
 
       // Get the distance and closest points
       Point3F i1,i2;
       F32 distance = sqrDistanceEdges(s1, e1, s2, e2, &i1, &i2);
       if (!(distance <= tolSquared))
          continue;
+#ifdef OT_RETAIL_X87_PHYSICS
+      distance = F32(sqrtl(distance));
+#else
       distance = mSqrt(distance);
+#endif
 
       // Contact normal
       VectorF normal = i1 - i2;
@@ -215,7 +228,11 @@ void ConvexFeature::testEdge(ConvexFeature* cf,const Point3F& s1, const Point3F&
           normal.z * normal.z <= POINT_EPSILON)
          normal.set(0.0f, 0.0f, 1.0f);
       else
+#ifdef OT_RETAIL_X87_PHYSICS
+         retailX87::pointNormalize(normal);
+#else
          normal.normalize();
+#endif
 
       // Return a collision
       Collision& info = cList->increment();
@@ -690,6 +707,203 @@ void Convex::render()
 // This function based on code originally written for the book:
 // 3D Game Engine Design, by David H. Eberly
 //
+#ifdef OT_RETAIL_X87_PHYSICS
+// HH: Added for Tribes 2 compatibility (troubleshooting build only).
+// sqrDistanceEdges (0x4197c0) with retail's x87 rounding.
+static F32 sqrDistanceEdgesRetailX87(const Point3F& start0, const Point3F& end0,
+   const Point3F& start1, const Point3F& end1,
+   Point3F* is, Point3F* it)
+{
+   // Retail keeps fB0, fC, fS and fT in x87 registers (doubles) and rounds
+   // to a float only what it stores: the other dot products, the negated fB0
+   // it compares with, each fTmp, the determinant and its reciprocal, the
+   // distance and the closest points.
+   typedef long double D;
+   const Point3F direction0 = end0 - start0;
+   const Point3F direction1 = end1 - start1;
+   const Point3F kDiff = start0 - start1;
+   const D fA00 = F32(D(direction0.y)*direction0.y + D(direction0.x)*direction0.x + D(direction0.z)*direction0.z);
+   const D fA01 = F32(-(D(direction0.y)*direction1.y + D(direction0.x)*direction1.x + D(direction0.z)*direction1.z));
+   const D fA11 = F32(D(direction1.y)*direction1.y + D(direction1.x)*direction1.x + D(direction1.z)*direction1.z);
+   const D fB0  = D(kDiff.y)*direction0.y + D(kDiff.x)*direction0.x + D(kDiff.z)*direction0.z;
+   const D nB0  = F32(-fB0);
+   const D fC   = D(kDiff.y)*kDiff.y + D(kDiff.x)*kDiff.x + D(kDiff.z)*kDiff.z;
+   const D fDet = F32(mAbs(S32(fA00*fA11 - fA01*fA01)));
+   D fB1, fS, fT, fSqrDist, fTmp;
+
+   if (fDet >= 0.00001)
+   {
+      // Not parallel
+      fB1 = F32(-(D(kDiff.y)*direction1.y + D(kDiff.x)*direction1.x + D(kDiff.z)*direction1.z));
+      fS = fA01*fB1 - fA11*fB0;
+      fT = fA01*fB0 - fA00*fB1;
+
+      if (fS >= 0.0f)
+      {
+         if (fS <= fDet)
+         {
+            if (fT >= 0.0f)
+            {
+               if (fT <= fDet)  // region 0 (interior)
+               {
+                  D fInvDet = F32(1.0 / fDet);
+                  fS *= fInvDet;
+                  fT *= fInvDet;
+                  fSqrDist = fS*(fA00*fS + fA01*fT + 2.0*fB0) +
+                     fT*(fA01*fS + fA11*fT + 2.0*fB1) + fC;
+               }
+               else  // region 3 (side)
+               {
+                  fT = 1.0f;
+                  fTmp = F32(fA01 + fB0);
+                  if (fTmp >= 0.0f) { fS = 0.0f; fSqrDist = fA11 + 2.0*fB1 + fC; }
+                  else if (-fTmp >= fA00) { fS = 1.0f; fSqrDist = fA00 + fA11 + fC + 2.0*(fB1 + fTmp); }
+                  else { fS = -fTmp/fA00; fSqrDist = fTmp*fS + fA11 + 2.0*fB1 + fC; }
+               }
+            }
+            else  // region 7 (side)
+            {
+               fT = 0.0f;
+               if (fB0 >= 0.0f) { fS = 0.0f; fSqrDist = fC; }
+               else if (nB0 >= fA00) { fS = 1.0f; fSqrDist = fA00 + 2.0*fB0 + fC; }
+               else { fS = nB0/fA00; fSqrDist = fB0*fS + fC; }
+            }
+         }
+         else
+         {
+            if (fT >= 0.0f)
+            {
+               if (fT <= fDet)  // region 1 (side)
+               {
+                  fS = 1.0f;
+                  fTmp = F32(fA01 + fB1);
+                  if (fTmp >= 0.0f) { fT = 0.0f; fSqrDist = fA00 + 2.0*fB0 + fC; }
+                  else if (-fTmp >= fA11) { fT = 1.0f; fSqrDist = fA00 + fA11 + fC + 2.0*(fB0 + fTmp); }
+                  else { fT = -fTmp/fA11; fSqrDist = fTmp*fT + fA00 + 2.0*fB0 + fC; }
+               }
+               else  // region 2 (corner)
+               {
+                  fTmp = F32(fA01 + fB0);
+                  if (-fTmp <= fA00)
+                  {
+                     fT = 1.0f;
+                     if (fTmp >= 0.0f) { fS = 0.0f; fSqrDist = fA11 + 2.0*fB1 + fC; }
+                     else { fS = -fTmp/fA00; fSqrDist = fTmp*fS + fA11 + 2.0*fB1 + fC; }
+                  }
+                  else
+                  {
+                     fS = 1.0f;
+                     fTmp = F32(fA01 + fB1);
+                     if (fTmp >= 0.0f) { fT = 0.0f; fSqrDist = fA00 + 2.0*fB0 + fC; }
+                     else if (-fTmp >= fA11) { fT = 1.0f; fSqrDist = fA00 + fA11 + fC + 2.0*(fB0 + fTmp); }
+                     else { fT = -fTmp/fA11; fSqrDist = fTmp*fT + fA00 + 2.0*fB0 + fC; }
+                  }
+               }
+            }
+            else  // region 8 (corner)
+            {
+               if (nB0 < fA00)
+               {
+                  fT = 0.0f;
+                  if (fB0 >= 0.0f) { fS = 0.0f; fSqrDist = fC; }
+                  else { fS = nB0/fA00; fSqrDist = fB0*fS + fC; }
+               }
+               else
+               {
+                  fS = 1.0f;
+                  fTmp = F32(fA01 + fB1);
+                  if (fTmp >= 0.0f) { fT = 0.0f; fSqrDist = fA00 + 2.0*fB0 + fC; }
+                  else if (-fTmp >= fA11) { fT = 1.0f; fSqrDist = fA00 + fA11 + fC + 2.0*(fB0 + fTmp); }
+                  else { fT = -fTmp/fA11; fSqrDist = fTmp*fT + fA00 + 2.0*fB0 + fC; }
+               }
+            }
+         }
+      }
+      else
+      {
+         if (fT >= 0.0f)
+         {
+            if (fT <= fDet)  // region 5 (side)
+            {
+               fS = 0.0f;
+               if (fB1 >= 0.0f) { fT = 0.0f; fSqrDist = fC; }
+               else if (-fB1 >= fA11) { fT = 1.0f; fSqrDist = fA11 + 2.0*fB1 + fC; }
+               else { fT = -fB1/fA11; fSqrDist = fB1*fT + fC; }
+            }
+            else  // region 4 (corner)
+            {
+               fTmp = F32(fA01 + fB0);
+               if (fTmp < 0.0f)
+               {
+                  fT = 1.0f;
+                  if (-fTmp >= fA00) { fS = 1.0f; fSqrDist = fA00 + fA11 + fC + 2.0*(fB1 + fTmp); }
+                  else { fS = -fTmp/fA00; fSqrDist = fTmp*fS + fA11 + 2.0*fB1 + fC; }
+               }
+               else
+               {
+                  fS = 0.0f;
+                  if (fB1 >= 0.0f) { fT = 0.0f; fSqrDist = fC; }
+                  else if (-fB1 >= fA11) { fT = 1.0f; fSqrDist = fA11 + 2.0*fB1 + fC; }
+                  else { fT = -fB1/fA11; fSqrDist = fB1*fT + fC; }
+               }
+            }
+         }
+         else   // region 6 (corner)
+         {
+            if (fB0 < 0.0f)
+            {
+               fT = 0.0f;
+               if (nB0 >= fA00) { fS = 1.0f; fSqrDist = fA00 + 2.0*fB0 + fC; }
+               else { fS = nB0/fA00; fSqrDist = fB0*fS + fC; }
+            }
+            else
+            {
+               fS = 0.0f;
+               if (fB1 >= 0.0f) { fT = 0.0f; fSqrDist = fC; }
+               else if (-fB1 >= fA11) { fT = 1.0f; fSqrDist = fA11 + 2.0*fB1 + fC; }
+               else { fT = -fB1/fA11; fSqrDist = fB1*fT + fC; }
+            }
+         }
+      }
+   }
+   else
+   {
+      // Parallel
+      if (fA01 > 0.0f)
+      {
+         // Obtuse angle
+         if (fB0 >= 0.0f) { fS = 0.0f; fT = 0.0f; fSqrDist = fC; }
+         else if (nB0 <= fA00) { fS = nB0/fA00; fT = 0.0f; fSqrDist = fB0*fS + fC; }
+         else
+         {
+            fB1 = F32(-(D(kDiff.y)*direction1.y + D(kDiff.x)*direction1.x + D(kDiff.z)*direction1.z));
+            fS = 1.0f;
+            fTmp = F32(fA00 + fB0);
+            if (-fTmp >= fA01) { fT = 1.0f; fSqrDist = fA00 + fA11 + fC + 2.0*(fA01 + fB0 + fB1); }
+            else { fT = -fTmp/fA01; fSqrDist = fA00 + 2.0*fB0 + fC + fT*(fA11*fT + 2.0*(fA01 + fB1)); }
+         }
+      }
+      else
+      {
+         // Acute angle
+         if (nB0 >= fA00) { fS = 1.0f; fT = 0.0f; fSqrDist = fA00 + 2.0*fB0 + fC; }
+         else if (fB0 <= 0.0f) { fS = nB0/fA00; fT = 0.0f; fSqrDist = fB0*fS + fC; }
+         else
+         {
+            fB1 = F32(-(D(kDiff.y)*direction1.y + D(kDiff.x)*direction1.x + D(kDiff.z)*direction1.z));
+            fS = 0.0f;
+            if (fB0 >= -fA01) { fT = 1.0f; fSqrDist = fA11 + 2.0*fB1 + fC; }
+            else { fT = nB0/fA01; fSqrDist = fC + fT*(2.0*fB1 + fA11*fT); }
+         }
+      }
+   }
+
+   is->set(F32(D(direction0.x)*fS + start0.x), F32(D(direction0.y)*fS + start0.y), F32(D(direction0.z)*fS + start0.z));
+   it->set(F32(D(direction1.x)*fT + start1.x), F32(D(direction1.y)*fT + start1.y), F32(D(direction1.z)*fT + start1.z));
+   return F32(fabsl(fSqrDist));
+}
+#endif
+
 // HH: Modified for Tribes 2 compatibility.
 // Retail's (0x4197c0) is the book's segment-to-segment distance in full:
 // the closest points are clamped to the segments rather than given up on
@@ -698,6 +912,9 @@ F32 sqrDistanceEdges(const Point3F& start0, const Point3F& end0,
    const Point3F& start1, const Point3F& end1,
    Point3F* is, Point3F* it)
 {
+#ifdef OT_RETAIL_X87_PHYSICS
+   return sqrDistanceEdgesRetailX87(start0, end0, start1, end1, is, it);
+#endif
    const Point3F direction0 = end0 - start0;
    const Point3F direction1 = end1 - start1;
    const Point3F kDiff = start0 - start1;
