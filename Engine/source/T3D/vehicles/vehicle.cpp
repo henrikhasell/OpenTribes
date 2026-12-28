@@ -817,7 +817,8 @@ bool Vehicle::onAdd()
    mConvex.box        = mObjBox;
    mConvex.box.minExtents.convolve(mObjScale);
    mConvex.box.maxExtents.convolve(mObjScale);
-   mConvex.findNodeTransform();
+   // HH: Modified for Tribes 2 compatibility.
+   // No node transform: retail's convex has none (0x6b2b00, 0x5f0700).
 
    return true;
 }

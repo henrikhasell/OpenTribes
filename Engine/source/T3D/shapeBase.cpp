@@ -4286,7 +4286,10 @@ void ShapeBase::buildConvex(const Box3F& box, Convex* convex)
          cp->hullId     = i;
          cp->box        = mDataBlock->collisionBounds[i];
          cp->transform = 0;
-         cp->findNodeTransform();
+         // HH: Modified for Tribes 2 compatibility.
+         // Retail's convex carries no node transform: it builds a hull's
+         // accelerator with an identity matrix (0x6b2b00) and transforms the
+         // hull's vertices by the object's matrix alone (0x5f0700).
    }
 }
 
