@@ -277,7 +277,7 @@ function shrikeWatchStart()
 # on its own tick: a server with moves in hand runs one per
 # tick, so a client faster than the server would run behind it on a queue
 # whose length depends on timing.
-CLIENT_TIME_SCALE = 0.6
+CLIENT_TIME_SCALE = float(os.environ.get("SHRIKE_TIME_SCALE", "0.6"))  # lower it for a server under a debugger
 RAMP = 20
 RAMP_DELTA = 0.02
 
@@ -331,14 +331,30 @@ def harness(action: str, server: str, slot: int, extra: list[str] = ()) -> None:
 
 def setup(pair: Pair) -> None:
     """Put the client's player on team 1 and load the test functions."""
-    pair.server(SERVER_CODE)
-    pair.client(CLIENT_CODE)
+    # An exec'd probe script is sometimes not found by the game (it scans
+    # its mod paths): check each loaded and send it again if not.
+    tag = str(time.time_ns() % 1000000007)
+    for _ in range(5):
+        pair.server(SERVER_CODE + f"$ShrikeLoaded = {tag};\n")
+        if pair.server_value("$ShrikeLoaded") == tag:
+            break
+    else:
+        sys.exit("the server never loaded the test functions")
+    for _ in range(5):
+        pair.client(CLIENT_CODE + f"$ShrikeLoaded = {tag};\n")
+        if client_value(pair, "$ShrikeLoaded") == tag:
+            break
+    else:
+        sys.exit("the client never loaded the test functions")
     pair.client(f"$timeScale = {CLIENT_TIME_SCALE}; shrikeIn(0, 0, 0, 0, 0); shrikeWatchStart();")
     # One move per packet, so the server's samples (one per server tick) see
     # most of the Shrike's ticks rather than every other one.
     pair.client("$pref::Net::PacketRateToServer = 32; $pref::Net::PacketSize = 450; "
                 "ServerConnection.checkMaxRate();")
-    pair.server("shrikeTrigger();")
+    for _ in range(5):
+        pair.server("shrikeTrigger();")
+        if pair.server_value("isObject($ShrikeTrig)") == "1":
+            break
     # The first run after a fresh setup once lost its first segment; give the
     # client's move counter time to settle before anything is keyed to it.
     time.sleep(3)
@@ -438,7 +454,16 @@ def run_case(pair: Pair, case: int, out: Path, record: bool = False) -> Path:
     for i, (t, (f, y, p, r, j)) in enumerate(segs):
         lines.append(f"$ShrikeSegT[{i}] = {t}; $ShrikeSegF[{i}] = {f}; $ShrikeSegY[{i}] = {y}; "
                      f"$ShrikeSegP[{i}] = {p}; $ShrikeSegR[{i}] = {r}; $ShrikeSegJ[{i}] = {j};")
-    pair.client("\n".join(lines))
+    # A script sent to the client right after setup has been lost once,
+    # leaving a run with no input: read the segments back.
+    tag = str(time.time_ns() % 1000000007)
+    lines.append(f"$ShrikeSegTag = {tag};")
+    for _ in range(5):
+        pair.client("\n".join(lines))
+        if client_value(pair, "$ShrikeSegTag") == tag:
+            break
+    else:
+        sys.exit("the client never took the case's segments")
     time.sleep(1.0)
     name = f"shrike_{case}_{time.time_ns()}.log"
     recorder = Recorder(pair, out / f"case{case}.mp4") if record else None
