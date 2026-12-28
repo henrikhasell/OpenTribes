@@ -96,11 +96,11 @@ function shrikeLog()
    %v = $ShrikeV;
    %t = shrikeCount();
    %on = isObject(%v) && $ShrikeP.getObjectMount() == %v;
-   // The pilot leaves when the Shrike is destroyed, and its counter stops:
-   // the last line is the first sample after that, one tick on.
-   if (!%on && isObject(%v))
-      %t = $ShrikeLast + 1;
-   if (%t != $ShrikeLast && isObject(%v))
+   // Once the pilot is out (the Shrike destroyed), its counter is no clock:
+   // its death can zero it. The last line takes the tick onDamage saw.
+   if (!%on && $ShrikeDeadTick !$= "")
+      %t = $ShrikeDeadTick;
+   if (isObject(%v) && (%t != $ShrikeLast || !%on))
    {
       $ShrikeLast = %t;
       $ShrikeFile.writeLine(%t SPC getSimTime() SPC %v.getTransform() SPC %v.getVelocity() SPC
@@ -114,6 +114,22 @@ function shrikeLog()
       $ShrikeDone = 1;
    }
 }
+
+// Notes the tick the Shrike is destroyed in. onDamage runs inside the tick
+// that damages it (onImpact -> damageObject -> applyDamage); the pilot's
+// counter is read before the destruction can kill the pilot and zero it,
+// and the pilot recharges after its Shrike ticks, so the tick is one on.
+package ShrikeTest
+{
+   function VehicleData::onDamage(%this, %obj)
+   {
+      %n = shrikeCount();
+      Parent::onDamage(%this, %obj);
+      if (%obj == $ShrikeV && $ShrikeDeadTick $= "" && %obj.getDamageState() $= "Destroyed")
+         $ShrikeDeadTick = %n + 1;
+   }
+};
+activatePackage(ShrikeTest);
 
 // The pilot stands in this trigger, which calls back on the server's ticks:
 // a dedicated server's frames are too far apart for a schedule to see each.
@@ -153,6 +169,7 @@ function shrikeArm(%ramp, %delta, %xfm, %file, %ticks)
    $ShrikeTicks = %ticks;
    $ShrikeMark = -1;
    $ShrikeDone = 0;
+   $ShrikeDeadTick = "";
    $ShrikeArming = 1;
    echo("SHRIKEARM");
 }
@@ -586,9 +603,6 @@ def divergence(a: dict[int, dict], b: dict[int, dict]) -> dict[str, tuple[float,
     """Max absolute difference per field over the ticks both logs have, with the tick it is at."""
     worst = {f: (0.0, -1) for f in NUMERIC}
     for t in sorted(set(a) & set(b)):
-        # A destroyed Shrike's line comes after its pilot left, at a guessed tick.
-        if a[t]["state"] != "Enabled" or b[t]["state"] != "Enabled":
-            continue
         for f in NUMERIC:
             d = angle_diff(a[t][f], b[t][f]) if f in ("yaw", "pitch", "roll") else abs(a[t][f] - b[t][f])
             if d > worst[f][0]:  # NaN (no one-tick spin) never compares greater
