@@ -45,10 +45,12 @@
 
 //----------------------------------------------------------------------------
 
+// HH: Modified for Tribes 2 compatibility.
+// Retail's mask (0x7a5b48) adds the force fields to Torque's.
 const static U32 sCollisionMoveMask = ( TerrainObjectType        | InteriorObjectType   |
                                         WaterObjectType          | PlayerObjectType     |
                                         StaticShapeObjectType    | VehicleObjectType    |
-                                        VehicleBlockerObjectType );
+                                        VehicleBlockerObjectType | ForceFieldObjectType );
 static U32 sServerCollisionMask = sCollisionMoveMask; // ItemObjectType
 static U32 sClientCollisionMask = sCollisionMoveMask;
 
@@ -486,16 +488,25 @@ void FlyingVehicle::updateMove(const Move* move)
    mThrust.x = move->x;
    mThrust.y = move->y;
 
-   if (mThrust.y != 0.0f)
-      if (mThrust.y > 0)
-         mThrustDirection = ThrustForward;
+   // HH: Modified for Tribes 2 compatibility.
+   // Above the ceiling retail (0x610410) keeps only forward thrust, and only
+   // while the last tick's rotation has a non-negative x; otherwise the
+   // thrust and the jet are cut.
+   if (mCeilingFactor == 1.0f) {
+      if (mThrust.y != 0.0f)
+         if (mThrust.y > 0)
+            mThrustDirection = ThrustForward;
+         else
+            mThrustDirection = ThrustBackward;
       else
-         mThrustDirection = ThrustBackward;
-   else
-      mThrustDirection = ThrustDown;
-
-   if (mCeilingFactor != 1.0f)
+         mThrustDirection = ThrustDown;
+   }
+   else if (mDelta.rot[1].x >= 0.0f && mThrust.y > 0.0f)
+      mThrustDirection = ThrustForward;
+   else {
+      mThrust.set(0.0f, 0.0f);
       mJetting = false;
+   }
 }
 
 
@@ -507,10 +518,6 @@ void FlyingVehicle::updateForces(F32 /*dt*/)
 
    MatrixF currPosMat;
    mRigid.getTransform(&currPosMat);
-   mRigid.atRest = false;
-
-   Point3F massCenter;
-   currPosMat.mulP(mDataBlock->massCenter,&massCenter);
 
    Point3F xv,yv,zv;
    currPosMat.getColumn(0,&xv);
@@ -625,11 +632,13 @@ F32 FlyingVehicle::getHeight()
    ep.x = sp.x;
    ep.y = sp.y;
    ep.z = sp.z - r;
+   // HH: Modified for Tribes 2 compatibility.
+   // Retail's (0x610d10) casts against every type of object.
    disableCollision();
-   if( !mContainer->castRay(sp, ep, sClientCollisionMask, &collision) == true )
+   if( !mContainer->castRay(sp, ep, 0xffffffff, &collision) == true )
       collision.t = 1;
    enableCollision();
-   return (r * collision.t - height) / 10;
+   return (r * collision.t - height) * 0.1f;
 }
 
 
