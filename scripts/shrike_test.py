@@ -295,7 +295,7 @@ function shrikeWatchStart()
 # tick, so a client faster than the server would run behind it on a queue
 # whose length depends on timing.
 CLIENT_TIME_SCALE = float(os.environ.get("SHRIKE_TIME_SCALE", "0.6"))  # lower it for a server under a debugger
-RAMP = 20
+RAMP = 60
 RAMP_DELTA = 0.02
 
 

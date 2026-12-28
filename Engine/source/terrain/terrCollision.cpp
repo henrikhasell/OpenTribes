@@ -22,6 +22,7 @@
 
 #include "platform/platform.h"
 #include "terrain/terrCollision.h"
+#include "T3D/vehicles/retailX87.h"   // HH: Added for Tribes 2 compatibility.
 
 #include "terrain/terrData.h"
 #include "collision/abstractPolyList.h"
@@ -216,7 +217,11 @@ void TerrainConvex::getFeatures(const MatrixF& mat,const VectorF& n, ConvexFeatu
    {
       Point3F& cp = point[vertexListPointer[i]];
       cf->mVertexList.increment();
+#ifdef OT_RETAIL_X87_PHYSICS
+      retailX87::mulP(mat, cp, &cf->mVertexList.last());   // 0x59533d
+#else
       mat.mulP(cp,&cf->mVertexList.last());
+#endif
       pm |= 1 << vertexListPointer[i];
    }
 

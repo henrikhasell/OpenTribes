@@ -22,6 +22,7 @@
 
 #include "platform/platform.h"
 #include "T3D/shapeBase.h"
+#include "T3D/vehicles/retailX87.h"   // HH: Added for Tribes 2 compatibility.
 #include "T3D/player.h"   // HH: Added for Tribes 2 compatibility.
 #include "T3D/gameBase/targetsT2.h"
 
@@ -4599,7 +4600,11 @@ void ShapeBaseConvex::getFeatures(const MatrixF& mat, const VectorF& n, ConvexFe
    for (i = 0; i < numVerts; i++) {
       cf->mVertexList.increment();
       U32 index = emitString[currPos++];
+#ifdef OT_RETAIL_X87_PHYSICS
+      retailX87::mulP(mat, pAccel->vertexList[index], &cf->mVertexList.last());
+#else
       mat.mulP(pAccel->vertexList[index], &cf->mVertexList.last());
+#endif
    }
 
    U32 numEdges = emitString[currPos++];
@@ -4615,7 +4620,11 @@ void ShapeBaseConvex::getFeatures(const MatrixF& mat, const VectorF& n, ConvexFe
    for (i = 0; i < numFaces; i++) {
       cf->mFaceList.increment();
       U32 plane = emitString[currPos++];
+#ifdef OT_RETAIL_X87_PHYSICS
+      retailX87::mulV(mat, pAccel->normalList[plane], &cf->mFaceList.last().normal);
+#else
       mat.mulV(pAccel->normalList[plane], &cf->mFaceList.last().normal);
+#endif
       for (U32 j = 0; j < 3; j++)
          cf->mFaceList.last().vertex[j] = emitString[currPos++];
    }

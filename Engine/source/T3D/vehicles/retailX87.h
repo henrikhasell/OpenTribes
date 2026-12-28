@@ -121,6 +121,16 @@ inline void mulV(const MatrixF& mat, const Point3F& v, Point3F* out)
    out->set(x, y, z);
 }
 
+/// A matrix times a point as ShapeBaseConvex::getFeatures does it (0x5f0856).
+inline void mulP(const MatrixF& mat, const Point3F& v, Point3F* out)
+{
+   const F32* m = mat;
+   const F32 x = F32(D(m[1]) * v.y + D(m[0]) * v.x + D(m[2]) * v.z + m[3]);
+   const F32 y = F32(D(m[5]) * v.y + D(m[4]) * v.x + D(m[6]) * v.z + m[7]);
+   const F32 z = F32(D(m[9]) * v.y + D(m[8]) * v.x + D(m[10]) * v.z + m[11]);
+   out->set(x, y, z);
+}
+
 /// The world inertia the integration rebuilds (0x5c56ee): R * I * R^T.
 inline void worldInertia(const QuatF& q, const MatrixF& invObjectInertia, MatrixF* out)
 {

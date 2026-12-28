@@ -136,6 +136,18 @@ bool ConvexFeature::collide(ConvexFeature& cf,CollisionList* cList, F32 tol)
 // Retail's test (0x417f45) keeps a point on an edge as inside.
 inline bool isInside(const Point3F& p, const Point3F& a, const Point3F& b, const VectorF& n)
 {
+#ifdef OT_RETAIL_X87_PHYSICS
+   {
+      // 0x418150, 0x418110, 0x4180f0: the edge, its cross product and the
+      // offset are stored as floats; the dot product is rounded once.
+      typedef long double D;
+      const Point3F e = b - a;
+      const Point3F c(F32(D(n.y) * e.z - D(n.z) * e.y), F32(D(n.z) * e.x - D(n.x) * e.z),
+                      F32(D(n.x) * e.y - D(n.y) * e.x));
+      const Point3F d = p - a;
+      return F32(D(c.y) * d.y + D(c.x) * d.x + D(c.z) * d.z) <= 0.0f;
+   }
+#endif
    VectorF v;
    mCross(n,b - a,&v);
    return mDot(v,p - a) <= 0.0f;
@@ -158,7 +170,14 @@ void ConvexFeature::testVertex(const Point3F& v,CollisionList* cList,bool flip, 
       const Point3F& p2 = mVertexList[face->vertex[2]];
 
       // Point near the plane?
+#ifdef OT_RETAIL_X87_PHYSICS
+      // 0x417ec0: the offset and the products in extended precision.
+      const F32 distance = F32(fabsl((static_cast<long double>(v.y) - p0.y) * face->normal.y +
+                                     (static_cast<long double>(v.x) - p0.x) * face->normal.x +
+                                     (static_cast<long double>(v.z) - p0.z) * face->normal.z));
+#else
       F32 distance = mFabs(mDot(face->normal,v - p0));
+#endif
       if (!(distance <= tol))
          continue;
 
