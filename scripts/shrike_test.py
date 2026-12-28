@@ -469,9 +469,12 @@ def run_case(pair: Pair, case: int, out: Path, record: bool = False) -> Path:
     recorder = Recorder(pair, out / f"case{case}.mp4") if record else None
     if recorder:
         recorder.__enter__()
-    reply = pair.server(f'shrikeArm({RAMP}, {RAMP_DELTA}, "{SPAWN}", "{name}", {ticks});')
-    if "SHRIKEARM" not in reply:
-        sys.exit(f"arming failed:\n{reply}")
+    for _ in range(5):
+        pair.server(f'shrikeArm({RAMP}, {RAMP_DELTA}, "{SPAWN}", "{name}", {ticks});')
+        if pair.server_value("$ShrikeArming") == "1":
+            break
+    else:
+        sys.exit("arming failed")
     pair.client(f"shrikeBegin({RAMP}, {RAMP_DELTA});")
     end = time.monotonic() + ticks * TICK_MS / 1000 / (CLIENT_TIME_SCALE * 0.9) + 40
     while pair.server_value("$ShrikeDone") != "1":
