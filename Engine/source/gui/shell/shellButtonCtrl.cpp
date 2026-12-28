@@ -15,7 +15,8 @@ ConsoleDocClass( ShellBitmapButton,
    "@brief A button skinned the way Tribes 2's shell skins one.\n\n"
 
    "Draws one band of its profile's art across itself, stretching what is "
-   "between the end caps, and centres the label over it.\n\n"
+   "between the end caps, and places the label over it the way retail does; "
+   "the label sinks a pixel right and down while the button is held.\n\n"
 
    "@ingroup GuiShell"
 );
@@ -87,8 +88,24 @@ void ShellBitmapButton::onRender( Point2I offset, const RectI &updateRect )
 
       draw->setBitmapModulation( color );
 
-      renderJustifiedText( offset + mProfile->mTextOffset,
-                           getExtent() - mProfile->mTextOffset * 2, mButtonText, false );
+      // Retail places the label itself (ShellBitmapButton::onRender, Tribes2.exe
+      // 0x4e0d40): textOffset.y down from the top, and across at textOffset.x
+      // when left-justified, flush right, or centred in the whole button.
+      GFont *font = mProfile->mFont;
+      const S32 textWidth = font->getStrWidth( (const UTF8 *) mButtonText );
+
+      Point2I at( offset.x + mProfile->mTextOffset.x, offset.y + mProfile->mTextOffset.y );
+      if ( mProfile->mAlignment == GuiControlProfile::RightJustify )
+         at.x = offset.x + getWidth() - textWidth;
+      else if ( mProfile->mAlignment == GuiControlProfile::CenterJustify )
+         at.x = offset.x + ( getWidth() - textWidth ) / 2;
+
+      // While the mouse holds the button the label sinks one pixel right and
+      // down, and stays sunk if the mouse is dragged off before the release.
+      if ( mDepressed || isMouseLocked() )
+         at += Point2I( 1, 1 );
+
+      draw->drawText( font, at, mButtonText, mProfile->mFontColors );
       draw->clearBitmapModulation();
    }
 
