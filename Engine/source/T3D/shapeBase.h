@@ -1093,6 +1093,11 @@ protected:
       U32 objectNumber;
       SimTime expireTime;
       VectorF vector;
+      // HH: Added for Tribes 2 compatibility.
+      // Retail's entry keeps a collision speed (+0x14) and whether one was
+      // given (+0x10): -1e9, the vehicle solver's own value, means none.
+      F32 speed;
+      bool hasSpeed;
    };
    CollisionTimeout* mTimeoutList;
    static CollisionTimeout* sFreeTimeoutList;
@@ -1105,6 +1110,11 @@ protected:
    /// @param   object   Object collision occurs with
    /// @param   vec      Vector along which collision occurs
    void queueCollision( SceneObject *object, const VectorF &vec);
+
+   // HH: Added for Tribes 2 compatibility.
+   // Retail's queueCollision (0x5ee5a0) takes a speed rather than a vector.
+   void queueCollision( SceneObject *object, F32 speed );
+   void queueCollisionEntry( SceneObject *object, const VectorF &vec, const F32 *speed );
 
    /// @see SceneObject
    virtual void onCollision( SceneObject *object, const VectorF &vec );

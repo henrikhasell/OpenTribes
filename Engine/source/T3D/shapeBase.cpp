@@ -1573,10 +1573,20 @@ void ShapeBase::onImpact(SceneObject* obj, VectorF vec)
       mDataBlock->onImpact_callback( this, obj, vec, vec.len() );
 }
 
+// HH: Modified for Tribes 2 compatibility.
+// Retail's (0x5e7f40) hands the scripts "0" for the object hit and prints
+// the vector and its length with "%f", six decimals, where a console float
+// would keep six significant digits; VehicleData::onImpact turns the length
+// into damage.
 void ShapeBase::onImpact(VectorF vec)
 {
-   if (!isGhost())
-      mDataBlock->onImpact_callback( this, NULL, vec, vec.len() );
+   if (isGhost())
+      return;
+
+   char vecStr[256], lenStr[32];
+   dSprintf(vecStr, sizeof(vecStr), "%f %f %f", vec.x, vec.y, vec.z);
+   dSprintf(lenStr, sizeof(lenStr), "%f", vec.len());
+   Con::executef(mDataBlock, "onImpact", getIdString(), "0", vecStr, lenStr);
 }
 
 
@@ -4285,6 +4295,16 @@ void ShapeBase::buildConvex(const Box3F& box, Convex* convex)
 
 void ShapeBase::queueCollision( SceneObject *obj, const VectorF &vec)
 {
+   queueCollisionEntry(obj, vec, NULL);
+}
+
+void ShapeBase::queueCollision( SceneObject *obj, F32 speed )
+{
+   queueCollisionEntry(obj, VectorF(0.0f, 0.0f, 0.0f), &speed);
+}
+
+void ShapeBase::queueCollisionEntry( SceneObject *obj, const VectorF &vec, const F32 *speed )
+{
    // Add object to list of collisions.
    SimTime time = Sim::getCurrentTime();
    S32 num = obj->getId();
@@ -4329,6 +4349,8 @@ void ShapeBase::queueCollision( SceneObject *obj, const VectorF &vec)
    ptr->object = obj;
    ptr->objectNumber = obj->getId();
    ptr->vector = vec;
+   ptr->hasSpeed = speed && *speed != -1e9f;
+   ptr->speed = ptr->hasSpeed ? *speed : 0.0f;
    ptr->expireTime = time + CollisionTimeoutValue;
    ptr->next = mTimeoutList;
 
