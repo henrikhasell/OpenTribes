@@ -36,6 +36,7 @@ use the ticks both logs have.
 """
 import argparse
 import csv
+import json
 import math
 import os
 import subprocess
@@ -259,6 +260,7 @@ function shrikeBegin(%ramp, %delta)
 function clientCmdShrikeGo(%d)
 {
    $ShrikeM0 = $ShrikeRampAt + %d;
+   $ShrikeGoTime = getRealTime();
 }
 
 function shrikeWatchStart()
@@ -270,11 +272,12 @@ function shrikeWatchStart()
 }
 """
 
-# The client runs slower than either server, so every move it makes is run
-# by the server on its own tick: a server with moves in hand runs one per
+# The client runs slower than either server (and well below the retail
+# server's 0.83 of real time), so every move it makes is run by the server
+# on its own tick: a server with moves in hand runs one per
 # tick, so a client faster than the server would run behind it on a queue
 # whose length depends on timing.
-CLIENT_TIME_SCALE = 0.75
+CLIENT_TIME_SCALE = 0.6
 RAMP = 20
 RAMP_DELTA = 0.02
 
@@ -331,6 +334,10 @@ def setup(pair: Pair) -> None:
     pair.server(SERVER_CODE)
     pair.client(CLIENT_CODE)
     pair.client(f"$timeScale = {CLIENT_TIME_SCALE}; shrikeIn(0, 0, 0, 0, 0); shrikeWatchStart();")
+    # One move per packet, so the server's samples (one per server tick) see
+    # most of the Shrike's ticks rather than every other one.
+    pair.client("$pref::Net::PacketRateToServer = 32; $pref::Net::PacketSize = 450; "
+                "ServerConnection.checkMaxRate();")
     pair.server("shrikeTrigger();")
 
 
@@ -369,7 +376,58 @@ def find_log(pair: Pair, name: str) -> Path:
     sys.exit(f"no log {name} under {pair.server_data}")
 
 
-def run_case(pair: Pair, case: int, out: Path) -> Path:
+def client_window(pair: Pair) -> str:
+    """The X window of this pair's retail client (Wine), by its process id."""
+    from harness import processes_under
+    pids = set(processes_under(pair.root, {pair.client_name}))
+    ids = subprocess.run(["xprop", "-root", "_NET_CLIENT_LIST"], capture_output=True,
+                         text=True).stdout.split("#")[-1].replace(",", " ").split()
+    for wid in ids:
+        info = subprocess.run(["xprop", "-id", wid, "_NET_WM_PID", "WM_CLASS"], capture_output=True,
+                              text=True).stdout
+        if "tribes2.exe" not in info.lower():
+            continue
+        for line in info.splitlines():
+            if line.startswith("_NET_WM_PID") and int(line.split("=")[-1]) in pids:
+                return wid
+    sys.exit(f"no window for {pair.client_name}")
+
+
+class Recorder:
+    """ffmpeg capture of the client's window (screenShot frames are too slow)."""
+
+    def __init__(self, pair: Pair, path: Path):
+        self.pair = pair
+        self.path = path
+        self.proc = None
+
+    def __enter__(self):
+        wid = client_window(self.pair)
+        self.proc = subprocess.Popen(
+            ["ffmpeg", "-y", "-loglevel", "error", "-f", "x11grab", "-framerate", "25",
+             "-window_id", wid, "-i", os.environ.get("DISPLAY", ":0"),
+             "-c:v", "libx264", "-preset", "veryfast", "-crf", "26", "-pix_fmt", "yuv420p",
+             str(self.path)],
+            stdin=subprocess.PIPE)
+        # The client's clock when the take starts, to find the Shrike's first
+        # move in it afterwards.
+        self.start = float(client_value(self.pair, "getRealTime()") or 0)
+        return self
+
+    def __exit__(self, *exc):
+        self.proc.communicate(b"q", timeout=30)
+
+
+def client_value(pair: Pair, expr: str) -> str:
+    out = pair.client(f'echo("SHRIKEVAL=" @ ({expr}));', inline=True, wait=0.3)
+    for line in out.splitlines():
+        line = line.removeprefix("% ")
+        if line.startswith("SHRIKEVAL="):
+            return line[len("SHRIKEVAL="):]
+    return ""
+
+
+def run_case(pair: Pair, case: int, out: Path, record: bool = False) -> Path:
     _, ticks, segs = CASES[case]
     enter_trigger(pair)
     pair.client("shrikeIn(0, 0, 0, 0, 0);")
@@ -380,6 +438,9 @@ def run_case(pair: Pair, case: int, out: Path) -> Path:
     pair.client("\n".join(lines))
     time.sleep(1.0)
     name = f"shrike_{case}_{time.time_ns()}.log"
+    recorder = Recorder(pair, out / f"case{case}.mp4") if record else None
+    if recorder:
+        recorder.__enter__()
     reply = pair.server(f'shrikeArm({RAMP}, {RAMP_DELTA}, "{SPAWN}", "{name}", {ticks});')
     if "SHRIKEARM" not in reply:
         sys.exit(f"arming failed:\n{reply}")
@@ -389,6 +450,12 @@ def run_case(pair: Pair, case: int, out: Path) -> Path:
         if time.monotonic() > end:
             sys.exit("the run never finished")
         time.sleep(1)
+    if recorder:
+        time.sleep(2)
+        recorder.__exit__(None, None, None)
+        go = float(client_value(pair, "$ShrikeGoTime") or 0)
+        (out / f"case{case}.mp4.json").write_text(json.dumps(
+            {"first_move_s": (go - recorder.start) / 1000.0}))
     pair.client("shrikeIn(0, 0, 0, 0, 0);")
     pair.server("shrikeStop();")
     src = find_log(pair, name)
@@ -488,6 +555,9 @@ def divergence(a: dict[int, dict], b: dict[int, dict]) -> dict[str, tuple[float,
     """Max absolute difference per field over the ticks both logs have, with the tick it is at."""
     worst = {f: (0.0, -1) for f in NUMERIC}
     for t in sorted(set(a) & set(b)):
+        # A destroyed Shrike's line comes after its pilot left, at a guessed tick.
+        if a[t]["state"] != "Enabled" or b[t]["state"] != "Enabled":
+            continue
         for f in NUMERIC:
             d = angle_diff(a[t][f], b[t][f]) if f in ("yaw", "pitch", "roll") else abs(a[t][f] - b[t][f])
             if d > worst[f][0]:  # NaN (no one-tick spin) never compares greater
@@ -531,9 +601,51 @@ def cmd_compare(args) -> None:
         print("   " + "  ".join(f"{f}={d:.4g}@{t}" for f, (d, t) in worst.items()))
 
 
+PANELS = [("Position (m)", ["x", "y", "z"]), ("Velocity (m/s)", ["vx", "vy", "vz", "speed"]),
+          ("Rotation (deg)", ["yaw", "pitch", "roll"]), ("Energy", ["energy"]), ("Damage", ["damage"])]
+
+
+def cmd_plot(args) -> None:
+    """One PNG per case: retail (solid blue) against OpenTribes (dashed orange) over sim time."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    ra, rb = runs_in(args.a), runs_in(args.b)
+    args.out.mkdir(parents=True, exist_ok=True)
+    for case in sorted(CASES):
+        fa, fb = ra[0] / f"case{case}.csv", rb[0] / f"case{case}.csv"
+        if not fa.exists() or not fb.exists():
+            continue
+        la, lb = read_csv(fa), read_csv(fb)
+        rows = sum(len(f) for _, f in PANELS)
+        fig, axes = plt.subplots(rows, 1, figsize=(9, 1.6 * rows), sharex=True)
+        i = 0
+        for title, fields in PANELS:
+            for f in fields:
+                ax = axes[i]
+                i += 1
+                for log, label, color, style in ((la, "retail", "#2a78d6", "-"),
+                                                 (lb, "OpenTribes", "#eb6834", "--")):
+                    ts = sorted(log)
+                    ax.plot([t * TICK_MS / 1000 for t in ts], [log[t][f] for t in ts],
+                            style, color=color, linewidth=1.5, label=label)
+                ax.set_ylabel(f, rotation=0, ha="right", va="center", fontsize=9)
+                ax.grid(True, color="#e5e5e0", linewidth=0.6)
+                ax.tick_params(labelsize=8)
+                for side in ("top", "right"):
+                    ax.spines[side].set_visible(False)
+        axes[0].legend(loc="upper left", fontsize=8, frameon=False, ncol=2)
+        axes[-1].set_xlabel("sim time since the Shrike's first move (s)")
+        fig.suptitle(f"Case {case}: {CASES[case][0]}, retail vs OpenTribes server", fontsize=11)
+        fig.tight_layout(rect=(0, 0, 1, 0.985))
+        fig.savefig(args.out / f"case{case}-graphs.png", dpi=90)
+        plt.close(fig)
+        print(args.out / f"case{case}-graphs.png")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("action", choices=["up", "down", "run", "spread", "compare"])
+    parser.add_argument("action", choices=["up", "down", "run", "spread", "compare", "plot"])
     parser.add_argument("dirs", nargs="*", type=Path)
     parser.add_argument("--server", choices=["retail", "opentribes"], default="retail")
     parser.add_argument("--slot", type=int, default=2)
@@ -541,6 +653,7 @@ def main() -> None:
     parser.add_argument("--cases", default="1,2,3,4,5")
     parser.add_argument("--out", type=Path)
     parser.add_argument("--bin", type=Path, help="OpenTribes binary for `up`")
+    parser.add_argument("--record", action="store_true", help="film the client's window for each case")
     args = parser.parse_args()
 
     if args.action == "up":
@@ -558,7 +671,7 @@ def main() -> None:
             run_dir = args.out / f"run{n}"
             run_dir.mkdir(exist_ok=True)
             for case in cases:
-                dst = run_case(pair, case, run_dir)
+                dst = run_case(pair, case, run_dir, args.record)
                 print(f"run {n} case {case}: {dst}", flush=True)
     elif args.action == "spread":
         args.dir = args.dirs[0]
@@ -566,6 +679,9 @@ def main() -> None:
     elif args.action == "compare":
         args.a, args.b = args.dirs
         cmd_compare(args)
+    elif args.action == "plot":
+        args.a, args.b = args.dirs
+        cmd_plot(args)
 
 
 if __name__ == "__main__":
