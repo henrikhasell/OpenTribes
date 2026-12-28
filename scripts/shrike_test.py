@@ -339,6 +339,9 @@ def setup(pair: Pair) -> None:
     pair.client("$pref::Net::PacketRateToServer = 32; $pref::Net::PacketSize = 450; "
                 "ServerConnection.checkMaxRate();")
     pair.server("shrikeTrigger();")
+    # The first run after a fresh setup once lost its first segment; give the
+    # client's move counter time to settle before anything is keyed to it.
+    time.sleep(3)
 
 
 def enter_trigger(pair: Pair) -> None:
@@ -419,7 +422,7 @@ class Recorder:
 
 
 def client_value(pair: Pair, expr: str) -> str:
-    out = pair.client(f'echo("SHRIKEVAL=" @ ({expr}));', inline=True, wait=0.3)
+    out = pair.client(f'echo("SHRIKEVAL=" @ ({expr}));', inline=True, wait=1.0)
     for line in out.splitlines():
         line = line.removeprefix("% ")
         if line.startswith("SHRIKEVAL="):
