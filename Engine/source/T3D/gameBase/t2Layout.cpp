@@ -2946,6 +2946,10 @@ static bool writeBodyFlag(const T2DataBlockLayout *layout, S32 at, bool *set)
       case T2FieldBodyWordsHere:
          *set = sWriteBodyWordsTaken < U32(sWriteBodyWords.size());
          return true;
+      // HH: Added for Tribes 2 compatibility. The same for strings.
+      case T2FieldBodyStringsHere:
+         *set = sWriteBodyStringsTaken < U32(sWriteBodyStrings.size());
+         return true;
       // HH: Added for Tribes 2 compatibility. Whether a waypoint is hidden.
       case T2FieldWayPointHidden:
          *set = sWriteBody.hasWayPointHidden && sWriteBody.wayPointHidden;

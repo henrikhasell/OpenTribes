@@ -67,8 +67,24 @@ Sun::Sun()
    mSunElevation = 35.0f;
    mCastShadows = true;
 
-   mDirection.set( 0.0f, 0.0f, -1.0f );
+   // HH: Modified for Tribes 2 compatibility. Retail's constructor
+   // (0x5b0db0) points the light down at 45 degrees towards +Y; a mission
+   // that names no direction is lit, and sent, from there.
+   mDirection.set( 0.0f, 0.707f, -0.707f );
    mHasDirection = false;
+
+   // HH: Added for Tribes 2 compatibility. Retail's flare defaults.
+   mT2FlareScale = 0.7f;
+   mT2FlareIntensity = 1.0f;
+   mT2FrontFlareSize = 300.0f;
+   mT2BackFlareSize = 450.0f;
+   mT2FlareColor.set( 1.0f, 1.0f, 1.0f, 1.0f );
+   mT2FlareTexture[0] = StringTable->insert( "special/sunFlare" );
+   mT2FlareTexture[1] = StringTable->insert( "special/sunFlare02" );
+   mT2FlareTexture[2] = StringTable->insert( "special/LensFlare/flare01" );
+   mT2FlareTexture[3] = StringTable->insert( "special/LensFlare/flare02" );
+   mT2FlareTexture[4] = StringTable->insert( "special/LensFlare/flare03" );
+   mT2TexturesPending = true;
 
    mAnimateSun = false;
    mTotalTime = 0.0f;
@@ -121,6 +137,12 @@ bool Sun::onAdd()
 	addToScene();
 
    _initCorona();
+
+   // HH: Added for Tribes 2 compatibility. A server's sun lights from the
+   // direction its mission states, or retail's default; a client's waits
+   // for the one its server sends.
+   if ( isServerObject() )
+      mHasDirection = !mDirection.isZero();
 
    // Update the light parameters.
    _conformLights();
@@ -200,6 +222,22 @@ void Sun::initPersistFields()
 
    endGroup( "Misc" );
 
+   // HH: Added for Tribes 2 compatibility. The fields retail's Sun registers
+   // (0x5b12e8) beside color and ambient, which its packUpdate sends.
+   addGroup( "Tribes 2" );
+
+      addField( "direction", TypePoint3F, Offset( mDirection, Sun ),
+         "The way the light travels." );
+      addField( "texture", TypeString, Offset( mT2FlareTexture, Sun ), T2FlareTextures,
+         "The sun's flare and lens flare textures." );
+      addField( "lensFlareScale", TypeF32, Offset( mT2FlareScale, Sun ), "" );
+      addField( "lensFlareIntensity", TypeF32, Offset( mT2FlareIntensity, Sun ), "" );
+      addField( "frontFlareSize", TypeF32, Offset( mT2FrontFlareSize, Sun ), "" );
+      addField( "backFlareSize", TypeF32, Offset( mT2BackFlareSize, Sun ), "" );
+      addField( "flareColor", TypeColorF, Offset( mT2FlareColor, Sun ), "" );
+
+   endGroup( "Tribes 2" );
+
    // Now inject any light manager specific fields.
    LightManager::initLightFields();
 
@@ -245,6 +283,46 @@ bool Sun::unpackUpdate(BitStream *stream, bool isInitial)
       _conformLights();
 
    return true;
+}
+
+// HH: Added for Tribes 2 compatibility.
+// Retail's Sun::packUpdate (0x5b13d0) sends nothing of SceneObject's. It
+// writes the flag at 0x28c, which only the constructor sets, and clears it:
+// the first body after the sun is made carries the five textures behind it,
+// and no later body does. Then a flag for UpdateMask (bit 0, which a first
+// body always has) over nineteen raw floats: direction, colour, ambient,
+// lensFlareScale, lensFlareIntensity, frontFlareSize, backFlareSize and
+// flareColor. Without this body a retail client lit the mission from its own
+// constructor's sun (ambient 0.3, colour 0.7), which is dimmer than most.
+void Sun::getT2Body(T2Layout::Body *body, bool isInitial, U32 mask,
+                    NetConnection *conn) const
+{
+   Parent::getT2Body(body, isInitial, mask, conn);
+
+   if ( mT2TexturesPending )
+   {
+      mT2TexturesPending = false;
+      for ( U32 i = 0; i < T2FlareTextures; i++ )
+         T2Layout::publishBodyString( mT2FlareTexture[i] ? mT2FlareTexture[i] : "" );
+   }
+
+   if ( !( mask & UpdateMask ) )
+      return;
+
+   const F32 values[19] =
+   {
+      mDirection.x, mDirection.y, mDirection.z,
+      mLightColor.red, mLightColor.green, mLightColor.blue, mLightColor.alpha,
+      mLightAmbient.red, mLightAmbient.green, mLightAmbient.blue, mLightAmbient.alpha,
+      mT2FlareScale, mT2FlareIntensity, mT2FrontFlareSize, mT2BackFlareSize,
+      mT2FlareColor.red, mT2FlareColor.green, mT2FlareColor.blue, mT2FlareColor.alpha,
+   };
+   for ( U32 i = 0; i < 19; i++ )
+   {
+      U32 word;
+      dMemcpy( &word, &values[i], sizeof( word ) );
+      T2Layout::publishBodyWord( word );
+   }
 }
 
 void Sun::submitLights( LightManager *lm, bool staticLighting )
@@ -376,16 +454,24 @@ void Sun::_conformLights()
    // HH: Modified for Tribes 2 compatibility.
    // A Tribes 2 sun names the way its light travels outright.
    if ( mHasDirection )
+   {
       lightDirection = -mDirection;
+      lightDirection.normalize();
+   }
 
    mLight->setDirection( -lightDirection );
    mLight->setBrightness( mBrightness );
 
    // Now make sure the colors are within range.
-   mLightColor.clamp();
-   mLight->setColor( mLightColor );
-   mLightAmbient.clamp();
-   mLight->setAmbient( mLightAmbient );
+   // HH: Modified for Tribes 2 compatibility. The light takes clamped
+   // copies: the fields keep what the mission states, which is what retail
+   // sends.
+   ColorF color = mLightColor;
+   color.clamp();
+   mLight->setColor( color );
+   ColorF ambient = mLightAmbient;
+   ambient.clamp();
+   mLight->setAmbient( ambient );
 
    // Optimization... disable shadows if the ambient and 
    // directional color are the same.
@@ -394,7 +480,7 @@ void Sun::_conformLights()
    // the direction, colours and flare, so it lights ambient + color * N.L and
    // casts whatever the two colours are. TestingArea's are both 0.2.
    bool castShadows = mCastShadows &&
-                      ( mHasDirection || mLightColor != mLightAmbient );
+                      ( mHasDirection || color != ambient );
    mLight->setCastShadows( castShadows );
 }
 
