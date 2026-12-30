@@ -13,7 +13,7 @@ Runs against one harness pair (scripts/harness.py) on Flatland, Construction:
     # pair, then a per-case PASS/FAIL (`check DIR` reruns the comparison).
     python3 scripts/shrike_test.py phase0 --server retail --slot 2 --out DIR
 
-The retail pair is built from the vanilla install without TribesNext
+Both pairs are built from the vanilla install without TribesNext
 (RETAIL_GAMEDATA), unless --vanilla names another GameData.
 
 Each run makes a new Shrike at a fixed transform and mounts the client's
@@ -455,8 +455,8 @@ def build_retail_gamedata(install: Path = VANILLA_INSTALL, dest: Path = RETAIL_G
 
 def harness_extra(args) -> list[str]:
     extra = ["--bin", str(args.bin)] if args.bin else []
-    if args.server == "retail" or args.vanilla:
-        extra += ["--vanilla", str(args.vanilla or build_retail_gamedata())]
+    # Both pairs: the OpenTribes pair's client is a retail client too.
+    extra += ["--vanilla", str(args.vanilla or build_retail_gamedata())]
     return extra
 
 
