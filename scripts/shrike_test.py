@@ -13,12 +13,16 @@ Runs against one harness pair (scripts/harness.py) on Flatland, Construction:
     # pair, then a per-case PASS/FAIL (`check DIR` reruns the comparison).
     python3 scripts/shrike_test.py phase0 --server retail --slot 2 --out DIR
 
+The retail pair is built from the vanilla install without TribesNext
+(RETAIL_GAMEDATA), unless --vanilla names another GameData.
+
 Each run makes a new Shrike at a fixed transform and mounts the client's
 player in it. Everything is keyed to moves, not to time:
 
-- The server ticks its client's control object once for each move the client
-  sends, and only then; a move is never dropped. So the Shrike's ticks are
-  the client's moves, however the server's frames and ticks fall.
+- The server ticks its client's control object once for each move it takes
+  from the client, and only then, so the Shrike's ticks are the client's
+  moves however the server's frames and ticks fall. The client runs slower
+  than the server ($timeScale), which would otherwise throw moves away.
 - The client numbers its moves as it makes them (a move zeroes $mvYaw) and
   changes input between two moves. Inputs are held rates (throttle, keyboard
   yaw and pitch rates, the jet trigger), so every move of a segment is the
@@ -58,6 +62,20 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 REPO = Path(__file__).resolve().parent.parent
 FLATLAND_VL2 = Path.home() / ".wine/drive_c/Dynamix/Tribes2/GameData/Classic/Flatland.vl2"
+
+# The harness's vanilla install has had TribesNext 2.0 installed into it: its
+# IFC22.dll patches the running game in memory (memPatch), and runs on it fly
+# differently from retail's. The test builds the install as it was without
+# TribesNext, as links: TribesNext's own files left out, and each file it
+# replaced taken from the .bak copy its installer kept.
+VANILLA_INSTALL = Path.home() / ".wine/drive_c/Dynamix/Tribes2Vanilla/GameData"
+RETAIL_GAMEDATA = Path.home() / ".cache/opentribes-retail-gamedata/GameData"
+TRIBESNEXT_FILES = {
+    ".cache/readme.txt", "base/t2csri.vl2", "base/t2csri_eula.txt", "console_client_discord.cs",
+    "console_client_patches.cs", "curl-ca-bundle.crt", "discord_game_sdk.dll", "libcurl.dll",
+    "Mssds3ds.m3d", "Mssdx7sn.m3d", "private.store", "public.store", "SDL3.dll", "soft_oal.dll",
+    "uninstall_TribesNEXT.exe", "CRASHLOG.TXT",
+}
 
 # Spawn: 10 m above Flatland's ground (z 100), facing +y, level, near the
 # mission area's south edge so the fastest case stays inside it.
@@ -283,13 +301,22 @@ function shrikeSeg(%i)
 
 function shrikeWatch()
 {
-   // A frame of 32 ms or more can make two moves, which this counts as one:
-   // the inputs after it would go out a move late and trigger 5 would not
-   // flip on the second, so a run with one after its ramp starts is void.
+   // A frame that moves the client's clock 32 ms or more can make two moves,
+   // which this counts as one: the inputs after it would go out a move late
+   // and trigger 5 would not flip on the second, so a run with one after its
+   // ramp starts is void. This runs on every millisecond of sim time, so the
+   // calls of one frame share a real time and the last of them has the
+   // frame's sim time.
    %r = getRealTime();
-   if ($ShrikeWatching && %r - $ShrikeFrame >= 32 && $ShrikeMove >= $ShrikeRampAt)
-      $ShrikeHitches = $ShrikeHitches SPC $ShrikeMove @ ":" @ (%r - $ShrikeFrame);
-   $ShrikeFrame = %r;
+   if (%r != $ShrikeFrameReal)
+   {
+      %step = $ShrikeFrameSim - $ShrikeFrameSim0;
+      if ($ShrikeWatching && %step >= 32 && $ShrikeMove >= $ShrikeRampAt)
+         $ShrikeHitches = $ShrikeHitches SPC $ShrikeMove @ ":" @ %step;
+      $ShrikeFrameSim0 = $ShrikeFrameSim;
+      $ShrikeFrameReal = %r;
+   }
+   $ShrikeFrameSim = getSimTime();
    if ($mvYaw == 0)
    {
       $ShrikeMove++;
@@ -337,6 +364,13 @@ function shrikeWatchStart()
 }
 """
 
+# Retail's clock drops the fraction of a millisecond each frame, so under Wine
+# the dedicated server runs at about 0.86 of real time and a full-speed client
+# makes moves faster than the server takes them; the server's move credit
+# throws the extra moves away (about one in seven): a tick with no line and
+# inputs out of step. The client runs slow enough (about 10 moves a second
+# against the server's 27 ticks) that the server takes every move.
+CLIENT_TIME_SCALE = 0.6
 RAMP = 60
 RAMP_DELTA = 0.02
 
@@ -381,6 +415,34 @@ class Pair:
         return ""
 
 
+def build_retail_gamedata(install: Path = VANILLA_INSTALL, dest: Path = RETAIL_GAMEDATA) -> Path:
+    """The install without TribesNext, as links to its files (see RETAIL_GAMEDATA)."""
+    if dest.exists():
+        shutil.rmtree(dest)
+    for src_dir, dirs, files in os.walk(install):
+        rel_dir = Path(src_dir).relative_to(install)
+        for name in files:
+            rel = rel_dir / name
+            # .sdft: TribesNext's font caches; .dso, _probe_: the game's own
+            # compiled scripts and old probes, which a sandbox leaves out.
+            if (str(rel) in TRIBESNEXT_FILES or name.endswith((".bak", ".dso", ".sdft"))
+                    or name.startswith("_probe_")):
+                continue
+            src = Path(src_dir) / name
+            if src.with_name(name + ".bak").exists():
+                src = src.with_name(name + ".bak")
+            (dest / rel_dir).mkdir(parents=True, exist_ok=True)
+            (dest / rel).symlink_to(src)
+    return dest
+
+
+def harness_extra(args) -> list[str]:
+    extra = ["--bin", str(args.bin)] if args.bin else []
+    if args.server == "retail" or args.vanilla:
+        extra += ["--vanilla", str(args.vanilla or build_retail_gamedata())]
+    return extra
+
+
 def harness(action: str, server: str, slot: int, extra: list[str] = ()) -> None:
     argv = [sys.executable, str(REPO / "scripts" / "harness.py"), action, "--only", server,
             "--slot", str(slot), "--mission", "Flatland", "--mission-type", "Construction",
@@ -405,7 +467,7 @@ def setup(pair: Pair) -> None:
             break
     else:
         sys.exit("the client never loaded the test functions")
-    pair.client("shrikeIn(0, 0, 0, 0, 0); shrikeWatchStart();")
+    pair.client(f"$timeScale = {CLIENT_TIME_SCALE}; shrikeIn(0, 0, 0, 0, 0); shrikeWatchStart();")
     for _ in range(5):
         pair.server("shrikeTrigger();")
         if pair.server_value("isObject($ShrikeTrig)") == "1":
@@ -530,7 +592,7 @@ def run_case(pair: Pair, case: int, out: Path, record: bool = False) -> Path:
     else:
         sys.exit("arming failed")
     pair.client(f"shrikeBegin({RAMP}, {RAMP_DELTA});")
-    end = time.monotonic() + ticks * TICK_MS / 1000 * 2 + 60
+    end = time.monotonic() + ticks * TICK_MS / 1000 / 0.2 + 60
     while pair.server_value("$ShrikeDone") != "1":
         if time.monotonic() > end:
             sys.exit("the run never finished")
@@ -753,7 +815,7 @@ def fresh_pair(server: str, slot: int, extra: list[str]) -> Pair:
 
 def cmd_phase0(args) -> None:
     """Each run of each case from a fresh start of the pair, then the check."""
-    extra = ["--bin", str(args.bin)] if args.bin else []
+    extra = harness_extra(args)
     cases = [int(c) for c in args.cases.split(",")]
     for case in cases:
         case_dir = args.out / f"case{case}"
@@ -845,12 +907,13 @@ def main() -> None:
     parser.add_argument("--cases", default="1,2,3,4,5")
     parser.add_argument("--out", type=Path)
     parser.add_argument("--bin", type=Path, help="OpenTribes binary for `up`")
+    parser.add_argument("--vanilla", type=Path,
+                        help="retail GameData the sandboxes are built from (harness.py --vanilla)")
     parser.add_argument("--record", action="store_true", help="film the client's window for each case")
     args = parser.parse_args()
 
     if args.action == "up":
-        extra = ["--bin", str(args.bin)] if args.bin else []
-        harness("up", args.server, args.slot, extra)
+        harness("up", args.server, args.slot, harness_extra(args))
     elif args.action == "down":
         subprocess.run([sys.executable, str(REPO / "scripts" / "harness.py"), "down", "--slot", str(args.slot)],
                        check=True)
