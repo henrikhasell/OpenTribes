@@ -27,7 +27,8 @@ player in it. Everything is keyed to moves, not to time:
   changes input between two moves. Inputs are held rates (throttle, keyboard
   yaw and pitch rates, the jet trigger), so every move of a segment is the
   same. A client frame of 32 ms or more can make two moves that it counts as
-  one, so a run with such a frame after the ramp starts is void.
+  one; the second flips no trigger 5 (below), and a run with such a move
+  after the ramp starts is void.
 - Before the Shrike exists the client turns its standing player by a fixed
   yaw on each of a few moves. A sample of that turn on the server says which
   of the player's moves was the first of it, so the server knows the
@@ -165,11 +166,14 @@ package ShrikeTest
          shrikeLog();
    }
 
-   // Trigger 5 throws a mine: the standing player must not.
+   // Trigger 5 throws a mine: the standing player must not. While it is
+   // armed, its flips check that every one of its moves flipped trigger 5.
    function Armor::onTrigger(%data, %player, %triggerNum, %val)
    {
       if (%triggerNum != 5)
          Parent::onTrigger(%data, %player, %triggerNum, %val);
+      else if ($ShrikeArming && %player == $ShrikeP)
+         shrikeFlip();
    }
 
    // onDamage runs inside the tick that damages the Shrike (onImpact ->
@@ -189,6 +193,18 @@ package ShrikeTest
    }
 };
 activatePackage(ShrikeTest);
+
+// A move that flips no trigger is a move the client made in the same frame
+// as the one before (it counted the two as one). The player recharges at the
+// start of its tick, before it calls onTrigger, so its counter has counted
+// this move; a step of two marks the move before as one with no flip.
+function shrikeFlip()
+{
+   %n = shrikeCount();
+   if ($ShrikeFlipAt !$= "" && %n != $ShrikeFlipAt + 1)
+      $ShrikeSkips = $ShrikeSkips SPC (%n - 1);
+   $ShrikeFlipAt = %n;
+}
 
 // The standing player is armed in this trigger, which calls back on the
 // server's ticks (every second tick for a hairTrigger).
@@ -225,6 +241,8 @@ function shrikeArm(%ramp, %delta, %xfm, %file, %ticks)
    $ShrikeFileName = %file;
    $ShrikeTicks = %ticks;
    $ShrikeMark = -1;
+   $ShrikeFlipAt = "";
+   $ShrikeSkips = "";
    $ShrikeDone = 0;
    $ShrikeArming = 1;
    echo("SHRIKEARM");
@@ -302,11 +320,10 @@ function shrikeSeg(%i)
 function shrikeWatch()
 {
    // A frame that moves the client's clock 32 ms or more can make two moves,
-   // which this counts as one: the inputs after it would go out a move late
-   // and trigger 5 would not flip on the second, so a run with one after its
-   // ramp starts is void. This runs on every millisecond of sim time, so the
-   // calls of one frame share a real time and the last of them has the
-   // frame's sim time.
+   // which this counts as one (the server sees the second flip no trigger).
+   // Noted to explain a void run. This runs on every millisecond of sim
+   // time, so the calls of one frame share a real time and the last of them
+   // has the frame's sim time.
    %r = getRealTime();
    if (%r != $ShrikeFrameReal)
    {
@@ -603,14 +620,28 @@ def run_case(pair: Pair, case: int, out: Path, record: bool = False) -> Path:
         go = float(client_value(pair, "$ShrikeGoTime") or 0)
         (out / f"case{case}.mp4.json").write_text(json.dumps(
             {"first_move_s": (go - recorder.start) / 1000.0}))
-    hitches = client_value(pair, "$ShrikeHitches").strip()
+    stalls = client_value(pair, "$ShrikeHitches").strip()
+    mark = int(pair.server_value("$ShrikeMark") or -1)
+    skips = [int(n) for n in pair.server_value("$ShrikeSkips").split()]
     pair.client("$ShrikeWatching = 0; shrikeIn(0, 0, 0, 0, 0);")
     pair.server("shrikeStop();")
     src = find_log(pair, name)
     dst = out / f"case{case}.csv"
-    write_csv(dst, parse_log(src))
+    rows = parse_log(src)
+    write_csv(dst, rows)
     shutil.move(src, out / f"case{case}.log")
-    return dst, hitches
+    # A move with no flip of trigger 5 after the ramp starts: the client made
+    # two moves in one frame and counted them as one, so every input after it
+    # went out a move late (and the Shrike's log misses that tick).
+    void = []
+    if late := [n for n in skips if n >= mark]:
+        void.append(f"standing player's moves {late} (ramp from {mark}) flipped no trigger")
+    ticks = [r["tick"] for r in rows]
+    if missing := sorted(set(range(ticks[-1] + 1)) - set(ticks)):
+        void.append(f"Shrike ticks {missing[:10]} flipped no trigger")
+    if void and stalls:
+        void.append(f"client frames of 32 ms or more of sim time at move:ms {stalls}")
+    return dst, "; ".join(void)
 
 
 # --- analysis ----------------------------------------------------------------
@@ -825,16 +856,19 @@ def cmd_phase0(args) -> None:
             if dst.exists():
                 print(f"case {case} run {k}: kept {dst}", flush=True)
                 continue
-            for attempt in range(1, 4):
+            for attempt in range(1, 7):
                 pair = fresh_pair(args.server, args.slot, extra)
                 tmp = case_dir / "tmp"
                 tmp.mkdir(exist_ok=True)
-                src, hitches = run_case(pair, case, tmp)
-                if hitches:
-                    # Not a result: the client may have made two moves in a
-                    # frame, so its inputs were not the case's.
-                    print(f"case {case} run {k}: void, the client stalled after its ramp "
-                          f"(move:ms {hitches}); again", flush=True)
+                src, void = run_case(pair, case, tmp)
+                if void:
+                    # Not a result: the client made two moves in a frame, so
+                    # its inputs were not the case's. Kept aside.
+                    void = case_dir / "void"
+                    void.mkdir(exist_ok=True)
+                    shutil.move(src, void / f"run{k}_attempt{attempt}.csv")
+                    shutil.move(tmp / f"case{case}.log", void / f"run{k}_attempt{attempt}.log")
+                    print(f"case {case} run {k}: void, {void}; again", flush=True)
                     continue
                 shutil.move(src, dst)
                 shutil.move(tmp / f"case{case}.log", case_dir / f"run{k}.log")
@@ -926,9 +960,8 @@ def main() -> None:
             run_dir = args.out / f"run{n}"
             run_dir.mkdir(exist_ok=True)
             for case in cases:
-                dst, hitches = run_case(pair, case, run_dir, args.record)
-                print(f"run {n} case {case}: {dst}" + (f" (client stalls: {hitches})" if hitches else ""),
-                      flush=True)
+                dst, void = run_case(pair, case, run_dir, args.record)
+                print(f"run {n} case {case}: {dst}" + (f" (void: {void})" if void else ""), flush=True)
     elif args.action == "phase0":
         cmd_phase0(args)
     elif args.action == "check":
