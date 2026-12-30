@@ -9,36 +9,46 @@ Runs against one harness pair (scripts/harness.py) on Flatland, Construction:
     python3 scripts/shrike_test.py compare DIR_A DIR_B    # retail against OpenTribes
     python3 scripts/shrike_test.py down --slot 2
 
+    # Reproducibility: 5 runs of each case, each from a fresh start of the
+    # pair, then a per-case PASS/FAIL (`check DIR` reruns the comparison).
+    python3 scripts/shrike_test.py phase0 --server retail --slot 2 --out DIR
+
 Each run makes a new Shrike at a fixed transform and mounts the client's
 player in it. Everything is keyed to moves, not to time:
 
-- The client runs slower than the server ($timeScale), so the server runs
-  each of its moves on a tick of its own as it arrives. A client faster than
-  its server would be held back on a queue whose depth depends on timing.
+- The server ticks its client's control object once for each move the client
+  sends, and only then; a move is never dropped. So the Shrike's ticks are
+  the client's moves, however the server's frames and ticks fall.
 - The client numbers its moves as it makes them (a move zeroes $mvYaw) and
   changes input between two moves. Inputs are held rates (throttle, keyboard
   yaw and pitch rates, the jet trigger), so every move of a segment is the
-  same.
+  same. A client frame of 32 ms or more can make two moves that it counts as
+  one, so a run with such a frame after the ramp starts is void.
 - Before the Shrike exists the client turns its standing player by a fixed
   yaw on each of a few moves. A sample of that turn on the server says which
   of the player's moves was the first of it, so the server knows the
   client's number for every move it runs, makes the Shrike between two moves
   and tells the client the number of its first move.
 
-The log is keyed to the Shrike's ticks: the pilot's energy is zeroed when
-the Shrike is made and recharges by 1/64 each tick the pilot runs, which is
-once per move it hands the Shrike. A trigger the pilot stands in calls back
-on the server's ticks (a dedicated server's frames are too far apart for a
-schedule), and each call writes one line: tick, sim time, position,
-rotation (axis-angle), velocity, damage, energy and damage state. A retail
-server runs two ticks in some frames, so its log skips ticks; comparisons
-use the ticks both logs have.
+The log has one line per tick of the Shrike. The client flips trigger 5 on
+every move, and a shape calls its datablock's onTrigger from its own tick
+when a move changes a trigger, so the Shrike calls back at the start of each
+of its ticks; no engine or retail script reads trigger 5 for a vehicle, and
+the test swallows it for the player (it would throw a mine). The pilot's
+energy, zeroed when the Shrike is made and recharged by 1/64 on each of its
+ticks, numbers the lines. Each line: tick, sim time, position, rotation
+(axis-angle), velocity, damage, energy and damage state, as the engine
+prints them; energy and damage include the next tick's recharge and repair,
+which the engine applies before it calls onTrigger. A destroyed Shrike runs no more ticks; its last line is
+written from onDamage in the tick that destroyed it.
 """
 import argparse
 import csv
+import hashlib
 import json
 import math
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -91,53 +101,82 @@ function shrikeCount()
    return mFloor($ShrikeP.getEnergyLevel() * 64 + 0.5);
 }
 
-function shrikeLog()
+function shrikeWrite(%t)
 {
    %v = $ShrikeV;
-   %t = shrikeCount();
-   %on = isObject(%v) && $ShrikeP.getObjectMount() == %v;
-   // Once the pilot is out (the Shrike destroyed), its counter is no clock:
-   // its death can zero it. The last line takes the tick onDamage saw.
-   if (!%on && $ShrikeDeadTick !$= "")
-      %t = $ShrikeDeadTick;
-   if (isObject(%v) && (%t != $ShrikeLast || !%on))
-   {
-      $ShrikeLast = %t;
-      $ShrikeFile.writeLine(%t SPC getSimTime() SPC %v.getTransform() SPC %v.getVelocity() SPC
-         %v.getDamageLevel() SPC %v.getEnergyLevel() SPC %v.getDamageState());
-   }
-   if (%t >= $ShrikeTicks || !%on)
-   {
-      $ShrikeActive = 0;
-      $ShrikeFile.close();
-      $ShrikeFile.delete();
-      $ShrikeDone = 1;
-   }
+   $ShrikeFile.writeLine(%t SPC getSimTime() SPC %v.getTransform() SPC %v.getVelocity() SPC
+      %v.getDamageLevel() SPC %v.getEnergyLevel() SPC %v.getDamageState());
 }
 
-// Notes the tick the Shrike is destroyed in. onDamage runs inside the tick
-// that damages it (onImpact -> damageObject -> applyDamage); the pilot's
-// counter is read before the destruction can kill the pilot and zero it,
-// and the pilot recharges after its Shrike ticks, so the tick is one on.
+function shrikeEnd()
+{
+   $ShrikeActive = 0;
+   $ShrikeFile.close();
+   $ShrikeFile.delete();
+   $ShrikeDone = 1;
+}
+
+// Called at the start of each of the Shrike's ticks (see onTrigger below),
+// before the tick moves it: its position, rotation and velocity are as the
+// last tick left them, and the pilot, which recharges after its Shrike's
+// tick, has counted that tick. Its energy and damage are a step on: the
+// engine recharges and repairs a shape at the start of its tick, before it
+// calls onTrigger.
+function shrikeLog()
+{
+   %t = shrikeCount();
+   if (%t == $ShrikeLast)
+      return;
+   $ShrikeLast = %t;
+   shrikeWrite(%t);
+   if (%t >= $ShrikeTicks)
+      shrikeEnd();
+}
+
 package ShrikeTest
 {
+   // The client flips trigger 5 on every move, and a shape calls onTrigger
+   // from its own tick whenever a move changes a trigger, so the Shrike calls
+   // this once on each of its ticks. No engine code reads trigger 5 for a
+   // vehicle, and the Shrike's script only reads trigger 0.
+   function ScoutFlyer::onTrigger(%data, %obj, %trigger, %state)
+   {
+      if (%trigger != 5)
+         Parent::onTrigger(%data, %obj, %trigger, %state);
+      else if ($ShrikeActive && %obj == $ShrikeV)
+         shrikeLog();
+   }
+
+   // Trigger 5 throws a mine: the standing player must not.
+   function Armor::onTrigger(%data, %player, %triggerNum, %val)
+   {
+      if (%triggerNum != 5)
+         Parent::onTrigger(%data, %player, %triggerNum, %val);
+   }
+
+   // onDamage runs inside the tick that damages the Shrike (onImpact ->
+   // damageObject -> applyDamage). A destroyed Shrike's pilot runs no more
+   // moves, so its last line is written here, in the tick that destroyed it:
+   // the pilot's counter, read before the destruction can kill the pilot and
+   // zero it, has not counted this tick yet.
    function VehicleData::onDamage(%this, %obj)
    {
       %n = shrikeCount();
       Parent::onDamage(%this, %obj);
-      if (%obj == $ShrikeV && $ShrikeDeadTick $= "" && %obj.getDamageState() $= "Destroyed")
-         $ShrikeDeadTick = %n + 1;
+      if ($ShrikeActive && %obj == $ShrikeV && %obj.getDamageState() $= "Destroyed")
+      {
+         shrikeWrite(%n + 1);
+         shrikeEnd();
+      }
    }
 };
 activatePackage(ShrikeTest);
 
-// The pilot stands in this trigger, which calls back on the server's ticks:
-// a dedicated server's frames are too far apart for a schedule to see each.
+// The standing player is armed in this trigger, which calls back on the
+// server's ticks (every second tick for a hairTrigger).
 function hairTrigger::onTickTrigger(%data, %trig)
 {
-   if ($ShrikeActive)
-      shrikeLog();
-   else if ($ShrikeArming)
+   if ($ShrikeArming)
       shrikeArmTick();
 }
 
@@ -169,7 +208,6 @@ function shrikeArm(%ramp, %delta, %xfm, %file, %ticks)
    $ShrikeTicks = %ticks;
    $ShrikeMark = -1;
    $ShrikeDone = 0;
-   $ShrikeDeadTick = "";
    $ShrikeArming = 1;
    echo("SHRIKEARM");
 }
@@ -198,7 +236,6 @@ function shrikeSpawn(%d)
 {
    %c = ClientGroup.getObject(0);
    %p = $ShrikeP;
-   $ShrikeLast = -1;
    $ShrikeFile = new FileObject();
    $ShrikeFile.openForWrite($ShrikeFileName);
    %v = new FlyingVehicle() { dataBlock = ScoutFlyer; team = 1; teamBought = 1; respawn = "0"; mountable = 1; };
@@ -208,8 +245,9 @@ function shrikeSpawn(%d)
    %v.mountObject(%p, 0);
    %p.setEnergyLevel(0);
    commandToClient(%c, 'ShrikeGo', %d);
+   $ShrikeLast = 0;
+   shrikeWrite(0);
    $ShrikeActive = 1;
-   shrikeLog();
    echo("SHRIKESPAWN v=" @ %v @ " d=" @ %d @ " mount=" @ %p.getObjectMount() @ " ctl=" @ %c.getControlObject());
 }
 """
@@ -245,9 +283,17 @@ function shrikeSeg(%i)
 
 function shrikeWatch()
 {
+   // A frame of 32 ms or more can make two moves, which this counts as one:
+   // the inputs after it would go out a move late and trigger 5 would not
+   // flip on the second, so a run with one after its ramp starts is void.
+   %r = getRealTime();
+   if ($ShrikeWatching && %r - $ShrikeFrame >= 32 && $ShrikeMove >= $ShrikeRampAt)
+      $ShrikeHitches = $ShrikeHitches SPC $ShrikeMove @ ":" @ (%r - $ShrikeFrame);
+   $ShrikeFrame = %r;
    if ($mvYaw == 0)
    {
       $ShrikeMove++;
+      $mvTriggerCount5++;
       shrikeOnMove($ShrikeMove);
       $mvYaw = 0.0000001;
    }
@@ -272,6 +318,8 @@ function shrikeBegin(%ramp, %delta)
    $ShrikeDelta = %delta;
    $ShrikeM0 = -1;
    $ShrikeRampAt = $ShrikeMove + 4;
+   $ShrikeHitches = "";
+   $ShrikeWatching = 1;
 }
 
 function clientCmdShrikeGo(%d)
@@ -289,12 +337,6 @@ function shrikeWatchStart()
 }
 """
 
-# The client runs slower than either server (and well below the retail
-# server's 0.83 of real time), so every move it makes is run by the server
-# on its own tick: a server with moves in hand runs one per
-# tick, so a client faster than the server would run behind it on a queue
-# whose length depends on timing.
-CLIENT_TIME_SCALE = float(os.environ.get("SHRIKE_TIME_SCALE", "0.6"))  # lower it for a server under a debugger
 RAMP = 60
 RAMP_DELTA = 0.02
 
@@ -363,18 +405,13 @@ def setup(pair: Pair) -> None:
             break
     else:
         sys.exit("the client never loaded the test functions")
-    pair.client(f"$timeScale = {CLIENT_TIME_SCALE}; shrikeIn(0, 0, 0, 0, 0); shrikeWatchStart();")
-    # One move per packet, so the server's samples (one per server tick) see
-    # most of the Shrike's ticks rather than every other one.
-    pair.client("$pref::Net::PacketRateToServer = 32; $pref::Net::PacketSize = 450; "
-                "ServerConnection.checkMaxRate();")
+    pair.client("shrikeIn(0, 0, 0, 0, 0); shrikeWatchStart();")
     for _ in range(5):
         pair.server("shrikeTrigger();")
         if pair.server_value("isObject($ShrikeTrig)") == "1":
             break
-    # The first run after a fresh setup once lost its first segment; give the
-    # client's move counter time to settle before anything is keyed to it.
-    time.sleep(3)
+    else:
+        sys.exit("the server never made the arming trigger")
 
 
 def enter_trigger(pair: Pair) -> None:
@@ -493,7 +530,7 @@ def run_case(pair: Pair, case: int, out: Path, record: bool = False) -> Path:
     else:
         sys.exit("arming failed")
     pair.client(f"shrikeBegin({RAMP}, {RAMP_DELTA});")
-    end = time.monotonic() + ticks * TICK_MS / 1000 / (CLIENT_TIME_SCALE * 0.9) + 40
+    end = time.monotonic() + ticks * TICK_MS / 1000 * 2 + 60
     while pair.server_value("$ShrikeDone") != "1":
         if time.monotonic() > end:
             sys.exit("the run never finished")
@@ -504,13 +541,14 @@ def run_case(pair: Pair, case: int, out: Path, record: bool = False) -> Path:
         go = float(client_value(pair, "$ShrikeGoTime") or 0)
         (out / f"case{case}.mp4.json").write_text(json.dumps(
             {"first_move_s": (go - recorder.start) / 1000.0}))
-    pair.client("shrikeIn(0, 0, 0, 0, 0);")
+    hitches = client_value(pair, "$ShrikeHitches").strip()
+    pair.client("$ShrikeWatching = 0; shrikeIn(0, 0, 0, 0, 0);")
     pair.server("shrikeStop();")
     src = find_log(pair, name)
     dst = out / f"case{case}.csv"
     write_csv(dst, parse_log(src))
-    src.unlink()
-    return dst
+    shutil.move(src, out / f"case{case}.log")
+    return dst, hitches
 
 
 # --- analysis ----------------------------------------------------------------
@@ -688,13 +726,122 @@ def cmd_plot(args) -> None:
         print(args.out / f"case{case}-graphs.png")
 
 
+# --- phase 0: reproducibility -----------------------------------------------
+
+def mem_available_gb() -> float:
+    with open("/proc/meminfo") as f:
+        for line in f:
+            if line.startswith("MemAvailable:"):
+                return int(line.split()[1]) / 1024 / 1024
+    return 0.0
+
+
+def fresh_pair(server: str, slot: int, extra: list[str]) -> Pair:
+    """Stop the slot's pair and start it again from a new sandbox."""
+    subprocess.run([sys.executable, str(REPO / "scripts" / "harness.py"), "down", "--slot", str(slot)],
+                   check=True)
+    end = time.monotonic() + 300
+    while mem_available_gb() < 4.0:
+        if time.monotonic() > end:
+            sys.exit(f"only {mem_available_gb():.1f} GB available; need 4 GB to start a pair")
+        time.sleep(10)
+    harness("up", server, slot, extra)
+    pair = Pair(server, slot)
+    setup(pair)
+    return pair
+
+
+def cmd_phase0(args) -> None:
+    """Each run of each case from a fresh start of the pair, then the check."""
+    extra = ["--bin", str(args.bin)] if args.bin else []
+    cases = [int(c) for c in args.cases.split(",")]
+    for case in cases:
+        case_dir = args.out / f"case{case}"
+        case_dir.mkdir(parents=True, exist_ok=True)
+        for k in range(1, args.runs + 1):
+            dst = case_dir / f"run{k}.csv"
+            if dst.exists():
+                print(f"case {case} run {k}: kept {dst}", flush=True)
+                continue
+            for attempt in range(1, 4):
+                pair = fresh_pair(args.server, args.slot, extra)
+                tmp = case_dir / "tmp"
+                tmp.mkdir(exist_ok=True)
+                src, hitches = run_case(pair, case, tmp)
+                if hitches:
+                    # Not a result: the client may have made two moves in a
+                    # frame, so its inputs were not the case's.
+                    print(f"case {case} run {k}: void, the client stalled after its ramp "
+                          f"(move:ms {hitches}); again", flush=True)
+                    continue
+                shutil.move(src, dst)
+                shutil.move(tmp / f"case{case}.log", case_dir / f"run{k}.log")
+                tmp.rmdir()
+                print(f"case {case} run {k}: {dst}", flush=True)
+                break
+            else:
+                sys.exit(f"case {case} run {k}: the client stalled in every attempt")
+    subprocess.run([sys.executable, str(REPO / "scripts" / "harness.py"), "down", "--slot", str(args.slot)],
+                   check=True)
+    sys.exit(0 if check(args.out, cases, args.runs) else 1)
+
+
+CLOCK_FIELDS = ("simtime",)
+
+
+def without_clocks(path: Path) -> bytes:
+    """The CSV's text with its clock columns (sim time) cut out."""
+    lines = path.read_bytes().replace(b"\r\n", b"\n").split(b"\n")
+    header = lines[0].decode().split(",")
+    keep = [i for i, f in enumerate(header) if f not in CLOCK_FIELDS]
+    return b"\n".join(b",".join(line.split(b",")[i] for i in keep) for line in lines if line)
+
+
+def check(root: Path, cases: list[int], runs: int) -> bool:
+    """Per case: every run logs ticks 0..end with none missing, and the runs'
+    files are byte-identical once the clock columns are cut out."""
+    ok = True
+    for case in cases:
+        name, ticks, _ = CASES[case]
+        files = sorted((root / f"case{case}").glob("run*.csv"))
+        problems = []
+        if len(files) != runs:
+            problems.append(f"{len(files)} runs, not {runs}")
+        texts = [without_clocks(f) for f in files]
+        tick_sets = []
+        for f, text in zip(files, texts):
+            rows = list(csv.DictReader(text.decode().splitlines()))
+            got = [int(r["tick"]) for r in rows]
+            tick_sets.append(got)
+            if got != list(range(len(got))):
+                missing = sorted(set(range(got[-1] + 1)) - set(got)) if got else []
+                problems.append(f"{f.name}: ticks are not 0..{got[-1] if got else '?'} in order "
+                                f"(missing {missing[:10]})")
+            elif got[-1] != ticks and rows[-1]["state"] != "Destroyed":
+                problems.append(f"{f.name}: ends at tick {got[-1]}, not {ticks}, and not destroyed")
+        for f, text in zip(files[1:], texts[1:]):
+            if text != texts[0]:
+                a, b = texts[0].split(b"\n"), text.split(b"\n")
+                line = next((i for i in range(min(len(a), len(b))) if a[i] != b[i]), min(len(a), len(b)))
+                problems.append(f"{f.name} differs from {files[0].name} from line {line + 1}")
+        digests = sorted({hashlib.sha256(t).hexdigest()[:16] for t in texts})
+        span = f"ticks 0..{tick_sets[0][-1]}" if tick_sets and tick_sets[0] else "no ticks"
+        verdict = "PASS" if not problems else "FAIL"
+        ok &= not problems
+        print(f"case {case} ({name}): {verdict}  {len(files)} runs, {span}, "
+              f"sha256 without sim time: {' '.join(digests)}")
+        for problem in problems:
+            print(f"   {problem}")
+    return ok
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("action", choices=["up", "down", "run", "spread", "compare", "plot"])
+    parser.add_argument("action", choices=["up", "down", "run", "phase0", "check", "spread", "compare", "plot"])
     parser.add_argument("dirs", nargs="*", type=Path)
     parser.add_argument("--server", choices=["retail", "opentribes"], default="retail")
     parser.add_argument("--slot", type=int, default=2)
-    parser.add_argument("--runs", type=int, default=3)
+    parser.add_argument("--runs", type=int, default=5)
     parser.add_argument("--cases", default="1,2,3,4,5")
     parser.add_argument("--out", type=Path)
     parser.add_argument("--bin", type=Path, help="OpenTribes binary for `up`")
@@ -716,8 +863,14 @@ def main() -> None:
             run_dir = args.out / f"run{n}"
             run_dir.mkdir(exist_ok=True)
             for case in cases:
-                dst = run_case(pair, case, run_dir, args.record)
-                print(f"run {n} case {case}: {dst}", flush=True)
+                dst, hitches = run_case(pair, case, run_dir, args.record)
+                print(f"run {n} case {case}: {dst}" + (f" (client stalls: {hitches})" if hitches else ""),
+                      flush=True)
+    elif args.action == "phase0":
+        cmd_phase0(args)
+    elif args.action == "check":
+        root = args.dirs[0] if args.dirs else args.out
+        sys.exit(0 if check(root, [int(c) for c in args.cases.split(",")], args.runs) else 1)
     elif args.action == "spread":
         args.dir = args.dirs[0]
         cmd_spread(args)
