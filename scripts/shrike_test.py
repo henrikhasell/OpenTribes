@@ -864,10 +864,11 @@ def cmd_phase0(args) -> None:
                 if void:
                     # Not a result: the client made two moves in a frame, so
                     # its inputs were not the case's. Kept aside.
-                    void = case_dir / "void"
-                    void.mkdir(exist_ok=True)
-                    shutil.move(src, void / f"run{k}_attempt{attempt}.csv")
-                    shutil.move(tmp / f"case{case}.log", void / f"run{k}_attempt{attempt}.log")
+                    aside = case_dir / "void"
+                    aside.mkdir(exist_ok=True)
+                    shutil.move(src, aside / f"run{k}_attempt{attempt}.csv")
+                    shutil.move(tmp / f"case{case}.log", aside / f"run{k}_attempt{attempt}.log")
+                    (aside / f"run{k}_attempt{attempt}.txt").write_text(void + "\n")
                     print(f"case {case} run {k}: void, {void}; again", flush=True)
                     continue
                 shutil.move(src, dst)
