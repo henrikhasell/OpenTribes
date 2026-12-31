@@ -916,10 +916,23 @@ def cmd_phase0(args) -> None:
                 print(f"case {case} run {k}: kept {dst}", flush=True)
                 continue
             for attempt in range(1, 7):
-                pair = fresh_pair(args.server, args.slot, extra)
                 tmp = case_dir / "tmp"
                 tmp.mkdir(exist_ok=True)
-                src, void = run_case(pair, case, tmp, args.record)
+                # A pair that fails to start (the player never spawns, a
+                # probe is never loaded) gives no line of data: start it again.
+                for start in range(1, 4):
+                    try:
+                        pair = fresh_pair(args.server, args.slot, extra)
+                        src, void = run_case(pair, case, tmp, args.record)
+                        break
+                    except SystemExit as e:
+                        with (case_dir / "restarts.txt").open("a") as f:
+                            f.write(f"run {k} attempt {attempt} start {start}: {e}\n")
+                        print(f"case {case} run {k}: the pair failed ({e}); starting it again", flush=True)
+                        for left in tmp.iterdir():
+                            left.unlink()
+                else:
+                    sys.exit(f"case {case} run {k}: the pair failed to start three times")
                 if void:
                     # Not a result: the client made two moves in a frame, so
                     # its inputs were not the case's. Kept aside.
