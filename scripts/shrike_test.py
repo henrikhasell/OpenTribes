@@ -12,6 +12,16 @@ Runs against one harness pair (scripts/harness.py) on Flatland, Construction:
     # Reproducibility: 5 runs of each case, each from a fresh start of the
     # pair, then a per-case PASS/FAIL (`check DIR` reruns the comparison).
     python3 scripts/shrike_test.py phase0 --server retail --slot 2 --out DIR
+    # The same against the OpenTribes server; each of its runs must also be
+    # byte-identical to retail's.
+    python3 scripts/shrike_test.py phase0 --server opentribes --bin BIN --out OTDIR
+    python3 scripts/shrike_test.py check OTDIR --against DIR
+
+    # Evidence: one filmed run of each case per server (--record keeps the
+    # take beside the run's CSV), then the films side by side and graphs.
+    python3 scripts/shrike_test.py phase0 --server retail --runs 1 --record --out RETAIL
+    python3 scripts/shrike_test.py sidebyside RETAIL OT --labels "Retail,OpenTribes" --out DIR
+    python3 scripts/shrike_test.py plot RETAIL OT --out DIR
 
 Both pairs are built from the vanilla install without TribesNext
 (RETAIL_GAMEDATA), unless --vanilla names another GameData.
@@ -828,6 +838,38 @@ def cmd_plot(args) -> None:
         print(args.out / f"case{case}-graphs.png")
 
 
+def cmd_sidebyside(args) -> None:
+    """Per case: the filmed runs of two folders side by side (the first left),
+    each cut to start 1 s before the Shrike's first move, and a poster frame."""
+    args.out.mkdir(parents=True, exist_ok=True)
+    labels = args.labels.split(",") if args.labels else [args.a.name, args.b.name]
+    for i, text in enumerate(labels):
+        subprocess.run(["magick", "-size", "640x32", "xc:#1a1a19", "-fill", "#f0efec", "-pointsize", "20",
+                        "-gravity", "center", "-annotate", "+0+0", text, str(args.out / f"label{i}.png")],
+                       check=True)
+    moves_per_s = CLIENT_TIME_SCALE * 1000 / TICK_MS
+    for case in sorted(CASES):
+        takes = [first_run(d, case).with_suffix(".mp4") for d in (args.a, args.b)]
+        if not all(t.exists() for t in takes):
+            continue
+        rows = read_csv(first_run(args.a, case))
+        dur = 1.0 + (max(rows) + 1) / moves_per_s + 2.0
+        inputs = []
+        for i, take in enumerate(takes):
+            first = json.loads(Path(str(take) + ".json").read_text())["first_move_s"]
+            inputs += ["-ss", f"{max(0.0, first - 1.0):.2f}", "-t", f"{dur:.2f}", "-i", str(take),
+                       "-loop", "1", "-i", str(args.out / f"label{i}.png")]
+        fc = ("[0:v]scale=640:480,setpts=PTS-STARTPTS[a];[2:v]scale=640:480,setpts=PTS-STARTPTS[b];"
+              "[1:v][a]vstack=shortest=1[l];[3:v][b]vstack=shortest=1[r];[l][r]hstack[v]")
+        out = args.out / f"case{case}-side-by-side.mp4"
+        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", *inputs, "-filter_complex", fc, "-map", "[v]",
+                        "-c:v", "libx264", "-preset", "slow", "-crf", "30", "-pix_fmt", "yuv420p",
+                        "-movflags", "+faststart", str(out)], check=True)
+        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-ss", f"{dur / 2:.2f}", "-i", str(out),
+                        "-frames:v", "1", str(args.out / f"case{case}-poster.png")], check=True)
+        print(out)
+
+
 # --- phase 0: reproducibility -----------------------------------------------
 
 def mem_available_gb() -> float:
@@ -913,9 +955,11 @@ def without_clocks(path: Path) -> bytes:
     return b"\n".join(b",".join(line.split(b",")[i] for i in keep) for line in lines if line)
 
 
-def check(root: Path, cases: list[int], runs: int) -> bool:
+def check(root: Path, cases: list[int], runs: int, against: Path | None = None) -> bool:
     """Per case: every run logs ticks 0..end with none missing, and the runs'
-    files are byte-identical once the clock columns are cut out."""
+    files are byte-identical once the clock columns are cut out. With
+    `against`, they must also be byte-identical to that folder's first run
+    (retail against OpenTribes)."""
     ok = True
     for case in cases:
         name, ticks, _ = CASES[case]
@@ -940,6 +984,13 @@ def check(root: Path, cases: list[int], runs: int) -> bool:
                 a, b = texts[0].split(b"\n"), text.split(b"\n")
                 line = next((i for i in range(min(len(a), len(b))) if a[i] != b[i]), min(len(a), len(b)))
                 problems.append(f"{f.name} differs from {files[0].name} from line {line + 1}")
+        if against is not None and texts:
+            ref = without_clocks(first_run(against, case))
+            for f, text in zip(files, texts):
+                if text != ref:
+                    a, b = ref.split(b"\n"), text.split(b"\n")
+                    line = next((i for i in range(min(len(a), len(b))) if a[i] != b[i]), min(len(a), len(b)))
+                    problems.append(f"{f.name} differs from {against.name}'s from line {line + 1}")
         digests = sorted({hashlib.sha256(t).hexdigest()[:16] for t in texts})
         span = f"ticks 0..{tick_sets[0][-1]}" if tick_sets and tick_sets[0] else "no ticks"
         verdict = "PASS" if not problems else "FAIL"
@@ -953,7 +1004,8 @@ def check(root: Path, cases: list[int], runs: int) -> bool:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("action", choices=["up", "down", "run", "phase0", "check", "spread", "compare", "plot"])
+    parser.add_argument("action", choices=["up", "down", "run", "phase0", "check", "spread", "compare", "plot",
+                                           "sidebyside"])
     parser.add_argument("dirs", nargs="*", type=Path)
     parser.add_argument("--server", choices=["retail", "opentribes"], default="retail")
     parser.add_argument("--slot", type=int, default=2)
@@ -964,6 +1016,8 @@ def main() -> None:
     parser.add_argument("--vanilla", type=Path,
                         help="retail GameData the sandboxes are built from (harness.py --vanilla)")
     parser.add_argument("--record", action="store_true", help="film the client's window for each case")
+    parser.add_argument("--labels", help="sidebyside: the two halves' captions, comma-separated")
+    parser.add_argument("--against", type=Path, help="check: the runs must also match this folder's")
     args = parser.parse_args()
 
     if args.action == "up":
@@ -986,7 +1040,7 @@ def main() -> None:
         cmd_phase0(args)
     elif args.action == "check":
         root = args.dirs[0] if args.dirs else args.out
-        sys.exit(0 if check(root, [int(c) for c in args.cases.split(",")], args.runs) else 1)
+        sys.exit(0 if check(root, [int(c) for c in args.cases.split(",")], args.runs, args.against) else 1)
     elif args.action == "spread":
         args.dir = args.dirs[0]
         cmd_spread(args)
@@ -996,6 +1050,9 @@ def main() -> None:
     elif args.action == "plot":
         args.a, args.b = args.dirs
         cmd_plot(args)
+    elif args.action == "sidebyside":
+        args.a, args.b = args.dirs
+        cmd_sidebyside(args)
 
 
 if __name__ == "__main__":
