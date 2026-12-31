@@ -745,6 +745,16 @@ def runs_in(path: Path) -> list[Path]:
     return sorted(p for p in path.iterdir() if p.is_dir() and p.name.startswith("run"))
 
 
+def first_run(root: Path, case: int) -> Path:
+    """A case's first run, in a `run` folder (runN/caseC.csv) or a `phase0` one
+    (caseC/run1.csv)."""
+    phase0 = root / f"case{case}" / "run1.csv"
+    if phase0.exists():
+        return phase0
+    runs = runs_in(root)
+    return runs[0] / f"case{case}.csv" if runs else phase0
+
+
 def cmd_spread(args) -> None:
     runs = runs_in(args.dir)
     for case in sorted(CASES):
@@ -786,10 +796,9 @@ def cmd_plot(args) -> None:
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
-    ra, rb = runs_in(args.a), runs_in(args.b)
     args.out.mkdir(parents=True, exist_ok=True)
     for case in sorted(CASES):
-        fa, fb = ra[0] / f"case{case}.csv", rb[0] / f"case{case}.csv"
+        fa, fb = first_run(args.a, case), first_run(args.b, case)
         if not fa.exists() or not fb.exists():
             continue
         la, lb = read_csv(fa), read_csv(fb)
@@ -844,6 +853,14 @@ def fresh_pair(server: str, slot: int, extra: list[str]) -> Pair:
     return pair
 
 
+def move_film(src_dir: Path, case: int, stem: Path) -> None:
+    """With --record, the take and its first-move time go beside the run's CSV."""
+    for suffix in (".mp4", ".mp4.json"):
+        take = src_dir / f"case{case}{suffix}"
+        if take.exists():
+            shutil.move(take, stem.with_name(stem.name + suffix))
+
+
 def cmd_phase0(args) -> None:
     """Each run of each case from a fresh start of the pair, then the check."""
     extra = harness_extra(args)
@@ -860,7 +877,7 @@ def cmd_phase0(args) -> None:
                 pair = fresh_pair(args.server, args.slot, extra)
                 tmp = case_dir / "tmp"
                 tmp.mkdir(exist_ok=True)
-                src, void = run_case(pair, case, tmp)
+                src, void = run_case(pair, case, tmp, args.record)
                 if void:
                     # Not a result: the client made two moves in a frame, so
                     # its inputs were not the case's. Kept aside.
@@ -869,10 +886,12 @@ def cmd_phase0(args) -> None:
                     shutil.move(src, aside / f"run{k}_attempt{attempt}.csv")
                     shutil.move(tmp / f"case{case}.log", aside / f"run{k}_attempt{attempt}.log")
                     (aside / f"run{k}_attempt{attempt}.txt").write_text(void + "\n")
+                    move_film(tmp, case, aside / f"run{k}_attempt{attempt}")
                     print(f"case {case} run {k}: void, {void}; again", flush=True)
                     continue
                 shutil.move(src, dst)
                 shutil.move(tmp / f"case{case}.log", case_dir / f"run{k}.log")
+                move_film(tmp, case, case_dir / f"run{k}")
                 tmp.rmdir()
                 print(f"case {case} run {k}: {dst}", flush=True)
                 break
