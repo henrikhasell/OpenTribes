@@ -449,9 +449,15 @@ function vtestWatchStart()
 # the dedicated server runs at about 0.86 of real time and a full-speed client
 # makes moves faster than the server takes them; the server's move credit
 # throws the extra moves away (about one in seven): a tick with no line and
-# inputs out of step. The client runs slow enough (about 10 moves a second
+# inputs out of step. The client runs slow enough (about 7 moves a second
 # against the server's 27 ticks) that the server takes every move.
-CLIENT_TIME_SCALE = 0.6
+#
+# The Wine client sometimes holds a frame for 40-80 ms of real time (most
+# often a second or so after the vehicle is made); a frame of 32 ms or more of
+# the client's sim time can make two moves that it counts as one (a void
+# run). At 0.4 such a frame is under 32 ms of sim time. The moves themselves
+# do not depend on the time scale: the server runs one tick per move.
+CLIENT_TIME_SCALE = 0.4
 RAMP = 60
 RAMP_DELTA = 0.02
 
@@ -980,7 +986,7 @@ def cmd_phase0(args) -> None:
             if dst.exists():
                 print(f"case {case} run {k}: kept {dst}", flush=True)
                 continue
-            for attempt in range(1, 7):
+            for attempt in range(1, 13):
                 tmp = case_dir / "tmp"
                 tmp.mkdir(exist_ok=True)
                 # A pair that fails to start (the player never spawns, a
