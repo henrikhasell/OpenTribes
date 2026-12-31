@@ -1,36 +1,37 @@
 #!/usr/bin/env python3
-"""Fly a Shrike (ScoutFlyer) with the retail client and log it on the server.
+"""Drive a vehicle with the retail client and log it on the server.
 
-Runs against one harness pair (scripts/harness.py) on Flatland, Construction:
+Runs against one harness pair (scripts/harness.py) on Flatland, Construction.
+--vehicle picks the vehicle (default shrike); see VEHICLES.
 
-    python3 scripts/shrike_test.py up --server retail --slot 2
-    python3 scripts/shrike_test.py run --server retail --slot 2 --runs 3 --out DIR
-    python3 scripts/shrike_test.py spread DIR             # run-to-run divergence
-    python3 scripts/shrike_test.py compare DIR_A DIR_B    # retail against OpenTribes
-    python3 scripts/shrike_test.py down --slot 2
+    python3 scripts/vehicle_test.py up --server retail --slot 2
+    python3 scripts/vehicle_test.py run --vehicle wildcat --server retail --slot 2 --runs 3 --out DIR
+    python3 scripts/vehicle_test.py spread DIR             # run-to-run divergence
+    python3 scripts/vehicle_test.py compare DIR_A DIR_B    # retail against OpenTribes
+    python3 scripts/vehicle_test.py down --slot 2
 
     # Reproducibility: 5 runs of each case, each from a fresh start of the
     # pair, then a per-case PASS/FAIL (`check DIR` reruns the comparison).
-    python3 scripts/shrike_test.py phase0 --server retail --slot 2 --out DIR
+    python3 scripts/vehicle_test.py phase0 --vehicle wildcat --server retail --slot 2 --out DIR
     # The same against the OpenTribes server; each of its runs must also be
     # byte-identical to retail's.
-    python3 scripts/shrike_test.py phase0 --server opentribes --bin BIN --out OTDIR
-    python3 scripts/shrike_test.py check OTDIR --against DIR
+    python3 scripts/vehicle_test.py phase0 --vehicle wildcat --server opentribes --bin BIN --out OTDIR
+    python3 scripts/vehicle_test.py check --vehicle wildcat OTDIR --against DIR
 
     # Evidence: one filmed run of each case per server (--record keeps the
     # take beside the run's CSV), then the films side by side and graphs.
-    python3 scripts/shrike_test.py phase0 --server retail --runs 1 --record --out RETAIL
-    python3 scripts/shrike_test.py sidebyside RETAIL OT --labels "Retail,OpenTribes" --out DIR
-    python3 scripts/shrike_test.py plot RETAIL OT --out DIR
+    python3 scripts/vehicle_test.py phase0 --server retail --runs 1 --record --out RETAIL
+    python3 scripts/vehicle_test.py sidebyside RETAIL OT --labels "Retail,OpenTribes" --out DIR
+    python3 scripts/vehicle_test.py plot RETAIL OT --out DIR
 
 Both pairs are built from the vanilla install without TribesNext
 (RETAIL_GAMEDATA), unless --vanilla names another GameData.
 
-Each run makes a new Shrike at a fixed transform and mounts the client's
-player in it. Everything is keyed to moves, not to time:
+Each run makes a new vehicle at a fixed transform and mounts the client's
+player in its pilot's seat. Everything is keyed to moves, not to time:
 
 - The server ticks its client's control object once for each move it takes
-  from the client, and only then, so the Shrike's ticks are the client's
+  from the client, and only then, so the vehicle's ticks are the client's
   moves however the server's frames and ticks fall. The client runs slower
   than the server ($timeScale), which would otherwise throw moves away.
 - The client numbers its moves as it makes them (a move zeroes $mvYaw) and
@@ -39,23 +40,24 @@ player in it. Everything is keyed to moves, not to time:
   same. A client frame of 32 ms or more can make two moves that it counts as
   one; the second flips no trigger 5 (below), and a run with such a move
   after the ramp starts is void.
-- Before the Shrike exists the client turns its standing player by a fixed
+- Before the vehicle exists the client turns its standing player by a fixed
   yaw on each of a few moves. A sample of that turn on the server says which
   of the player's moves was the first of it, so the server knows the
-  client's number for every move it runs, makes the Shrike between two moves
+  client's number for every move it runs, makes the vehicle between two moves
   and tells the client the number of its first move.
 
-The log has one line per tick of the Shrike. The client flips trigger 5 on
+The log has one line per tick of the vehicle. The client flips trigger 5 on
 every move, and a shape calls its datablock's onTrigger from its own tick
-when a move changes a trigger, so the Shrike calls back at the start of each
+when a move changes a trigger, so the vehicle calls back at the start of each
 of its ticks; no engine or retail script reads trigger 5 for a vehicle, and
 the test swallows it for the player (it would throw a mine). The pilot's
-energy, zeroed when the Shrike is made and recharged by 1/64 on each of its
+energy, zeroed when the vehicle is made and recharged by 1/64 on each of its
 ticks, numbers the lines. Each line: tick, sim time, position, rotation
 (axis-angle), velocity, damage, energy and damage state, as the engine
 prints them; energy and damage include the next tick's recharge and repair,
-which the engine applies before it calls onTrigger. A destroyed Shrike runs no more ticks; its last line is
-written from onDamage in the tick that destroyed it.
+which the engine applies before it calls onTrigger. A destroyed vehicle runs
+no more ticks; its last line is written from onDamage in the tick that
+destroyed it.
 """
 import argparse
 import csv
@@ -88,17 +90,17 @@ TRIBESNEXT_FILES = {
     "uninstall_TribesNEXT.exe", "CRASHLOG.TXT",
 }
 
-# Spawn: 10 m above Flatland's ground (z 100), facing +y, level, near the
-# mission area's south edge so the fastest case stays inside it.
-SPAWN = "0 -900 110 0 0 1 0"
-COUNTER_RATE = 1.0 / 64.0
-TICK_MS = 32
-
 # Per case: a list of (tick, inputs) segments; inputs are
 # (forward, yaw rate, pitch rate, roll rate, jet). Positive yaw turns right,
 # positive pitch noses down, positive roll rolls right.
 TURN = 0.04
-CASES = {
+COUNTER_RATE = 1.0 / 64.0
+TICK_MS = 32
+
+# Fliers: made 10 m above Flatland's ground (z 100), facing +y, level, near
+# the mission area's south edge so the fastest case stays inside it.
+FLIER_SPAWN = "0 -900 110 0 0 1 0"
+FLIER_CASES = {
     1: ("throttle", 320, [(0, (1, 0, 0, 0, 0))]),
     2: ("jet", 320, [(0, (1, 0, 0, 0, 1))]),
     3: ("turn", 320, [(0, (1, TURN, 0, TURN, 0))]),
@@ -106,74 +108,123 @@ CASES = {
                          (300, (1, TURN, 0, 0, 0)), (500, (1, 0, 0, 0, 0))]),
     5: ("crash", 320, [(0, (1, 0, -0.03, 0, 1))]),
 }
+# Ground vehicles: made 2 m above the ground and left to settle onto it as
+# they drive; the impact case is made 60 m up and lands at speed.
+GROUND_SPAWN = "0 -900 102 0 0 1 0"
+GROUND_CASES = {
+    1: ("throttle", 320, [(0, (1, 0, 0, 0, 0))]),
+    2: ("jet", 320, [(0, (1, 0, 0, 0, 1))]),
+    3: ("turn", 320, [(0, (1, TURN, 0, 0, 0))]),
+    4: ("figure8", 640, [(0, (1, TURN, 0, 0, 0)), (100, (1, -TURN, 0, 0, 0)),
+                         (300, (1, TURN, 0, 0, 0)), (500, (1, 0, 0, 0, 0))]),
+    5: ("impact", 320, [(0, (1, 0, 0, 0, 0))]),
+}
+GROUND_IMPACT_SPAWN = "0 -900 160 0 0 1 0"
+
+# Retail's vehicles (scripts.vl2: vehicles/vehicle_*.cs): the engine class,
+# the datablock and the test cases. The client's player is mounted in the
+# pilot's seat (mount node 0) of each.
+VEHICLES = {
+    "shrike": ("FlyingVehicle", "ScoutFlyer", "flier"),
+    "thundersword": ("FlyingVehicle", "BomberFlyer", "flier"),
+    "havoc": ("FlyingVehicle", "HAPCFlyer", "flier"),
+    "wildcat": ("HoverVehicle", "ScoutVehicle", "ground"),
+    "beowulf": ("HoverVehicle", "AssaultVehicle", "ground"),
+    "mpb": ("WheeledVehicle", "MobileBaseVehicle", "ground"),
+}
+VEHICLE = "shrike"
+CASES = FLIER_CASES
+
+
+def select_vehicle(name: str) -> None:
+    global VEHICLE, CASES
+    VEHICLE = name
+    CASES = FLIER_CASES if VEHICLES[name][2] == "flier" else GROUND_CASES
+
+
+def spawn_for(case: int) -> str:
+    if VEHICLES[VEHICLE][2] == "flier":
+        return FLIER_SPAWN
+    return GROUND_IMPACT_SPAWN if case == 5 else GROUND_SPAWN
+
+
+def server_code() -> str:
+    cls, block, _ = VEHICLES[VEHICLE]
+    # ScoutFlyer is the only vehicle datablock retail's scripts give an
+    # onTrigger (weapTurretCode.cs, trigger 0); the others have none to call.
+    parent = ("Parent::onTrigger(%data, %obj, %trigger, %state);" if block == "ScoutFlyer"
+              else "return;")
+    return (SERVER_CODE.replace("@CLASS@", cls).replace("@DATABLOCK@", block)
+            .replace("@PARENT@", parent))
+
 
 SERVER_CODE = r"""
-function shrikeStop()
+function vtestStop()
 {
-   $ShrikeActive = 0;
-   $ShrikeArming = 0;
-   if (isObject($ShrikeFile))
+   $VTestActive = 0;
+   $VTestArming = 0;
+   if (isObject($VTestFile))
    {
-      $ShrikeFile.close();
-      $ShrikeFile.delete();
+      $VTestFile.close();
+      $VTestFile.delete();
    }
-   if (isObject($ShrikeV))
+   if (isObject($VTestV))
    {
-      if (isObject($ShrikeP) && $ShrikeP.getObjectMount() == $ShrikeV)
-         $ShrikeP.unmount();
-      $ShrikeV.delete();
+      if (isObject($VTestP) && $VTestP.getObjectMount() == $VTestV)
+         $VTestP.unmount();
+      $VTestV.delete();
    }
 }
 
-function shrikeCount()
+function vtestCount()
 {
-   return mFloor($ShrikeP.getEnergyLevel() * 64 + 0.5);
+   return mFloor($VTestP.getEnergyLevel() * 64 + 0.5);
 }
 
-function shrikeWrite(%t)
+function vtestWrite(%t)
 {
-   %v = $ShrikeV;
-   $ShrikeFile.writeLine(%t SPC getSimTime() SPC %v.getTransform() SPC %v.getVelocity() SPC
+   %v = $VTestV;
+   $VTestFile.writeLine(%t SPC getSimTime() SPC %v.getTransform() SPC %v.getVelocity() SPC
       %v.getDamageLevel() SPC %v.getEnergyLevel() SPC %v.getDamageState());
 }
 
-function shrikeEnd()
+function vtestEnd()
 {
-   $ShrikeActive = 0;
-   $ShrikeFile.close();
-   $ShrikeFile.delete();
-   $ShrikeDone = 1;
+   $VTestActive = 0;
+   $VTestFile.close();
+   $VTestFile.delete();
+   $VTestDone = 1;
 }
 
-// Called at the start of each of the Shrike's ticks (see onTrigger below),
+// Called at the start of each of the vehicle's ticks (see onTrigger below),
 // before the tick moves it: its position, rotation and velocity are as the
-// last tick left them, and the pilot, which recharges after its Shrike's
+// last tick left them, and the pilot, which recharges after its vehicle's
 // tick, has counted that tick. Its energy and damage are a step on: the
 // engine recharges and repairs a shape at the start of its tick, before it
 // calls onTrigger.
-function shrikeLog()
+function vtestLog()
 {
-   %t = shrikeCount();
-   if (%t == $ShrikeLast)
+   %t = vtestCount();
+   if (%t == $VTestLast)
       return;
-   $ShrikeLast = %t;
-   shrikeWrite(%t);
-   if (%t >= $ShrikeTicks)
-      shrikeEnd();
+   $VTestLast = %t;
+   vtestWrite(%t);
+   if (%t >= $VTestTicks)
+      vtestEnd();
 }
 
-package ShrikeTest
+package VehicleTest
 {
    // The client flips trigger 5 on every move, and a shape calls onTrigger
-   // from its own tick whenever a move changes a trigger, so the Shrike calls
-   // this once on each of its ticks. No engine code reads trigger 5 for a
-   // vehicle, and the Shrike's script only reads trigger 0.
-   function ScoutFlyer::onTrigger(%data, %obj, %trigger, %state)
+   // from its own tick whenever a move changes a trigger, so the vehicle
+   // calls this once on each of its ticks. No engine code reads trigger 5
+   // for a vehicle, and no vehicle script does.
+   function @DATABLOCK@::onTrigger(%data, %obj, %trigger, %state)
    {
       if (%trigger != 5)
-         Parent::onTrigger(%data, %obj, %trigger, %state);
-      else if ($ShrikeActive && %obj == $ShrikeV)
-         shrikeLog();
+         @PARENT@
+      else if ($VTestActive && %obj == $VTestV)
+         vtestLog();
    }
 
    // Trigger 5 throws a mine: the standing player must not. While it is
@@ -182,129 +233,129 @@ package ShrikeTest
    {
       if (%triggerNum != 5)
          Parent::onTrigger(%data, %player, %triggerNum, %val);
-      else if ($ShrikeArming && %player == $ShrikeP)
-         shrikeFlip();
+      else if ($VTestArming && %player == $VTestP)
+         vtestFlip();
    }
 
-   // onDamage runs inside the tick that damages the Shrike (onImpact ->
-   // damageObject -> applyDamage). A destroyed Shrike's pilot runs no more
+   // onDamage runs inside the tick that damages the vehicle (onImpact ->
+   // damageObject -> applyDamage). A destroyed vehicle's pilot runs no more
    // moves, so its last line is written here, in the tick that destroyed it:
    // the pilot's counter, read before the destruction can kill the pilot and
    // zero it, has not counted this tick yet.
    function VehicleData::onDamage(%this, %obj)
    {
-      %n = shrikeCount();
+      %n = vtestCount();
       Parent::onDamage(%this, %obj);
-      if ($ShrikeActive && %obj == $ShrikeV && %obj.getDamageState() $= "Destroyed")
+      if ($VTestActive && %obj == $VTestV && %obj.getDamageState() $= "Destroyed")
       {
-         shrikeWrite(%n + 1);
-         shrikeEnd();
+         vtestWrite(%n + 1);
+         vtestEnd();
       }
    }
 };
-activatePackage(ShrikeTest);
+activatePackage(VehicleTest);
 
 // A move that flips no trigger is a move the client made in the same frame
 // as the one before (it counted the two as one). The player recharges at the
 // start of its tick, before it calls onTrigger, so its counter has counted
 // this move; a step of two marks the move before as one with no flip.
-function shrikeFlip()
+function vtestFlip()
 {
-   %n = shrikeCount();
-   if ($ShrikeFlipAt !$= "" && %n != $ShrikeFlipAt + 1)
-      $ShrikeSkips = $ShrikeSkips SPC (%n - 1);
-   $ShrikeFlipAt = %n;
+   %n = vtestCount();
+   if ($VTestFlipAt !$= "" && %n != $VTestFlipAt + 1)
+      $VTestSkips = $VTestSkips SPC (%n - 1);
+   $VTestFlipAt = %n;
 }
 
 // The standing player is armed in this trigger, which calls back on the
 // server's ticks (every second tick for a hairTrigger).
 function hairTrigger::onTickTrigger(%data, %trig)
 {
-   if ($ShrikeArming)
-      shrikeArmTick();
+   if ($VTestArming)
+      vtestArmTick();
 }
 
-function shrikeTrigger()
+function vtestTrigger()
 {
-   if (isObject($ShrikeTrig))
-      $ShrikeTrig.delete();
-   $ShrikeTrig = new Trigger() { dataBlock = hairTrigger; polyhedron = "0 0 0 1 0 0 0 -1 0 0 0 1";
+   if (isObject($VTestTrig))
+      $VTestTrig.delete();
+   $VTestTrig = new Trigger() { dataBlock = hairTrigger; polyhedron = "0 0 0 1 0 0 0 -1 0 0 0 1";
       position = "-4096 4096 0"; scale = "8192 8192 4000"; rotation = "1 0 0 0"; };
-   MissionCleanup.add($ShrikeTrig);
+   MissionCleanup.add($VTestTrig);
 }
 
 // The client turns its standing player by %delta on each of %ramp moves. A
 // sample taken mid-turn says which of the player's moves (its energy
 // counter) was the first of the turn, which ties the server's moves to the
 // client's own move numbers.
-function shrikeArm(%ramp, %delta, %xfm, %file, %ticks)
+function vtestArm(%ramp, %delta, %xfm, %file, %ticks)
 {
    %c = ClientGroup.getObject(0);
-   $ShrikeP = %c.player;
-   %c.setControlObject($ShrikeP);
-   $ShrikeP.setTransform("0 -950 101 0 0 1 0");
-   $ShrikeP.setEnergyLevel(0);
-   $ShrikeP.setRechargeRate(0.015625);
-   $ShrikeRamp = %ramp;
-   $ShrikeDelta = %delta;
-   $ShrikeXfm = %xfm;
-   $ShrikeFileName = %file;
-   $ShrikeTicks = %ticks;
-   $ShrikeMark = -1;
-   $ShrikeFlipAt = "";
-   $ShrikeSkips = "";
-   $ShrikeDone = 0;
-   $ShrikeArming = 1;
-   echo("SHRIKEARM");
+   $VTestP = %c.player;
+   %c.setControlObject($VTestP);
+   $VTestP.setTransform("0 -950 101 0 0 1 0");
+   $VTestP.setEnergyLevel(0);
+   $VTestP.setRechargeRate(0.015625);
+   $VTestRamp = %ramp;
+   $VTestDelta = %delta;
+   $VTestXfm = %xfm;
+   $VTestFileName = %file;
+   $VTestTicks = %ticks;
+   $VTestMark = -1;
+   $VTestFlipAt = "";
+   $VTestSkips = "";
+   $VTestDone = 0;
+   $VTestArming = 1;
+   echo("VTESTARM");
 }
 
-function shrikeArmTick()
+function vtestArmTick()
 {
-   %n = shrikeCount();
-   if ($ShrikeMark < 0)
+   %n = vtestCount();
+   if ($VTestMark < 0)
    {
-      %f = $ShrikeP.getForwardVector();
-      %k = mFloor(mAbs(mAtan(getWord(%f, 0), getWord(%f, 1))) / $ShrikeDelta + 0.5);
-      if (%k > 0 && %k < $ShrikeRamp)
-         $ShrikeMark = %n - %k + 1;
+      %f = $VTestP.getForwardVector();
+      %k = mFloor(mAbs(mAtan(getWord(%f, 0), getWord(%f, 1))) / $VTestDelta + 0.5);
+      if (%k > 0 && %k < $VTestRamp)
+         $VTestMark = %n - %k + 1;
       return;
    }
    // The next move is the client's ramp start + %d.
-   %d = %n - $ShrikeMark + 2;
-   if (%d >= $ShrikeRamp + 3)
+   %d = %n - $VTestMark + 2;
+   if (%d >= $VTestRamp + 3)
    {
-      $ShrikeArming = 0;
-      shrikeSpawn(%d);
+      $VTestArming = 0;
+      vtestSpawn(%d);
    }
 }
 
-function shrikeSpawn(%d)
+function vtestSpawn(%d)
 {
    %c = ClientGroup.getObject(0);
-   %p = $ShrikeP;
-   $ShrikeFile = new FileObject();
-   $ShrikeFile.openForWrite($ShrikeFileName);
-   %v = new FlyingVehicle() { dataBlock = ScoutFlyer; team = 1; teamBought = 1; respawn = "0"; mountable = 1; };
+   %p = $VTestP;
+   $VTestFile = new FileObject();
+   $VTestFile.openForWrite($VTestFileName);
+   %v = new @CLASS@() { dataBlock = @DATABLOCK@; team = 1; teamBought = 1; respawn = "0"; mountable = 1; };
    MissionCleanup.add(%v);
-   $ShrikeV = %v;
-   %v.setTransform($ShrikeXfm);
+   $VTestV = %v;
+   %v.setTransform($VTestXfm);
    %v.mountObject(%p, 0);
    %p.setEnergyLevel(0);
-   commandToClient(%c, 'ShrikeGo', %d);
-   $ShrikeLast = 0;
-   shrikeWrite(0);
-   $ShrikeActive = 1;
-   echo("SHRIKESPAWN v=" @ %v @ " d=" @ %d @ " mount=" @ %p.getObjectMount() @ " ctl=" @ %c.getControlObject());
+   commandToClient(%c, 'VTestGo', %d);
+   $VTestLast = 0;
+   vtestWrite(0);
+   $VTestActive = 1;
+   echo("VTESTSPAWN v=" @ %v @ " d=" @ %d @ " mount=" @ %p.getObjectMount() @ " ctl=" @ %c.getControlObject());
 }
 """
 
 # Client side. A move zeroes $mvYaw, so a yaw too small to survive the move's
-# quantisation marks each move as it is made: shrikeOnMove runs once per
+# quantisation marks each move as it is made: vtestOnMove runs once per
 # move, between moves, and input set there goes out on the next move. The
 # segments are keyed to these move numbers, not to time, which also makes
 # them independent of the client's clock.
 CLIENT_CODE = r"""
-function shrikeIn(%f, %yaw, %pitch, %roll, %jet)
+function vtestIn(%f, %yaw, %pitch, %roll, %jet)
 {
    $mvForwardAction = %f;
    $mvYawRightSpeed = %yaw > 0 ? %yaw : 0;
@@ -317,17 +368,17 @@ function shrikeIn(%f, %yaw, %pitch, %roll, %jet)
       $mvTriggerCount3++;
 }
 
-function shrikeFwdOff()
+function vtestFwdOff()
 {
    $mvForwardAction = 0;
 }
 
-function shrikeSeg(%i)
+function vtestSeg(%i)
 {
-   shrikeIn($ShrikeSegF[%i], $ShrikeSegY[%i], $ShrikeSegP[%i], $ShrikeSegR[%i], $ShrikeSegJ[%i]);
+   vtestIn($VTestSegF[%i], $VTestSegY[%i], $VTestSegP[%i], $VTestSegR[%i], $VTestSegJ[%i]);
 }
 
-function shrikeWatch()
+function vtestWatch()
 {
    // A frame that moves the client's clock 32 ms or more can make two moves,
    // which this counts as one (the server sees the second flip no trigger).
@@ -335,59 +386,59 @@ function shrikeWatch()
    // time, so the calls of one frame share a real time and the last of them
    // has the frame's sim time.
    %r = getRealTime();
-   if (%r != $ShrikeFrameReal)
+   if (%r != $VTestFrameReal)
    {
-      %step = $ShrikeFrameSim - $ShrikeFrameSim0;
-      if ($ShrikeWatching && %step >= 32 && $ShrikeMove >= $ShrikeRampAt)
-         $ShrikeHitches = $ShrikeHitches SPC $ShrikeMove @ ":" @ %step;
-      $ShrikeFrameSim0 = $ShrikeFrameSim;
-      $ShrikeFrameReal = %r;
+      %step = $VTestFrameSim - $VTestFrameSim0;
+      if ($VTestWatching && %step >= 32 && $VTestMove >= $VTestRampAt)
+         $VTestHitches = $VTestHitches SPC $VTestMove @ ":" @ %step;
+      $VTestFrameSim0 = $VTestFrameSim;
+      $VTestFrameReal = %r;
    }
-   $ShrikeFrameSim = getSimTime();
+   $VTestFrameSim = getSimTime();
    if ($mvYaw == 0)
    {
-      $ShrikeMove++;
+      $VTestMove++;
       $mvTriggerCount5++;
-      shrikeOnMove($ShrikeMove);
+      vtestOnMove($VTestMove);
       $mvYaw = 0.0000001;
    }
-   $ShrikeWatch = schedule(1, 0, shrikeWatch);
+   $VTestWatch = schedule(1, 0, vtestWatch);
 }
 
-function shrikeOnMove(%n)
+function vtestOnMove(%n)
 {
-   if (%n == $ShrikeRampAt)
-      shrikeIn(0, $ShrikeDelta, 0, 0, 0);
-   else if (%n == $ShrikeRampAt + $ShrikeRamp)
-      shrikeSeg(0);
-   else if ($ShrikeM0 > 0)
-      for (%i = 1; %i < $ShrikeSegs; %i++)
-         if (%n == $ShrikeM0 + $ShrikeSegT[%i] - 1)
-            shrikeSeg(%i);
+   if (%n == $VTestRampAt)
+      vtestIn(0, $VTestDelta, 0, 0, 0);
+   else if (%n == $VTestRampAt + $VTestRamp)
+      vtestSeg(0);
+   else if ($VTestM0 > 0)
+      for (%i = 1; %i < $VTestSegs; %i++)
+         if (%n == $VTestM0 + $VTestSegT[%i] - 1)
+            vtestSeg(%i);
 }
 
-function shrikeBegin(%ramp, %delta)
+function vtestBegin(%ramp, %delta)
 {
-   $ShrikeRamp = %ramp;
-   $ShrikeDelta = %delta;
-   $ShrikeM0 = -1;
-   $ShrikeRampAt = $ShrikeMove + 4;
-   $ShrikeHitches = "";
-   $ShrikeWatching = 1;
+   $VTestRamp = %ramp;
+   $VTestDelta = %delta;
+   $VTestM0 = -1;
+   $VTestRampAt = $VTestMove + 4;
+   $VTestHitches = "";
+   $VTestWatching = 1;
 }
 
-function clientCmdShrikeGo(%d)
+function clientCmdVTestGo(%d)
 {
-   $ShrikeM0 = $ShrikeRampAt + %d;
-   $ShrikeGoTime = getRealTime();
+   $VTestM0 = $VTestRampAt + %d;
+   $VTestGoTime = getRealTime();
 }
 
-function shrikeWatchStart()
+function vtestWatchStart()
 {
-   cancel($ShrikeWatch);
-   $ShrikeMove = 0;
+   cancel($VTestWatch);
+   $VTestMove = 0;
    $mvYaw = 0.0000001;
-   shrikeWatch();
+   vtestWatch();
 }
 """
 
@@ -434,11 +485,11 @@ class Pair:
         return self._probe(self.client_port, self.client_data, code, wait, inline)
 
     def server_value(self, expr: str) -> str:
-        out = self.server(f'echo("SHRIKEVAL=" @ ({expr}));', inline=True, wait=0.5)
+        out = self.server(f'echo("VTESTVAL=" @ ({expr}));', inline=True, wait=0.5)
         for line in out.splitlines():
             line = line.removeprefix("% ")
-            if line.startswith("SHRIKEVAL="):
-                return line[len("SHRIKEVAL="):]
+            if line.startswith("VTESTVAL="):
+                return line[len("VTESTVAL="):]
         return ""
 
 
@@ -483,21 +534,21 @@ def setup(pair: Pair) -> None:
     # its mod paths): check each loaded and send it again if not.
     tag = str(time.time_ns() % 1000000007)
     for _ in range(5):
-        pair.server(SERVER_CODE + f"$ShrikeLoaded = {tag};\n")
-        if pair.server_value("$ShrikeLoaded") == tag:
+        pair.server(server_code() + f"$VTestLoaded = {tag};\n")
+        if pair.server_value("$VTestLoaded") == tag:
             break
     else:
         sys.exit("the server never loaded the test functions")
     for _ in range(5):
-        pair.client(CLIENT_CODE + f"$ShrikeLoaded = {tag};\n")
-        if client_value(pair, "$ShrikeLoaded") == tag:
+        pair.client(CLIENT_CODE + f"$VTestLoaded = {tag};\n")
+        if client_value(pair, "$VTestLoaded") == tag:
             break
     else:
         sys.exit("the client never loaded the test functions")
-    pair.client(f"$timeScale = {CLIENT_TIME_SCALE}; shrikeIn(0, 0, 0, 0, 0); shrikeWatchStart();")
+    pair.client(f"$timeScale = {CLIENT_TIME_SCALE}; vtestIn(0, 0, 0, 0, 0); vtestWatchStart();")
     for _ in range(5):
-        pair.server("shrikeTrigger();")
-        if pair.server_value("isObject($ShrikeTrig)") == "1":
+        pair.server("vtestTrigger();")
+        if pair.server_value("isObject($VTestTrig)") == "1":
             break
     else:
         sys.exit("the server never made the arming trigger")
@@ -519,13 +570,13 @@ def enter_trigger(pair: Pair) -> None:
             if time.monotonic() > end:
                 sys.exit("the client's player never spawned")
             time.sleep(1)
-    if pair.server_value("$ShrikeTrig.getNumObjects()") == "1":
+    if pair.server_value("$VTestTrig.getNumObjects()") == "1":
         return
     pair.server('%c = ClientGroup.getObject(0); %c.setControlObject(%c.player); '
                 '%c.player.setTransform("0 -950 102 0 0 1 0");')
-    pair.client('$mvForwardAction = 1; schedule(1000, 0, shrikeFwdOff);')
+    pair.client('$mvForwardAction = 1; schedule(1000, 0, vtestFwdOff);')
     end = time.monotonic() + 20
-    while pair.server_value("$ShrikeTrig.getNumObjects()") != "1":
+    while pair.server_value("$VTestTrig.getNumObjects()") != "1":
         if time.monotonic() > end:
             sys.exit("the player never entered the logging trigger")
         time.sleep(1)
@@ -571,7 +622,7 @@ class Recorder:
              "-c:v", "libx264", "-preset", "veryfast", "-crf", "26", "-pix_fmt", "yuv420p",
              str(self.path)],
             stdin=subprocess.PIPE)
-        # The client's clock when the take starts, to find the Shrike's first
+        # The client's clock when the take starts, to find the vehicle's first
         # move in it afterwards.
         self.start = float(client_value(self.pair, "getRealTime()") or 0)
         return self
@@ -581,60 +632,60 @@ class Recorder:
 
 
 def client_value(pair: Pair, expr: str) -> str:
-    out = pair.client(f'echo("SHRIKEVAL=" @ ({expr}));', inline=True, wait=1.0)
+    out = pair.client(f'echo("VTESTVAL=" @ ({expr}));', inline=True, wait=1.0)
     for line in out.splitlines():
         line = line.removeprefix("% ")
-        if line.startswith("SHRIKEVAL="):
-            return line[len("SHRIKEVAL="):]
+        if line.startswith("VTESTVAL="):
+            return line[len("VTESTVAL="):]
     return ""
 
 
 def run_case(pair: Pair, case: int, out: Path, record: bool = False) -> Path:
     _, ticks, segs = CASES[case]
     enter_trigger(pair)
-    pair.client("shrikeIn(0, 0, 0, 0, 0);")
-    lines = [f"$ShrikeSegs = {len(segs)};"]
+    pair.client("vtestIn(0, 0, 0, 0, 0);")
+    lines = [f"$VTestSegs = {len(segs)};"]
     for i, (t, (f, y, p, r, j)) in enumerate(segs):
-        lines.append(f"$ShrikeSegT[{i}] = {t}; $ShrikeSegF[{i}] = {f}; $ShrikeSegY[{i}] = {y}; "
-                     f"$ShrikeSegP[{i}] = {p}; $ShrikeSegR[{i}] = {r}; $ShrikeSegJ[{i}] = {j};")
+        lines.append(f"$VTestSegT[{i}] = {t}; $VTestSegF[{i}] = {f}; $VTestSegY[{i}] = {y}; "
+                     f"$VTestSegP[{i}] = {p}; $VTestSegR[{i}] = {r}; $VTestSegJ[{i}] = {j};")
     # A script sent to the client right after setup has been lost once,
     # leaving a run with no input: read the segments back.
     tag = str(time.time_ns() % 1000000007)
-    lines.append(f"$ShrikeSegTag = {tag};")
+    lines.append(f"$VTestSegTag = {tag};")
     for _ in range(5):
         pair.client("\n".join(lines))
-        if client_value(pair, "$ShrikeSegTag") == tag:
+        if client_value(pair, "$VTestSegTag") == tag:
             break
     else:
         sys.exit("the client never took the case's segments")
     time.sleep(1.0)
-    name = f"shrike_{case}_{time.time_ns()}.log"
+    name = f"vtest_{case}_{time.time_ns()}.log"
     recorder = Recorder(pair, out / f"case{case}.mp4") if record else None
     if recorder:
         recorder.__enter__()
     for _ in range(5):
-        pair.server(f'shrikeArm({RAMP}, {RAMP_DELTA}, "{SPAWN}", "{name}", {ticks});')
-        if pair.server_value("$ShrikeArming") == "1":
+        pair.server(f'vtestArm({RAMP}, {RAMP_DELTA}, "{spawn_for(case)}", "{name}", {ticks});')
+        if pair.server_value("$VTestArming") == "1":
             break
     else:
         sys.exit("arming failed")
-    pair.client(f"shrikeBegin({RAMP}, {RAMP_DELTA});")
+    pair.client(f"vtestBegin({RAMP}, {RAMP_DELTA});")
     end = time.monotonic() + ticks * TICK_MS / 1000 / 0.2 + 60
-    while pair.server_value("$ShrikeDone") != "1":
+    while pair.server_value("$VTestDone") != "1":
         if time.monotonic() > end:
             sys.exit("the run never finished")
         time.sleep(1)
     if recorder:
         time.sleep(2)
         recorder.__exit__(None, None, None)
-        go = float(client_value(pair, "$ShrikeGoTime") or 0)
+        go = float(client_value(pair, "$VTestGoTime") or 0)
         (out / f"case{case}.mp4.json").write_text(json.dumps(
             {"first_move_s": (go - recorder.start) / 1000.0}))
-    stalls = client_value(pair, "$ShrikeHitches").strip()
-    mark = int(pair.server_value("$ShrikeMark") or -1)
-    skips = [int(n) for n in pair.server_value("$ShrikeSkips").split()]
-    pair.client("$ShrikeWatching = 0; shrikeIn(0, 0, 0, 0, 0);")
-    pair.server("shrikeStop();")
+    stalls = client_value(pair, "$VTestHitches").strip()
+    mark = int(pair.server_value("$VTestMark") or -1)
+    skips = [int(n) for n in pair.server_value("$VTestSkips").split()]
+    pair.client("$VTestWatching = 0; vtestIn(0, 0, 0, 0, 0);")
+    pair.server("vtestStop();")
     src = find_log(pair, name)
     dst = out / f"case{case}.csv"
     rows = parse_log(src)
@@ -642,13 +693,13 @@ def run_case(pair: Pair, case: int, out: Path, record: bool = False) -> Path:
     shutil.move(src, out / f"case{case}.log")
     # A move with no flip of trigger 5 after the ramp starts: the client made
     # two moves in one frame and counted them as one, so every input after it
-    # went out a move late (and the Shrike's log misses that tick).
+    # went out a move late (and the vehicle's log misses that tick).
     void = []
     if late := [n for n in skips if n >= mark]:
         void.append(f"standing player's moves {late} (ramp from {mark}) flipped no trigger")
     ticks = [r["tick"] for r in rows]
     if missing := sorted(set(range(ticks[-1] + 1)) - set(ticks)):
-        void.append(f"Shrike ticks {missing[:10]} flipped no trigger")
+        void.append(f"vehicle ticks {missing[:10]} flipped no trigger")
     if void and stalls:
         void.append(f"client frames of 32 ms or more of sim time at move:ms {stalls}")
     return dst, "; ".join(void)
@@ -831,7 +882,7 @@ def cmd_plot(args) -> None:
                 for side in ("top", "right"):
                     ax.spines[side].set_visible(False)
         axes[0].legend(loc="upper left", fontsize=8, frameon=False, ncol=2)
-        axes[-1].set_xlabel("sim time since the Shrike's first move (s)")
+        axes[-1].set_xlabel("sim time since the vehicle's first move (s)")
         fig.suptitle(f"Case {case}: {CASES[case][0]}, {name_a} vs {name_b}", fontsize=11)
         fig.tight_layout(rect=(0, 0, 1, 0.985))
         fig.savefig(args.out / f"case{case}-graphs.png", dpi=90)
@@ -841,7 +892,7 @@ def cmd_plot(args) -> None:
 
 def cmd_sidebyside(args) -> None:
     """Per case: the filmed runs of two folders side by side (the first left),
-    each cut to start 1 s before the Shrike's first move, and a poster frame."""
+    each cut to start 1 s before the vehicle's first move, and a poster frame."""
     args.out.mkdir(parents=True, exist_ok=True)
     labels = args.labels.split(",") if args.labels else [args.a.name, args.b.name]
     for i, text in enumerate(labels):
@@ -1021,6 +1072,7 @@ def main() -> None:
     parser.add_argument("action", choices=["up", "down", "run", "phase0", "check", "spread", "compare", "plot",
                                            "sidebyside"])
     parser.add_argument("dirs", nargs="*", type=Path)
+    parser.add_argument("--vehicle", choices=sorted(VEHICLES), default="shrike")
     parser.add_argument("--server", choices=["retail", "opentribes"], default="retail")
     parser.add_argument("--slot", type=int, default=2)
     parser.add_argument("--runs", type=int, default=5)
@@ -1033,6 +1085,7 @@ def main() -> None:
     parser.add_argument("--labels", help="sidebyside, plot: the two folders' names, comma-separated")
     parser.add_argument("--against", type=Path, help="check: the runs must also match this folder's")
     args = parser.parse_args()
+    select_vehicle(args.vehicle)
 
     if args.action == "up":
         harness("up", args.server, args.slot, harness_extra(args))
