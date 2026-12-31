@@ -812,6 +812,7 @@ def cmd_plot(args) -> None:
         if not fa.exists() or not fb.exists():
             continue
         la, lb = read_csv(fa), read_csv(fb)
+        name_a, name_b = args.labels.split(",") if args.labels else ("retail", "OpenTribes")
         rows = sum(len(f) for _, f in PANELS)
         fig, axes = plt.subplots(rows, 1, figsize=(9, 1.6 * rows), sharex=True)
         i = 0
@@ -819,8 +820,8 @@ def cmd_plot(args) -> None:
             for f in fields:
                 ax = axes[i]
                 i += 1
-                for log, label, color, style in ((la, "retail", "#2a78d6", "-"),
-                                                 (lb, "OpenTribes", "#eb6834", "--")):
+                for log, label, color, style in ((la, name_a, "#2a78d6", "-"),
+                                                 (lb, name_b, "#eb6834", "--")):
                     ts = sorted(log)
                     ax.plot([t * TICK_MS / 1000 for t in ts], [log[t][f] for t in ts],
                             style, color=color, linewidth=1.5, label=label)
@@ -831,7 +832,7 @@ def cmd_plot(args) -> None:
                     ax.spines[side].set_visible(False)
         axes[0].legend(loc="upper left", fontsize=8, frameon=False, ncol=2)
         axes[-1].set_xlabel("sim time since the Shrike's first move (s)")
-        fig.suptitle(f"Case {case}: {CASES[case][0]}, retail vs OpenTribes server", fontsize=11)
+        fig.suptitle(f"Case {case}: {CASES[case][0]}, {name_a} vs {name_b}", fontsize=11)
         fig.tight_layout(rect=(0, 0, 1, 0.985))
         fig.savefig(args.out / f"case{case}-graphs.png", dpi=90)
         plt.close(fig)
@@ -1029,7 +1030,7 @@ def main() -> None:
     parser.add_argument("--vanilla", type=Path,
                         help="retail GameData the sandboxes are built from (harness.py --vanilla)")
     parser.add_argument("--record", action="store_true", help="film the client's window for each case")
-    parser.add_argument("--labels", help="sidebyside: the two halves' captions, comma-separated")
+    parser.add_argument("--labels", help="sidebyside, plot: the two folders' names, comma-separated")
     parser.add_argument("--against", type=Path, help="check: the runs must also match this folder's")
     args = parser.parse_args()
 
