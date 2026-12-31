@@ -672,7 +672,17 @@ def run_case(pair: Pair, case: int, out: Path, record: bool = False) -> Path:
             break
     else:
         sys.exit("arming failed")
-    pair.client(f"vtestBegin({RAMP}, {RAMP_DELTA});")
+    # Sent inline: a probe script is exec'd after setModPaths, which rescans
+    # the game's files and holds up the client's frame for 50-80 ms, long
+    # enough for two moves in one frame just as the ramp starts (a void run).
+    # The tag on the same line says the call ran.
+    tag = str(time.time_ns() % 1000000007)
+    for _ in range(5):
+        pair.client(f"vtestBegin({RAMP}, {RAMP_DELTA}); $VTestBeginTag = {tag};", inline=True)
+        if client_value(pair, "$VTestBeginTag") == tag:
+            break
+    else:
+        sys.exit("the client never began the ramp")
     end = time.monotonic() + ticks * TICK_MS / 1000 / 0.2 + 60
     while pair.server_value("$VTestDone") != "1":
         if time.monotonic() > end:
