@@ -108,9 +108,12 @@ FLIER_CASES = {
                          (300, (1, TURN, 0, 0, 0)), (500, (1, 0, 0, 0, 0))]),
     5: ("crash", 320, [(0, (1, 0, -0.03, 0, 1))]),
 }
-# Ground vehicles: made 2 m above the ground and left to settle onto it as
-# they drive; the impact case is made 60 m up and lands at speed.
-GROUND_SPAWN = "0 -900 102 0 0 1 0"
+# Ground vehicles: made 3 m above the ground (about where a hover vehicle
+# floats; the Jericho drops 1 m onto its wheels), facing +y, 300 m west of the
+# inventory and vehicle stations at the middle so the long cases miss them and
+# stay inside the mission area. The impact case is made 60 m up and lands at
+# speed.
+GROUND_SPAWN = "-300 -600 103 0 0 1 0"
 GROUND_CASES = {
     1: ("throttle", 320, [(0, (1, 0, 0, 0, 0))]),
     2: ("jet", 320, [(0, (1, 0, 0, 0, 1))]),
@@ -119,7 +122,7 @@ GROUND_CASES = {
                          (300, (1, TURN, 0, 0, 0)), (500, (1, 0, 0, 0, 0))]),
     5: ("impact", 320, [(0, (1, 0, 0, 0, 0))]),
 }
-GROUND_IMPACT_SPAWN = "0 -900 160 0 0 1 0"
+GROUND_IMPACT_SPAWN = "-300 -600 160 0 0 1 0"
 
 # Retail's vehicles (scripts.vl2: vehicles/vehicle_*.cs): the engine class,
 # the datablock and the test cases. The client's player is mounted in the
