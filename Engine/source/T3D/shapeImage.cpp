@@ -2624,10 +2624,11 @@ void ShapeBase::setImageState(U32 imageSlot, U32 newState,bool force)
    // Broadcast the reset
    onImageAnimThreadChange(imageSlot, imageShapeIndex, lastState, NULL, 0, 0, true);
 
-   // Check for immediate transitions, but only if we don't need to wait for
-   // a time out.  Only perform this wait if we're not forced to change.
+   // HH: Modified for Tribes 2 compatibility. Retail checks a new state's
+   // transitions at once, whatever its timeout (setImageState 0x005f8ae0):
+   // a barrel that runs out of energy as it enters Reload goes straight on
+   // to NoAmmo. Only updateImageState waits for the timeout (0x005f909d).
    S32 ns;
-   if (image.delayTime <= 0 || !stateData.waitForTimeout) 
    {
       if ((ns = stateData.transition.loaded[image.loaded]) != -1) {
          setImageState(imageSlot,ns);
