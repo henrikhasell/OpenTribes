@@ -81,7 +81,7 @@ static const S32 sContactTickTime = 10;
 // Movement constants
 static F32 sVerticalStepDot = 0.173f;   // 80
 static F32 sMinFaceDistance = 0.01f;
-static F32 sTractionDistance = 0.04f;
+static F32 sTractionDistance = 0.03f;   // HH: Modified for Tribes 2 compatibility (0x0079b3f4).
 static F32 sNormalElasticity = 0.01f;
 static U32 sMoveRetryCount = 5;
 
@@ -5289,12 +5289,26 @@ void Player::_findContact( SceneObject **contactObject,
    Point3F pos;
    getTransform().getColumn(3,&pos);
 
+   // HH: Modified for Tribes 2 compatibility. Retail's box is the object
+   // box, unscaled, with the foot's height kept on the x87 for the
+   // traction reach below and above it (Player::findContact 0x005d8cf5).
    Box3F wBox;
+#ifdef OT_RETAIL_X87_PHYSICS
+   typedef long double Real;
+   const Real foot = Real(pos.z) + mObjBox.minExtents.z;
+   wBox.minExtents.set(F32(Real(pos.x) + mObjBox.minExtents.x - 0.0f),
+                       F32(Real(pos.y) + mObjBox.minExtents.y - 0.0f),
+                       F32(foot - sTractionDistance));
+   wBox.maxExtents.x = F32(Real(pos.x) + mObjBox.maxExtents.x);
+   wBox.maxExtents.y = F32(Real(pos.y) + mObjBox.maxExtents.y);
+   wBox.maxExtents.z = F32(Real(sTractionDistance) + foot);
+#else
    Point3F exp(0,0,sTractionDistance);
-   wBox.minExtents = pos + mScaledBox.minExtents - exp;
-   wBox.maxExtents.x = pos.x + mScaledBox.maxExtents.x;
-   wBox.maxExtents.y = pos.y + mScaledBox.maxExtents.y;
-   wBox.maxExtents.z = pos.z + mScaledBox.minExtents.z + sTractionDistance;
+   wBox.minExtents = pos + mObjBox.minExtents - exp;
+   wBox.maxExtents.x = pos.x + mObjBox.maxExtents.x;
+   wBox.maxExtents.y = pos.y + mObjBox.maxExtents.y;
+   wBox.maxExtents.z = pos.z + mObjBox.minExtents.z + sTractionDistance;
+#endif
 
    static ClippedPolyList polyList;
    polyList.clear();
