@@ -977,7 +977,11 @@ bool ballisticCalculateAim(const ProjectileDataT2 &data,
    const Real vx = targetVel.x - sourceVel.x * inherit;
    const F32 vy = F32(targetVel.y - sourceVel.y * inherit);
    const Real vz = targetVel.z - sourceVel.z * inherit;
-   const F32 g = F32(-(Real(0.4905f) * -20.0f) * data.gravityMod);
+   // The world's gravity as the mission sets it (0x007a1a20, -20 unless the
+   // mission says otherwise), by retail's own 0.4905 (0x007acf44), a float a
+   // step above 0.4905f.
+   const F32 scale = 0x1.f645a4p-2f;
+   const F32 g = F32(-(Real(scale) * gWorldGravity) * data.gravityMod);
 
    const F32 e = F32(py * py + px * px + pz * pz);
    const F32 d = F32((py * vy + px * vx + pz * vz) * 2.0f);
