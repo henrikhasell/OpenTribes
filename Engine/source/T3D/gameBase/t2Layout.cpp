@@ -2886,6 +2886,9 @@ static bool writeBodyFlag(const T2DataBlockLayout *layout, S32 at, bool *set)
       case T2FieldJetting:            *set = sWriteBody.jetting;          return true;
       case T2FieldControlledHere:     *set = sWriteBody.controlledHere;   return true;
       case T2FieldVelocityHere:       *set = sWriteBody.hasVelocity;      return true;
+      // HH: Added for Tribes 2 compatibility. A grenade's first update says
+      // whether it crossed water before it went out.
+      case T2FieldQuickSplash:        *set = sWriteBody.quickSplash;      return true;
       // HH: Added for Tribes 2 compatibility. A missile names what it chases
       // (its seek info) and whether its motor has lit. The reader takes the
       // flag clear as letting a lock go, so a body with no seek info says so.

@@ -1247,6 +1247,10 @@ protected:
    U32     mArmTick;          ///< ...the last one it still bounces on...
    U32     mEndTick;          ///< ...and the one it is deleted on (~0: none)
    bool    mInWater;          ///< a grenade's drag test found it in water
+   bool    mQuickSplash;      ///< a grenade crossed water before its first
+                              ///< update went out, which then says so
+   mutable bool mInitialSent; ///< a grenade's first update has gone out
+   bool crossesWater(const Point3F &a, const Point3F &b);
 public:
    bool    mFlare;            ///< a flare, which a seeker may take for its
                               ///< target
@@ -1359,6 +1363,11 @@ void ProjectileT2::getT2Body(T2Layout::Body *body, bool isInitial, U32 mask,
       {
          body->hasVelocity = true;
          body->velocity = mLaunchVelocity;
+
+         // HH: Added for Tribes 2 compatibility. Whether it crossed water
+         // before this went out (GrenadeProjectile::packUpdate 0x00635ecf).
+         body->quickSplash = mQuickSplash;
+         mInitialSent = true;
       }
       else
       {
@@ -1445,6 +1454,8 @@ ProjectileT2::ProjectileT2()
    mArmTick = 0;
    mEndTick = ~U32(0);
    mInWater = false;
+   mQuickSplash = false;
+   mInitialSent = false;
    mRetireTicks = -1;
    mTypeMask |= ProjectileObjectType;
 }
@@ -2316,6 +2327,24 @@ void ProjectileT2::stepLine()
    explodeAt(info.point);
 }
 
+/// HH: Added for Tribes 2 compatibility. Whether a grenade's way from a to b
+/// crosses a water surface (0x00636840): one end in water and the other out,
+/// and a cast a metre past both ends meets the water.
+bool ProjectileT2::crossesWater(const Point3F &a, const Point3F &b)
+{
+   SceneContainer *container = getContainer();
+   if(!container || isInWaterT2(container, a) == isInWaterT2(container, b))
+      return false;
+   VectorF d(b.x - a.x, b.y - a.y, b.z - a.z);
+   if(retailMathT2::isZero(d))
+      return false;
+   d.normalize();
+   RayInfo info;
+   return container->castRay(Point3F(a.x - d.x, a.y - d.y, a.z - d.z),
+                             Point3F(b.x + d.x, b.y + d.y, b.z + d.z),
+                             WaterObjectType, &info);
+}
+
 /// HH: Added for Tribes 2 compatibility.
 /// A server's grenade for a tick, as GrenadeProjectile::processTick flies it
 /// (0x00634910): gravity (and water's drag) into the velocity, then 32 ms of
@@ -2385,11 +2414,12 @@ void ProjectileT2::stepGrenade()
    RayInfo info;
 
    // Lava it passes into sets it off where it meets it (0x00634a17).
+   bool lava = false;
    if(getContainer()->castRay(start, end, WaterObjectType, &info))
    {
       WaterObject *water = dynamic_cast<WaterObject *>(info.object);
       if(water && WaterBlock::isLava(dAtoi(water->getLiquidType())))
-         armedHit = true;
+         armedHit = lava = true;
    }
 
    if(!armedHit)
@@ -2450,6 +2480,11 @@ void ProjectileT2::stepGrenade()
                  F32(start.z + GReal(dtRest) * mVelocity.z));
       }
    }
+
+   // Until its first update has gone out, a crossing of a water surface on
+   // the tick's last leg is noted for it (0x0063536d).
+   if(!lava && !mInitialSent && crossesWater(start, end))
+      mQuickSplash = true;
 
    enableCollision();
    if(source)
