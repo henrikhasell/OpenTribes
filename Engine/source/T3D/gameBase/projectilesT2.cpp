@@ -139,13 +139,21 @@ public:
       // goes off: `ProjectileData::onExplode(%data, %proj, %pos, %mod)` is
       // where a mission's damage comes from -- it calls RadiusExplosion with
       // the datablock's radius, its indirect damage and its kick.
-   DECLARE_CALLBACK(void, onExplode, (GameBase *proj, Point3F pos, F32 mod));
+   DECLARE_CALLBACK(void, onExplode, (GameBase *proj, const char *pos, const char *mod));
 
       // HH: Added for Tribes 2 compatibility. `ProjectileData::onCollision` is
       // where a direct hit's damage comes from: the target takes the
       // datablock's direct damage, and the explosion follows it.
    DECLARE_CALLBACK(void, onCollision, (GameBase *proj, GameBase *target,
-                                        F32 mod, Point3F pos, Point3F normal));
+                                        F32 mod, const char *pos,
+                                        const char *normal));
+
+      // HH: Added for Tribes 2 compatibility. Retail writes a point these
+      // callbacks get as "%f %f %f" and onExplode's share as "%f"
+      // (0x0062dd2e, 0x006327e4), where a Point3F argument says "%g".
+   void explodeCallback(GameBase *proj, const Point3F &pos, F32 mod);
+   void collisionCallback(GameBase *proj, GameBase *target, F32 mod,
+                          const Point3F &pos, const Point3F &normal);
 
       /// A bullet is seen as the streak it leaves, which is what retail draws
       /// of one, so the shape its datablock also names is never wanted.
@@ -215,14 +223,14 @@ public:
 IMPLEMENT_CO_DATABLOCK_V1_NAMED(ProjectileDataT2, "ProjectileData");
 
 IMPLEMENT_CALLBACK( ProjectileDataT2, onExplode, void,
-   ( GameBase *proj, Point3F pos, F32 mod ), ( proj, pos, mod ),
+   ( GameBase *proj, const char *pos, const char *mod ), ( proj, pos, mod ),
    "@brief Called on the server where a projectile goes off.\n\n"
    "@param proj The projectile\n"
    "@param pos Where it went off\n"
    "@param mod How much of its damage it carries\n" );
 
 IMPLEMENT_CALLBACK( ProjectileDataT2, onCollision, void,
-   ( GameBase *proj, GameBase *target, F32 mod, Point3F pos, Point3F normal ),
+   ( GameBase *proj, GameBase *target, F32 mod, const char *pos, const char *normal ),
    ( proj, target, mod, pos, normal ),
    "@brief Called on the server where a projectile hits something it can "
    "damage, before it goes off.\n\n"
@@ -231,6 +239,23 @@ IMPLEMENT_CALLBACK( ProjectileDataT2, onCollision, void,
    "@param mod How much of its direct damage it carries\n"
    "@param pos Where it hit\n"
    "@param normal The surface it hit\n" );
+
+void ProjectileDataT2::explodeCallback(GameBase *proj, const Point3F &pos, F32 mod)
+{
+   char where[96], share[32];
+   dSprintf(where, sizeof(where), "%f %f %f", pos.x, pos.y, pos.z);
+   dSprintf(share, sizeof(share), "%f", mod);
+   onExplode_callback(proj, where, share);
+}
+
+void ProjectileDataT2::collisionCallback(GameBase *proj, GameBase *target, F32 mod,
+                                         const Point3F &pos, const Point3F &normal)
+{
+   char where[96], facing[96];
+   dSprintf(where, sizeof(where), "%f %f %f", pos.x, pos.y, pos.z);
+   dSprintf(facing, sizeof(facing), "%f %f %f", normal.x, normal.y, normal.z);
+   onCollision_callback(proj, target, mod, where, facing);
+}
 
 ConsoleDocClass( ProjectileDataT2,
    "@brief What a Tribes 2 projectile's datablock says about its flight.\n\n"
@@ -1152,6 +1177,15 @@ class ProjectileT2 : public GameBase, public ISceneLight
    bool    mNeedsSpeed;       ///< the body gave a direction and the datablock
                               ///< the speed, and it arrives after the body
    bool    mBounces;          ///< a grenade's family does; a disc goes off
+   U32     mLineTicks;        ///< ticks a server's linear one has flown: it
+                              ///< is where its line puts it after that long
+   bool    mSegHit;           ///< a server's linear one meets the world...
+   U32     mSegEndMs;         ///< ...this long into its flight (its whole
+                              ///< lifetime when it meets nothing)...
+   Point3F mSegEnd;           ///< ...here...
+   VectorF mSegNormal;
+   SimObjectId mSegObject;    ///< ...on this
+   U32     mSegObjectMask;
    F32     mAge;
    F32     mCatchUp;
    bool    mFlying;
@@ -1179,6 +1213,9 @@ class ProjectileT2 : public GameBase, public ISceneLight
    TSThread *startThread(const char *name);
    ParticleEmitter *createEmitter(U32 dataId);
    void step(F32 dt);
+   void setupLine();
+   void stepLine();
+   Point3F lineAt(U32 ticks) const;
    void explode();
    void explodeAt(const Point3F &at);
    void endFlight();
@@ -1342,6 +1379,13 @@ ProjectileT2::ProjectileT2()
      mVelocity(0.0f, 0.0f, 0.0f),
      mLaunchVelocity(0.0f, 0.0f, 0.0f),
      mNeedsSpeed(false),
+     mLineTicks(0),
+     mSegHit(false),
+     mSegEndMs(0),
+     mSegEnd(0.0f, 0.0f, 0.0f),
+     mSegNormal(0.0f, 0.0f, 1.0f),
+     mSegObject(0),
+     mSegObjectMask(0),
      mBounces(false),
      mTrail(__FILE__, __LINE__),
      mTrailAt(0.0f, 0.0f, 0.0f),
@@ -1425,8 +1469,26 @@ bool ProjectileT2::onAdd()
    if(isServerObject() && mNeedsSpeed && mData)
    {
       SceneContainer *container = getContainer();
-      mLaunchVelocity = mInitialDirection *
+      const F32 speed =
          mData->launchSpeed(container && isInWaterT2(container, mPosition));
+      if(mGrenadeFamily)
+         mLaunchVelocity = mInitialDirection * speed;
+      else
+      {
+         // HH: Added for Tribes 2 compatibility. A server flies a linear one
+         // along its direction as a 14-bit normal, the one its clients read,
+         // at the datablock's speed (LinearProjectile 0x0062c5f1).
+#ifdef OT_RETAIL_X87_PHYSICS
+         const Point3F dir = retailMathT2::dumbDownNormal(mInitialDirection, 14);
+#else
+         const Point3F dir = BitStream::dumbDownNormal(mInitialDirection, 14);
+#endif
+         mLaunchVelocity.set(F32(dir.x * speed), F32(dir.y * speed),
+                             F32(dir.z * speed));
+         mVelocity = mLaunchVelocity;
+         mNeedsSpeed = false;
+         setupLine();
+      }
    }
 
       // Nothing else moves it: the flight happens here, on a server as well
@@ -1678,7 +1740,16 @@ void ProjectileT2::explodeAt(const Point3F &at)
    mExplodeAt = at;
    if(isServerObject())
    {
+#ifdef OT_RETAIL_X87_PHYSICS
+      // Each part rounded once, the normal's share left on the x87
+      // (0x0062dca2).
+      typedef long double Real;
+      mExplodeAt.set(F32(Real(mImpactNormal.x) * 0.01f + at.x),
+                     F32(Real(mImpactNormal.y) * 0.01f + at.y),
+                     F32(Real(mImpactNormal.z) * 0.01f + at.z));
+#else
       mExplodeAt += mImpactNormal * 0.01f;
+#endif
       setMaskBits(ExplodeMask);
    }
 
@@ -1686,7 +1757,7 @@ void ProjectileT2::explodeAt(const Point3F &at)
    // server is the only end that deals it: ProjectileData::onExplode calls
    // RadiusExplosion, which searches for what is near and damages it.
    if(isServerObject() && mData)
-      mData->onExplode_callback(this, mExplodeAt, 1.0f);
+      mData->explodeCallback(this, mExplodeAt, 1.0f);
 
       // The mark it leaves goes down where it went off (0x0062d9dc), facing
       // out of the surface it hit.
@@ -1745,6 +1816,21 @@ void ProjectileT2::processTick(const Move *move)
    {
       mVelocity *= mData->launchSpeed(isInWaterT2(getContainer(), mPosition));
       mNeedsSpeed = false;
+   }
+
+   // HH: Added for Tribes 2 compatibility. A linear one follows its line
+   // to where it first meets the world (LinearProjectile::processTick
+   // 0x0062e010).
+   if(!mGrenadeFamily)
+   {
+      stepLine();
+      MatrixF mat(true);
+      headingMatrixT2(&mat, mVelocity);
+      mat.setPosition(mPosition);
+      setTransform(mat);
+      if(!mFlying)
+         retire();
+      return;
    }
 
    // HH: Modified for Tribes 2 compatibility.
@@ -1955,6 +2041,152 @@ void ProjectileT2::ageTrail(F32 dt)
 /// rubbed off by friction and the elasticity at 0x00635001, and the test at
 /// 0x00634e0f that bounces only while the projectile is younger than its
 /// arming delay and goes off on the first thing it touches after that.
+/// What a server's linear one damages it finds with a ray of its own each
+/// tick (0x0062dac0, mask 0x78214000).
+static const U32 sLineDamageableMask =
+   PlayerObjectType | VehicleObjectType | TurretObjectType |
+   DamagableItemObjectType | SensorObjectType | StationObjectType |
+   GeneratorObjectType;
+
+/// HH: Added for Tribes 2 compatibility. Where a server's linear one first
+/// meets the world is worked out once as it starts, along its whole
+/// lifetime's line, against the static world (0x0062c856, mask 0x10d): the
+/// time in whole milliseconds, the point, the normal and what it met. With
+/// nothing met it ends where its lifetime does, facing back along its line.
+void ProjectileT2::setupLine()
+{
+   mStart = mPosition;
+   const F32 life = F32(F64(mData->lifetimeMS) * 0.001);
+   Point3F end;
+#ifdef OT_RETAIL_X87_PHYSICS
+   typedef long double Real;
+   end.set(F32(Real(mVelocity.x) * life + mStart.x),
+           F32(Real(mVelocity.y) * life + mStart.y),
+           F32(Real(mVelocity.z) * life + mStart.z));
+#else
+   end = mStart + mVelocity * life;
+#endif
+
+   RayInfo info;
+   SceneContainer *container = getContainer();
+   disableCollision();
+   const bool hit = container && container->castRay(mStart, end, sProjectileStaticMask, &info);
+   enableCollision();
+
+   mSegHit = hit;
+   if(hit)
+   {
+#ifdef OT_RETAIL_X87_PHYSICS
+      mSegEndMs = U32(S64(Real(mData->lifetimeMS) * info.t));
+#else
+      mSegEndMs = U32(S64(F64(mData->lifetimeMS) * info.t));
+#endif
+      mSegEnd = info.point;
+      mSegNormal = info.normal;
+      mSegObject = info.object ? info.object->getId() : 0;
+      mSegObjectMask = info.object ? info.object->getTypeMask() : 0;
+   }
+   else
+   {
+      mSegEndMs = mData->lifetimeMS;
+      mSegEnd = end;
+      mSegNormal = mVelocity;
+      mSegNormal.normalize();
+      mSegNormal = -mSegNormal;
+      mSegObject = 0;
+      mSegObjectMask = 0;
+   }
+}
+
+/// 0x0062f790: 32 ms a tick along the line, worked out afresh from where it
+/// started, and held at the world once past it.
+Point3F ProjectileT2::lineAt(U32 ticks) const
+{
+   const U32 ms = ticks * 32;
+   if(ms > mSegEndMs)
+      return mSegEnd;
+#ifdef OT_RETAIL_X87_PHYSICS
+   typedef long double Real;
+   const Real t = Real(U64(ms)) * 0.001f;
+   return Point3F(F32(Real(mStart.x) + mVelocity.x * t),
+                  F32(Real(mStart.y) + mVelocity.y * t),
+                  F32(Real(mStart.z) + mVelocity.z * t));
+#else
+   return mStart + mVelocity * (F32(ms) * 0.001f);
+#endif
+}
+
+/// LinearProjectile::processTick (0x0062e010): once the tick before has
+/// passed the time it meets the world, it goes off there (or, meeting
+/// nothing, where its lifetime ends if its datablock says so); until then
+/// each tick's ray looks for something it can damage on the way to where
+/// its line puts it, and it goes off on what it finds.
+void ProjectileT2::stepLine()
+{
+   mLineTicks++;
+
+   if((mLineTicks - 1) * 32 >= mSegEndMs)
+   {
+      mFlying = false;
+      if(mSegHit && (mSegObjectMask & sProjectileWorldMask))
+         mMarks = true;
+      if(mSegHit || mData->explodeOnDeath)
+      {
+         mPosition = mSegEnd;
+         mImpactNormal = mSegNormal;
+         ShapeBase *shape = NULL;
+         if(mSegHit && mSegObject && Sim::findObject(mSegObject, shape))
+            mData->collisionCallback(this, shape, 1.0f, mSegEnd, mSegNormal);
+         explodeAt(mSegEnd);
+      }
+      return;
+   }
+
+   const Point3F from = mPosition;
+   const Point3F to = lineAt(mLineTicks);
+
+   SceneObject *source = NULL;
+   SceneObject *vehicle = NULL;
+   if(mNoSourceHit > 0.0f)
+   {
+      mNoSourceHit -= F32(TickMs) * 0.001f;
+      if(mSourceObject)
+         Sim::findObject(mSourceObject, source);
+      if(mVehicleObject)
+         Sim::findObject(mVehicleObject, vehicle);
+   }
+   if(source)
+      source->disableCollision();
+   if(vehicle)
+      vehicle->disableCollision();
+   RayInfo info;
+   disableCollision();
+   const bool hit = getContainer()->castRay(from, to, sLineDamageableMask, &info);
+   enableCollision();
+   if(source)
+      source->enableCollision();
+   if(vehicle)
+      vehicle->enableCollision();
+
+   if(!hit)
+   {
+      mPosition = to;
+      return;
+   }
+
+   // It goes to what it hit before the scripts hear of it (0x0062e2b6).
+   mPosition = info.point;
+   mImpactNormal = info.normal;
+   mFlying = false;
+   MatrixF mat(true);
+   mat.setPosition(info.point);
+   setTransform(mat);
+   ShapeBase *shape = dynamic_cast<ShapeBase *>(info.object);
+   if(shape)
+      mData->collisionCallback(this, shape, 1.0f, info.point, info.normal);
+   explodeAt(info.point);
+}
+
 void ProjectileT2::step(F32 dt)
 {
       // no gravity of its own holds its line.
@@ -2050,7 +2282,7 @@ void ProjectileT2::step(F32 dt)
             mPendingTarget = 0;
             ShapeBase *shape = NULL;
             if(isServerObject() && target && Sim::findObject(target, shape))
-               mData->onCollision_callback(this, shape, 1.0f, at,
+               mData->collisionCallback(this, shape, 1.0f, at,
                                            mImpactNormal);
             explodeAt(at);
             return;
@@ -2103,7 +2335,7 @@ void ProjectileT2::endFlight()
    ShapeBase *target = NULL;
    if(isServerObject() && mPendingTarget &&
       Sim::findObject(mPendingTarget, target))
-      mData->onCollision_callback(this, target, 1.0f, mPosition,
+      mData->collisionCallback(this, target, 1.0f, mPosition,
                                   mImpactNormal);
    mPendingTarget = 0;
 
@@ -6680,7 +6912,7 @@ void SeekerProjectileT2::step(F32 dt)
          ShapeBase *target = dynamic_cast<ShapeBase *>(info.object);
          if(target && (hitMask & sProjectileDamageableMask) &&
             !(hitMask & sProjectileWorldMask))
-            mData->onCollision_callback(this, target, 1.0f, mPosition,
+            mData->collisionCallback(this, target, 1.0f, mPosition,
                                         info.normal);
       }
 
@@ -6706,7 +6938,7 @@ void SeekerProjectileT2::explode(const Point3F &at, const VectorF &normal)
    {
       setMaskBits(ExplodeMask);
       if(mData)
-         mData->onExplode_callback(this, mPosition, 1.0f);
+         mData->explodeCallback(this, mPosition, 1.0f);
    }
 
    ExplosionData *data = NULL;

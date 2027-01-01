@@ -6255,6 +6255,66 @@ bool Player::castRay(const Point3F &start, const Point3F &end, RayInfo* info)
    if (getDamageState() != Enabled)
       return false;
 
+#ifdef OT_RETAIL_X87_PHYSICS
+   // HH: Added for Tribes 2 compatibility. Retail's box test
+   // (Player::castRay 0x005da1f0) keeps each axis's span and times on the
+   // x87 and only the nearest and furthest times as floats; the normal is
+   // the ray's reverse, normalized and turned as the player is (summed y, x,
+   // z), and the point is interpolated at the nearest time.
+   {
+      typedef long double Real;
+      F32 fst = 0.0f, fet = 1.0f;
+      for (int i = 0; i < 3; i++)
+      {
+         const F32 s = start[i], e = end[i];
+         const F32 bmin = mObjBox.minExtents[i], bmax = mObjBox.maxExtents[i];
+         Real st, et;
+         if (s < e)
+         {
+            if (s > bmax || e < bmin)
+               return false;
+            const Real di = Real(e) - s;
+            st = s < bmin ? (Real(bmin) - s) / di : Real(0.0f);
+            et = e > bmax ? (Real(bmax) - s) / di : Real(1.0f);
+         }
+         else
+         {
+            if (e > bmax || s < bmin)
+               return false;
+            const Real di = Real(e) - s;
+            st = s > bmax ? (Real(bmax) - s) / di : Real(0.0f);
+            et = e < bmin ? (Real(bmin) - s) / di : Real(1.0f);
+         }
+         if (st > fst)
+            fst = F32(st);
+         if (et < fet)
+            fet = F32(et);
+         if (fet < fst)
+            return false;
+      }
+
+      Point3F n(start.x - end.x, start.y - end.y, start.z - end.z);
+      const bool zero = Real(n.x) * n.x <= 0.0001 && Real(n.y) * n.y <= 0.0001 &&
+                        Real(n.z) * n.z <= 0.0001;
+      const F32 len = zero ? 0.0f :
+         F32(F64(sqrtl(Real(n.y) * n.y + Real(n.x) * n.x + Real(n.z) * n.z)));
+      if (len > 0.0001)
+      {
+         const F32 factor = F32(1.0 / Real(len));
+         n.set(F32(Real(n.x) * factor), F32(Real(n.y) * factor), F32(Real(n.z) * factor));
+      }
+      const F32 *m = getTransform();
+      info->normal.set(F32(Real(m[1]) * n.y + Real(m[0]) * n.x + Real(m[2]) * n.z),
+                       F32(Real(m[5]) * n.y + Real(m[4]) * n.x + Real(m[6]) * n.z),
+                       F32(Real(m[9]) * n.y + Real(m[8]) * n.x + Real(m[10]) * n.z));
+      info->t = fst;
+      info->object = this;
+      info->point.interpolate(start, end, fst);
+      info->material = 0;
+      return true;
+   }
+#endif
+
    // Collide against bounding box. Need at least this for the editor.
    F32 st,et,fst = 0.0f,fet = 1.0f;
    F32 *bmin = &mObjBox.minExtents.x;

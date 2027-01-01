@@ -149,7 +149,19 @@ static void m_point3F_normalize_f_C(F32 *p, F32 val)
 //--------------------------------------
 static void m_point3F_interpolate_C(const F32 *from, const F32 *to, F32 factor, F32 *result )
 {
-#ifdef TORQUE_COMPILER_GCC
+#ifdef OT_RETAIL_X87_PHYSICS
+   // HH: Added for Tribes 2 compatibility. Retail's (0x0054d3e0) keeps
+   // 1 - factor on the x87 and rounds each part once: to * factor plus
+   // from * (1 - factor).
+   typedef long double Real;
+   const Real inverse = Real(1.0f) - factor;
+   const F32 from0 = from[0], from1 = from[1], from2 = from[2];
+   const F32 to0 = to[0], to1 = to[1], to2 = to[2];
+
+   result[0] = F32(Real(to0) * factor + Real(from0) * inverse);
+   result[1] = F32(Real(to1) * factor + Real(from1) * inverse);
+   result[2] = F32(Real(to2) * factor + Real(from2) * inverse);
+#elif defined(TORQUE_COMPILER_GCC)
 // remove possibility of aliases
    const F32 inverse = 1.0f - factor;
    const F32	from0 = from[0], from1 = from[1], from2 = from[2];
