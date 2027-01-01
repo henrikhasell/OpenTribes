@@ -44,6 +44,7 @@
 #include "T3D/gameBase/forceFieldBareT2.h"
 #include "sim/netConnection.h"
 #include "ts/tsShapeInstance.h"
+#include "T3D/gameBase/retailMathT2.h"
 
 class ProjectileDataT2 : public DataBlockT2
 {
@@ -182,6 +183,22 @@ public:
       /// A bolt and a bullet fly at one speed in air and another under water;
       /// every other class flies at the one velocity.
    virtual F32 launchSpeed(bool inWater) const { return velocity; }
+
+      /// HH: Added for Tribes 2 compatibility. The way to fire from sourcePos,
+      /// moving at sourceVel, to meet a target at targetPos moving at
+      /// targetVel, and when it would (ProjectileData::calculateAim, the
+      /// datablock's vtable slot 0x50). A turret aims with it and fires only
+      /// when it finds a way. Retail's own is a warning and no way
+      /// (0x00630ff0); each kind of projectile has its own.
+   virtual bool calculateAim(const Point3F &targetPos, const Point3F &targetVel,
+                             const Point3F &sourcePos, const Point3F &sourceVel,
+                             Point3F *outMin, F32 *outMinTime,
+                             Point3F *outMax, F32 *outMaxTime)
+   {
+      Con::warnf("Projectile::calculateAim: this function is (essentially) "
+                 "pure virtual.  Should never be called");
+      return false;
+   }
    bool unpackData(BitStream *stream, U32 classId);
 
       // HH: Added for Tribes 2 compatibility.
@@ -798,6 +815,186 @@ bool ProjectileDataT2::unpackData(BitStream *stream, U32 classId)
    return true;
 }
 
+namespace
+{
+
+typedef retailMathT2::Real AimReal;
+
+/// What every calculateAim gives back when it finds no way.
+bool noAim(Point3F *outMin, F32 *outMinTime, Point3F *outMax, F32 *outMaxTime)
+{
+   outMin->set(0.0f, 0.0f, 1.0f);
+   outMax->set(0.0f, 0.0f, 1.0f);
+   *outMinTime = -1.0f;
+   *outMaxTime = -1.0f;
+   return false;
+}
+
+/// A straight flier's way to its target: the time it takes to close the
+/// distance at its speed, from the quadratic in it, the smaller positive
+/// root; then the way it must start to be where the target will be
+/// (LinearProjectileData::calculateAim, 0x0062b4d0, and the energy
+/// projectile's copy of it, 0x00694e50). It finds one only if it gets there
+/// within its lifetime.
+bool linearCalculateAim(const ProjectileDataT2 &data, F32 speed,
+                        const Point3F &targetPos, const Point3F &targetVel,
+                        const Point3F &sourcePos, const Point3F &sourceVel,
+                        Point3F *outMin, F32 *outMinTime,
+                        Point3F *outMax, F32 *outMaxTime)
+{
+   using namespace retailMathT2;
+
+   const Point3F pos(F32(Real(targetPos.x) - sourcePos.x),
+                     F32(Real(targetPos.y) - sourcePos.y),
+                     F32(Real(targetPos.z) - sourcePos.z));
+   const Real inherit = data.velInheritFactor;
+   const Point3F vel(F32(targetVel.x - sourceVel.x * inherit),
+                     F32(targetVel.y - sourceVel.y * inherit),
+                     F32(targetVel.z - sourceVel.z * inherit));
+
+   Point3F normPos = pos;
+   if(!isZero(normPos))
+      normalize(normPos);
+   Point3F normVel = vel;
+   if(!isZero(normVel))
+      normalize(normVel);
+
+   const F32 velSq = lenSquared(vel);
+   const F32 a = F32(velSq - Real(speed) * speed);
+   const F32 dot = F32(Real(normPos.y) * normVel.y + Real(normPos.x) * normVel.x +
+                       Real(normPos.z) * normVel.z);
+   const F32 posSq = lenSquared(pos);
+   const F32 posLen = sqrtF(posSq);
+   const F32 velLen = sqrtF(velSq);
+   const F32 b = F32(Real(2.0f) * posLen * velLen * dot);
+   const F32 det = F32(Real(b) * b - Real(4.0f) * a * posSq);
+   if(det < 0.0f)
+      return noAim(outMin, outMinTime, outMax, outMaxTime);
+
+   const F32 negB = -b;
+   const F32 twoA = F32(Real(2.0f) * a);
+   const F32 sol1 = F32((Real(sqrtF(det)) + negB) / twoA);
+   // The other root stays in a register.
+   const Real sol2 = (Real(negB) - sqrtF(det)) / twoA;
+   const F32 time = sol2 > 0.0 ? F32(sol2) : sol1;
+   if(time < 0.0f)
+      return noAim(outMin, outMinTime, outMax, outMaxTime);
+
+   const Real overSpeed = Real(1.0f) / speed;
+   const Real overDist = Real(1.0f) / (Real(speed) * time);
+   Point3F aim(F32(vel.x * overSpeed + pos.x * overDist),
+               F32(vel.y * overSpeed + pos.y * overDist),
+               F32(vel.z * overSpeed + pos.z * overDist));
+   normalize(aim);
+   *outMin = aim;
+   *outMax = aim;
+   *outMinTime = time;
+   *outMaxTime = time;
+   return Real(data.lifetimeMS) >= time * 1000.0;
+}
+
+/// Where a falling projectile fired along `aim` would be aimed to be at the
+/// target at time t: (target + its velocity t + half gravity t^2 - source)
+/// / t, less the inherited velocity, over the muzzle velocity; each step a
+/// float (0x00633708).
+void ballisticAimAt(const ProjectileDataT2 &data, F32 g, F32 t,
+                    const Point3F &targetPos, const Point3F &targetVel,
+                    const Point3F &sourcePos, const Point3F &sourceVel,
+                    Point3F *out)
+{
+   using namespace retailMathT2;
+
+   Point3F v = targetPos;
+   v.x = F32(Real(targetVel.x) * t + v.x);
+   v.y = F32(Real(v.y) + Real(targetVel.y) * t);
+   v.z = F32(Real(v.z) + Real(targetVel.z) * t);
+   const F32 negG = -g;
+   v.x = F32(Real(v.x) - Real(0.0f) * t * t);
+   v.y = F32(Real(v.y) - Real(0.0f) * t * t);
+   v.z = F32(Real(v.z) - Real(negG) * 0.5f * t * t);
+   v.x = F32(Real(v.x) - sourcePos.x);
+   v.y = F32(Real(v.y) - sourcePos.y);
+   v.z = F32(Real(v.z) - sourcePos.z);
+   const Real overT = Real(1.0f) / t;
+   v.x = F32(v.x * overT);
+   v.y = F32(v.y * overT);
+   v.z = F32(v.z * overT);
+   const Real inherit = data.velInheritFactor;
+   v.x = F32(Real(v.x) - sourceVel.x * inherit);
+   v.y = F32(Real(v.y) - sourceVel.y * inherit);
+   v.z = F32(Real(v.z) - sourceVel.z * inherit);
+   const Real overSpeed = Real(1.0f) / data.velocity;
+   v.x = F32(v.x * overSpeed);
+   v.y = F32(v.y * overSpeed);
+   v.z = F32(v.z * overSpeed);
+   normalize(v);
+   *out = v;
+}
+
+/// A falling projectile's way to its target (GrenadeProjectileData's,
+/// 0x006334a0, which the bomb and the flare share): the times it could meet
+/// the target are the quartic's positive roots, the soonest and the latest
+/// (the latest is the soonest when there is one); it finds a way only if it
+/// gets there within its lifetime.
+bool ballisticCalculateAim(const ProjectileDataT2 &data,
+                           const Point3F &targetPos, const Point3F &targetVel,
+                           const Point3F &sourcePos, const Point3F &sourceVel,
+                           Point3F *outMin, F32 *outMinTime,
+                           Point3F *outMax, F32 *outMaxTime)
+{
+   using namespace retailMathT2;
+
+   // The difference is kept in registers; of the velocity only y is stored.
+   const Real px = Real(targetPos.x) - sourcePos.x;
+   const Real py = Real(targetPos.y) - sourcePos.y;
+   const Real pz = Real(targetPos.z) - sourcePos.z;
+   const Real inherit = data.velInheritFactor;
+   const Real vx = targetVel.x - sourceVel.x * inherit;
+   const F32 vy = F32(targetVel.y - sourceVel.y * inherit);
+   const Real vz = targetVel.z - sourceVel.z * inherit;
+   const F32 g = F32(-(Real(0.4905f) * -20.0f) * data.gravityMod);
+
+   const F32 e = F32(py * py + px * px + pz * pz);
+   const F32 d = F32((py * vy + px * vx + pz * vz) * 2.0f);
+   const F32 c = F32(Real(vy) * vy + vx * vx + vz * vz + pz * g -
+                     Real(data.velocity) * data.velocity);
+   const F32 b = F32(vz * g);
+   const F32 a = F32(Real(g) * g * 0.25);
+
+   F32 roots[4];
+   const U32 count = mSolveQuartic(a, b, c, d, e, roots);
+   if(count == 0)
+      return noAim(outMin, outMinTime, outMax, outMaxTime);
+
+   F32 minTime = 1.0e8f;
+   F32 maxTime = 1.0e8f;
+   for(U32 i = 0; i < count; i++)
+   {
+      const F32 t = roots[i];
+      if(!(t > 0.0f))
+         continue;
+      if(t < minTime)
+      {
+         maxTime = minTime;
+         minTime = t;
+      }
+      else if(t < maxTime)
+         maxTime = t;
+   }
+   if(minTime == 1.0e8f)
+      return noAim(outMin, outMinTime, outMax, outMaxTime);
+   if(maxTime == 1.0e8f)
+      maxTime = minTime;
+
+   ballisticAimAt(data, g, minTime, targetPos, targetVel, sourcePos, sourceVel, outMin);
+   ballisticAimAt(data, g, maxTime, targetPos, targetVel, sourcePos, sourceVel, outMax);
+   *outMinTime = minTime;
+   *outMaxTime = maxTime;
+   return minTime * 1000.0 < Real(data.lifetimeMS);
+}
+
+}
+
 #define IMPLEMENT_PROJECTILE_DATA_T2( className, linear )                    \
    class className : public ProjectileDataT2                                 \
    {                                                                         \
@@ -819,6 +1016,15 @@ bool ProjectileDataT2::unpackData(BitStream *stream, U32 classId)
          return linear ? T2Layout::t2TickMs(lifetimeMS, 32, 510)             \
                        : Parent::lifetimeWord();                             \
       }                                                                      \
+      bool calculateAim(const Point3F &targetPos, const Point3F &targetVel,  \
+                        const Point3F &sourcePos, const Point3F &sourceVel,  \
+                        Point3F *outMin, F32 *outMinTime,                    \
+                        Point3F *outMax, F32 *outMaxTime)                    \
+      {                                                                      \
+         return aimOf##className(*this, targetPos, targetVel, sourcePos,     \
+                                 sourceVel, outMin, outMinTime, outMax,      \
+                                 outMaxTime);                                \
+      }                                                                      \
    };                                                                        \
    IMPLEMENT_CO_DATABLOCK_V1(className);                                     \
    ConsoleDocClass( className, "@brief A Tribes 2 projectile's datablock."    \
@@ -827,6 +1033,27 @@ bool ProjectileDataT2::unpackData(BitStream *stream, U32 classId)
 //----------------------------------------------------------------------------
 
 //----------------------------------------------------------------------------
+
+// Which calculateAim each one has (the datablocks' vtable slot 0x50).
+#define AIM_LINEAR(className, speedField)                                    \
+   static bool aimOf##className(ProjectileDataT2 &data,                      \
+      const Point3F &tp, const Point3F &tv, const Point3F &sp,               \
+      const Point3F &sv, Point3F *o1, F32 *t1, Point3F *o2, F32 *t2)          \
+   { return linearCalculateAim(data, data.speedField, tp, tv, sp, sv,        \
+                               o1, t1, o2, t2); }
+#define AIM_BALLISTIC(className)                                             \
+   static bool aimOf##className(ProjectileDataT2 &data,                      \
+      const Point3F &tp, const Point3F &tv, const Point3F &sp,               \
+      const Point3F &sv, Point3F *o1, F32 *t1, Point3F *o2, F32 *t2)          \
+   { return ballisticCalculateAim(data, tp, tv, sp, sv, o1, t1, o2, t2); }
+
+AIM_BALLISTIC( BombProjectileData )                  // 0x006334a0
+AIM_LINEAR( EnergyProjectileData, velocity )          // 0x00694e50
+AIM_BALLISTIC( FlareProjectileData )                 // 0x006334a0
+AIM_BALLISTIC( GrenadeProjectileData )               // 0x006334a0
+AIM_LINEAR( LinearFlareProjectileData, dryVelocity )  // 0x0062b4d0
+AIM_LINEAR( LinearProjectileData, dryVelocity )       // 0x0062b4d0
+AIM_LINEAR( TracerProjectileData, dryVelocity )       // 0x0062b4d0
 
 IMPLEMENT_PROJECTILE_DATA_T2( BombProjectileData,        false );
 IMPLEMENT_PROJECTILE_DATA_T2( EnergyProjectileData,      false );
@@ -3992,6 +4219,32 @@ public:
    ELFProjectileDataT2();
    bool unpackData(BitStream *stream, U32 classId);
 
+      /// ELFProjectileData::calculateAim (0x0064aba0): straight at the
+      /// target, at once, if it is within the beam's range.
+   bool calculateAim(const Point3F &targetPos, const Point3F &targetVel,
+                     const Point3F &sourcePos, const Point3F &sourceVel,
+                     Point3F *outMin, F32 *outMinTime,
+                     Point3F *outMax, F32 *outMaxTime)
+   {
+      using namespace retailMathT2;
+
+      const Real dx = Real(targetPos.x) - sourcePos.x;
+      const Real dy = Real(targetPos.y) - sourcePos.y;
+      const Real dz = Real(targetPos.z) - sourcePos.z;
+      const F32 dist = sqrtF(dy * dy + dx * dx + dz * dz);
+      if(dist > range)
+         return noAim(outMin, outMinTime, outMax, outMaxTime);
+
+      Point3F aim;
+      aim.set(F32(dx), F32(dy), F32(dz));
+      *outMinTime = 0.0f;
+      normalize(aim);
+      *outMin = aim;
+      *outMax = aim;
+      *outMaxTime = *outMinTime;
+      return true;
+   }
+
       // HH: Added for Tribes 2 compatibility.
    static void initPersistFields();
    void publishT2Data() override;
@@ -5380,6 +5633,39 @@ public:
    U32 lifetimeWord() const
    {
       return T2Layout::t2TickMs(lifetimeMS, 500, 937);
+   }
+
+      /// SeekerProjectileData::calculateAim (0x006372b0): a seeker steers
+      /// itself, so it is fired straight at the target. It finds a way if,
+      /// flying at its top speed for its whole lifetime, it would reach where
+      /// the target will be by then; the time is the distance now over that
+      /// speed.
+   bool calculateAim(const Point3F &targetPos, const Point3F &targetVel,
+                     const Point3F &sourcePos, const Point3F &sourceVel,
+                     Point3F *outMin, F32 *outMinTime,
+                     Point3F *outMax, F32 *outMaxTime)
+   {
+      using namespace retailMathT2;
+
+      const F32 life = F32(Real(U64(lifetimeMS)) * 0.001);
+      const Real ahx = Real(targetVel.x) * life + (Real(targetPos.x) - sourcePos.x);
+      const Real ahy = Real(targetVel.y) * life + (Real(targetPos.y) - sourcePos.y);
+      const Real ahz = Real(targetVel.z) * life + (Real(targetPos.z) - sourcePos.z);
+      const F32 reach = sqrtF(ahy * ahy + ahx * ahx + ahz * ahz);
+      if(Real(U64(lifetimeMS)) * 0.001 * maxVelocity < reach)
+         return noAim(outMin, outMinTime, outMax, outMaxTime);
+
+      Point3F aim(F32(Real(targetPos.x) - sourcePos.x),
+                  F32(Real(targetPos.y) - sourcePos.y),
+                  F32(Real(targetPos.z) - sourcePos.z));
+      const F32 dist = sqrtF(Real(aim.y) * aim.y + Real(aim.x) * aim.x +
+                             Real(aim.z) * aim.z);
+      *outMinTime = F32(dist / Real(maxVelocity));
+      normalize(aim);
+      *outMin = aim;
+      *outMax = aim;
+      *outMaxTime = *outMinTime;
+      return true;
    }
 
       // HH: Added for Tribes 2 compatibility.
@@ -6804,3 +7090,20 @@ ConsoleMethod(SeekerProjectileT2, getTargetObject, S32, 2, 2,
                                 "\n\n@internal" )
 
 IMPLEMENT_SEEKER_T2( SeekerProjectile, SeekerProjectileData );
+
+//----------------------------------------------------------------------------
+
+// HH: Added for Tribes 2 compatibility. The turret (turretT2.cpp) knows its
+// barrel's projectile only as the GameBaseData the image names.
+bool projectileCalculateAimT2(GameBaseData *data,
+                              const Point3F &targetPos, const Point3F &targetVel,
+                              const Point3F &sourcePos, const Point3F &sourceVel,
+                              Point3F *outMin, F32 *outMinTime,
+                              Point3F *outMax, F32 *outMaxTime)
+{
+   ProjectileDataT2 *proj = dynamic_cast<ProjectileDataT2 *>(data);
+   if(!proj)
+      return noAim(outMin, outMinTime, outMax, outMaxTime);
+   return proj->calculateAim(targetPos, targetVel, sourcePos, sourceVel,
+                             outMin, outMinTime, outMax, outMaxTime);
+}

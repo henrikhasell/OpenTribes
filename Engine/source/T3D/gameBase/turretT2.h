@@ -5,6 +5,9 @@
 #ifndef _STATICSHAPE_H_
 #include "T3D/staticShape.h"
 #endif
+#ifndef _T2_RETAILMATHT2_H_
+#include "T3D/gameBase/retailMathT2.h"
+#endif
 
 class TSThread;
 
@@ -132,9 +135,9 @@ class Turret : public StaticShape
    void snapToLastUpdate();
 
    F32 getRestingPitch() const;
-   F32 getHeadingStep();
-   F32 getPitchStep();
-   F32 getActivationStep();
+   retailMathT2::Real getHeadingStep();
+   retailMathT2::Real getPitchStep();
+   retailMathT2::Real getActivationStep();
 
    void updateState(bool controlled);
    void activate();
