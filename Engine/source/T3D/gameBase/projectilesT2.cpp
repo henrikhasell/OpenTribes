@@ -45,6 +45,7 @@
 #include "sim/netConnection.h"
 #include "ts/tsShapeInstance.h"
 #include "T3D/gameBase/retailMathT2.h"
+#include "terrain/terrData.h"
 
 class ProjectileDataT2 : public DataBlockT2
 {
@@ -1217,6 +1218,7 @@ class ProjectileT2 : public GameBase, public ISceneLight
    TSThread *startThread(const char *name);
    ParticleEmitter *createEmitter(U32 dataId);
    void step(F32 dt);
+   void stepGrenade();
    void setupLine();
    void stepLine();
    Point3F lineAt(U32 ticks) const;
@@ -1239,6 +1241,12 @@ protected:
                               ///< damage; a grenade bounces off it
    bool    mGrenadeFamily;    ///< a grenade, flare, bomb or energy bolt: its
                               ///< body carries a velocity and it bounces
+   bool    mGrenadeFlight;    ///< a grenade, whose server flies it as
+                              ///< GrenadeProjectile::processTick does
+   U32     mTicks;            ///< ticks a server's grenade has flown...
+   U32     mArmTick;          ///< ...the last one it still bounces on...
+   U32     mEndTick;          ///< ...and the one it is deleted on (~0: none)
+   bool    mInWater;          ///< a grenade's drag test found it in water
    S32     mRetireTicks;      ///< ticks a server keeps what went off before
                               ///< deleting it, so the explosion gets out; -1
                               ///< while it is still flying
@@ -1414,6 +1422,11 @@ ProjectileT2::ProjectileT2()
 {
    mStopsOnDamageable = false;
    mGrenadeFamily = false;
+   mGrenadeFlight = false;
+   mTicks = 0;
+   mArmTick = 0;
+   mEndTick = ~U32(0);
+   mInWater = false;
    mRetireTicks = -1;
    mTypeMask |= ProjectileObjectType;
 }
@@ -1422,6 +1435,32 @@ ProjectileT2::~ProjectileT2()
 {
    delete mShapeInstance;
    SAFE_DELETE(mLight);
+}
+
+/// HH: Added for Tribes 2 compatibility. What a projectile inherits from
+/// what fired it (Projectile::onAdd 0x00631d38): the firer's velocity (its
+/// vehicle's, if it rides one) times velInheritFactor, kept as a way and a
+/// whole number of metres a second, rounded.
+static U32 inheritT2(SceneObject *source, SceneObject *vehicle, F32 factor,
+                     VectorF *way)
+{
+   typedef retailMathT2::Real Real;
+   way->set(0.0f, 0.0f, 0.0f);
+   ShapeBase *shape = dynamic_cast<ShapeBase *>(vehicle ? vehicle : source);
+   if(!shape)
+      return 0;
+   const Point3F v = shape->getVelocity();
+   const VectorF iv(F32(Real(v.x) * factor), F32(Real(v.y) * factor),
+                    F32(Real(v.z) * factor));
+   const F32 speed = retailMathT2::sqrtF(Real(iv.y) * iv.y + Real(iv.x) * iv.x +
+                                         Real(iv.z) * iv.z);
+   const U32 whole = U32(S64(Real(0.5f) + speed));
+   if(whole)
+   {
+      const Real f = Real(1.0f) / speed;
+      way->set(F32(iv.x * f), F32(iv.y * f), F32(iv.z * f));
+   }
+   return whole;
 }
 
 bool ProjectileT2::onAdd()
@@ -1460,6 +1499,15 @@ bool ProjectileT2::onAdd()
       // a client has it from the body. The muzzle can sit inside the shooter.
       mNoSourceHit = 7.0f * TickSec;
 
+      // HH: Added for Tribes 2 compatibility. A grenade is armed once past
+      // its arming delay in whole ticks, and deleted on the tick its
+      // lifetime runs out (GrenadeProjectile::onAdd 0x00634186).
+      if(mGrenadeFlight && mData)
+      {
+         mArmTick = T2Layout::t2TickMs(mData->armingDelayMS, 250) / 32;
+         mEndTick = U32(mData->lifetimeMS) >> 5;
+      }
+
       MatrixF mat(true);
       mat.setPosition(mPosition);
       setTransform(mat);
@@ -1475,7 +1523,48 @@ bool ProjectileT2::onAdd()
       SceneContainer *container = getContainer();
       const F32 speed =
          mData->launchSpeed(container && isInWaterT2(container, mPosition));
-      if(mGrenadeFamily)
+      if(mGrenadeFlight)
+      {
+         // HH: Added for Tribes 2 compatibility. A grenade leaves at its aim
+         // as given times its muzzle velocity, with what it inherits on top,
+         // and starts 15 cm back along that (GrenadeProjectile::onAdd
+         // 0x006341ed..0x006343d9).
+         typedef retailMathT2::Real Real;
+         SceneObject *source = NULL;
+         SceneObject *vehicle = NULL;
+         if(mSourceObject)
+            Sim::findObject(mSourceObject, source);
+         if(mVehicleObject)
+            Sim::findObject(mVehicleObject, vehicle);
+         VectorF way;
+         const Real whole = inheritT2(source, vehicle, mData->velInheritFactor, &way);
+         VectorF v(F32(Real(mInitialDirection.x) * speed),
+                   F32(Real(mInitialDirection.y) * speed),
+                   F32(Real(mInitialDirection.z) * speed));
+         v.set(F32(way.x * whole + v.x), F32(way.y * whole + v.y),
+               F32(way.z * whole + v.z));
+         mVelocity = mLaunchVelocity = v;
+         mNeedsSpeed = false;
+
+         VectorF n = v;
+         F32 len = 0.0f;
+         if(!retailMathT2::isZero(n))
+            len = retailMathT2::sqrtF(Real(n.y) * n.y + Real(n.x) * n.x + Real(n.z) * n.z);
+         if(len > 0.0001)
+         {
+            const F32 f = F32(1.0 / Real(len));
+            n.set(n.x * f, n.y * f, n.z * f);
+         }
+         mPosition.set(F32(mInitialPosition.x - Real(n.x) * 0.15f),
+                       F32(mInitialPosition.y - Real(n.y) * 0.15f),
+                       F32(mInitialPosition.z - Real(n.z) * 0.15f));
+         mStart = mPosition;
+         mTrailAt = mEmitAt = mStart;
+         MatrixF mat(true);
+         mat.setPosition(mPosition);
+         setTransform(mat);
+      }
+      else if(mGrenadeFamily)
          mLaunchVelocity = mInitialDirection * speed;
       else
       {
@@ -1837,6 +1926,13 @@ void ProjectileT2::processTick(const Move *move)
       return;
    }
 
+   // HH: Added for Tribes 2 compatibility. A grenade's own flight.
+   if(mGrenadeFlight)
+   {
+      stepGrenade();
+      return;
+   }
+
    // HH: Modified for Tribes 2 compatibility.
    // Retail flies a projectile 32 ms a tick, the tick's own length, where the
    // engine's TickSec is 1/32 s (0x00634419 and 0x006367a3 multiply by 32 ms
@@ -2189,6 +2285,165 @@ void ProjectileT2::stepLine()
    if(shape)
       mData->collisionCallback(this, shape, 1.0f, info.point, info.normal);
    explodeAt(info.point);
+}
+
+/// HH: Added for Tribes 2 compatibility.
+/// A server's grenade for a tick, as GrenadeProjectile::processTick flies it
+/// (0x00634910): gravity (and water's drag) into the velocity, then 32 ms of
+/// it; lava on the way sets it off; up to five legs, each bounce flying the
+/// rest of the tick from 5 cm off the surface, until what it hits once armed
+/// sets it off there. Five bounces in a tick leave it where it started.
+/// With OT_RETAIL_X87_PHYSICS the rounding is retail's too.
+void ProjectileT2::stepGrenade()
+{
+#ifdef OT_RETAIL_X87_PHYSICS
+   typedef long double GReal;
+#else
+   typedef F64 GReal;
+#endif
+   // The tick is counted first (Projectile::processTick 0x006324af); the
+   // shooter is left out while seven less the ticks flown is not yet none.
+   mTicks++;
+   mAge += F32(TickMs) * 0.001f;
+   if(mEndTick != ~U32(0) && mTicks >= mEndTick)
+   {
+      mFlying = false;
+      safeDeleteObject();
+      return;
+   }
+
+   // The next state (0x00636670): the acceleration a float, gravity's share
+   // at 0.4905 of the world's in a double; in water a drag of 15 times the
+   // datablock's against the velocity. The velocity moves first, then the
+   // position by it, 0.032 s each.
+   F32 accel[3] = { 0.0f, 0.0f,
+                    F32(mData->gravityMod * (GReal(gWorldGravity) * 0.4905)) };
+   if(mData->drag != 0.0f || mData->density != 1.0f)
+   {
+      mInWater = isInWaterT2(getContainer(), mPosition);
+      if(mInWater && mData->drag != 0.0f)
+      {
+         const GReal k = GReal(15.0f) * mData->drag;
+         accel[0] = F32(-mVelocity.x * k + accel[0]);
+         accel[1] = F32(-mVelocity.y * k + accel[1]);
+         accel[2] = F32(-mVelocity.z * k + accel[2]);
+      }
+   }
+   mVelocity.x = F32(GReal(accel[0]) * 0.032f + mVelocity.x);
+   mVelocity.y = F32(GReal(accel[1]) * 0.032f + mVelocity.y);
+   mVelocity.z = F32(GReal(accel[2]) * 0.032f + mVelocity.z);
+   Point3F start = mPosition;
+   Point3F end(F32(GReal(mVelocity.x) * 0.032f + mPosition.x),
+               F32(GReal(mVelocity.y) * 0.032f + mPosition.y),
+               F32(GReal(mVelocity.z) * 0.032f + mPosition.z));
+
+   SceneObject *source = NULL;
+   SceneObject *vehicle = NULL;
+   if(mTicks < 7)
+   {
+      if(mSourceObject)
+         Sim::findObject(mSourceObject, source);
+      if(mVehicleObject)
+         Sim::findObject(mVehicleObject, vehicle);
+   }
+   if(source)
+      source->disableCollision();
+   if(vehicle)
+      vehicle->disableCollision();
+   disableCollision();
+
+   bool armedHit = false;
+   RayInfo info;
+
+   // Lava it passes into sets it off where it meets it (0x00634a17).
+   if(getContainer()->castRay(start, end, WaterObjectType, &info))
+   {
+      WaterObject *water = dynamic_cast<WaterObject *>(info.object);
+      if(water && WaterBlock::isLava(dAtoi(water->getLiquidType())))
+         armedHit = true;
+   }
+
+   if(!armedHit)
+   {
+      F32 rest = 1.0f;
+      for(U32 leg = 0; leg < 5; leg++)
+      {
+         if(F32(mFabs(start.x - end.x)) < 0.0001 &&
+            F32(mFabs(start.y - end.y)) < 0.0001 &&
+            F32(mFabs(start.z - end.z)) < 0.0001)
+         {
+            mPosition = end;
+            break;
+         }
+
+         if(!getContainer()->castRay(start, end,
+                                     sProjectileStaticMask | sLineDamageableMask,
+                                     &info))
+         {
+            mPosition = end;
+            break;
+         }
+
+         if(mTicks > mArmTick)
+         {
+            armedHit = true;
+            break;
+         }
+
+         // The bounce (0x00635001): reflected, less friction along the
+         // surface, times the elasticity.
+         const VectorF n = info.normal;
+         const F32 d2 = F32((GReal(mVelocity.y) * n.y + GReal(mVelocity.x) * n.x +
+                             GReal(mVelocity.z) * n.z) * 2.0);
+         const F32 bz = F32(mVelocity.z - GReal(n.z) * d2);
+         const F32 by = F32(mVelocity.y - GReal(n.y) * d2);
+         const GReal bx = mVelocity.x - GReal(n.x) * d2;
+         const GReal td = GReal(by) * n.y + bx * n.x + GReal(bz) * n.z;
+         const F32 friction = mData->friction;
+         mVelocity.x = F32(F32(bx) - (bx - n.x * td) * friction);
+         mVelocity.y = F32(by - (by - n.y * td) * friction);
+         mVelocity.z = F32(bz - (bz - n.z * td) * friction);
+         mVelocity *= mData->elasticity;
+
+         // The rest of the tick, from 5 cm off the surface.
+         rest = F32((1.0 - GReal(info.t)) * rest);
+         start.set(F32(GReal(n.x) * 0.05f + info.point.x),
+                   F32(GReal(n.y) * 0.05f + info.point.y),
+                   F32(GReal(n.z) * 0.05f + info.point.z));
+         const F32 dtRest = F32(GReal(rest) * 0.001 * 32.0);
+         end.set(F32(GReal(dtRest) * mVelocity.x + start.x),
+                 F32(GReal(dtRest) * mVelocity.y + start.y),
+                 F32(start.z + GReal(dtRest) * mVelocity.z));
+      }
+   }
+
+   enableCollision();
+   if(source)
+      source->enableCollision();
+   if(vehicle)
+      vehicle->enableCollision();
+
+   if(armedHit)
+   {
+      // It goes off where it hit, still, and is deleted 13 ticks on
+      // (0x00634e2d, 0x00634fed).
+      mPosition = info.point;
+      mImpactNormal = info.normal;
+      mVelocity.set(0.0f, 0.0f, 0.0f);
+      const U32 hitMask = info.object ? info.object->getTypeMask() : 0;
+      mMarks = (hitMask & sProjectileWorldMask) != 0;
+      mFlying = false;
+      MatrixF mat(true);
+      mat.setPosition(mPosition);
+      setTransform(mat);
+      explode();
+      mRetireTicks = 12;
+      return;
+   }
+
+   MatrixF mat(true);
+   mat.setPosition(mPosition);
+   setTransform(mat);
 }
 
 void ProjectileT2::step(F32 dt)
@@ -2839,7 +3094,8 @@ void ProjectileT2::drawGlow(const SceneRenderState *state, F32 clear)
 
 // HH: The grenade family is the classes whose layout names a velocity, and
 // which bounce; the linear family flies its direction at the datablock's speed.
-#define IMPLEMENT_PROJECTILE_T2( className, stopsOnDamageable, grenade )     \
+#define IMPLEMENT_PROJECTILE_T2( className, stopsOnDamageable, grenade,      \
+                                 grenadeFlight )                             \
    class className : public ProjectileT2                                     \
    {                                                                         \
       typedef ProjectileT2 Parent;                                           \
@@ -2848,19 +3104,20 @@ void ProjectileT2::drawGlow(const SceneRenderState *state, F32 clear)
       {                                                                      \
          mStopsOnDamageable = stopsOnDamageable;                             \
          mGrenadeFamily = grenade;                                           \
+         mGrenadeFlight = grenadeFlight;                                     \
       }                                                                      \
       DECLARE_CONOBJECT(className);                                          \
    };                                                                        \
    IMPLEMENT_CO_NETOBJECT_V1(className);                                     \
    ConsoleDocClass( className, "@brief A Tribes 2 projectile.\n\n@internal" )
 
-IMPLEMENT_PROJECTILE_T2( EnergyProjectile, true, true );
-IMPLEMENT_PROJECTILE_T2( GrenadeProjectile, false, true );
-IMPLEMENT_PROJECTILE_T2( FlareProjectile, false, true );
-IMPLEMENT_PROJECTILE_T2( BombProjectile, false, true );
-IMPLEMENT_PROJECTILE_T2( LinearFlareProjectile, false, false );
-IMPLEMENT_PROJECTILE_T2( LinearProjectile, false, false );
-IMPLEMENT_PROJECTILE_T2( TracerProjectile, false, false );
+IMPLEMENT_PROJECTILE_T2( EnergyProjectile, true, true, false );
+IMPLEMENT_PROJECTILE_T2( GrenadeProjectile, false, true, true );
+IMPLEMENT_PROJECTILE_T2( FlareProjectile, false, true, false );
+IMPLEMENT_PROJECTILE_T2( BombProjectile, false, true, false );
+IMPLEMENT_PROJECTILE_T2( LinearFlareProjectile, false, false, false );
+IMPLEMENT_PROJECTILE_T2( LinearProjectile, false, false, false );
+IMPLEMENT_PROJECTILE_T2( TracerProjectile, false, false, false );
 
 //----------------------------------------------------------------------------
 
