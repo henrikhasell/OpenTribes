@@ -160,7 +160,13 @@ void ServerProcessList::addObject( ProcessObject *pobj )
    }
    else
    {
-      pobj->plLinkAfter( &mHead );
+      // HH: Modified for Tribes 2 compatibility. Retail's GameBase::onAdd
+      // links a new object before the list's head, at its end (0x005e2a47).
+      // advanceObjects moves each object back to the end as it ticks it, so
+      // an object made during a tick takes its place right after the object
+      // that made it, and ticks there from the next tick on; at the front it
+      // ticked before everything that was there first.
+      pobj->plLinkBefore( &mHead );
       // not dirty
    }
 }
