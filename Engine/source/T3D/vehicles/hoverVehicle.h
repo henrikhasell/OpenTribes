@@ -154,6 +154,11 @@ class HoverVehicle : public Vehicle
   protected:
    void updateForces(F32);
    F32 getBaseStabilizerLength() const;
+#ifdef OT_RETAIL_X87_PHYSICS
+   // HH: Added for Tribes 2 compatibility (troubleshooting build only).
+   void updateForcesRetailX87();
+   F32 getBaseStabilizerLengthRetailX87() const;
+#endif
 
    bool mFloating;
    F32  mThrustLevel;

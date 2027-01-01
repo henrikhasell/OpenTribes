@@ -1720,6 +1720,7 @@ Player::Player()
 
    allowAllPoses();
    mMoveDisabled = false;
+   mPilot = false;
 
    mImpactSound = 0;
    mRecoverTicks = 0;
@@ -2173,11 +2174,13 @@ void Player::processTick(const Move* move)
       else {
          pMove = NullMove;
          cMove = *move;
-         //if (isMounted()) {
-            // Filter Jump trigger if mounted
-            //pMove.trigger[2] = move->trigger[2];
-            //cMove.trigger[2] = false;
-         //}
+         if (isMounted()) {
+            // A mounted player keeps the jump to itself, so a pilot or a
+            // turret gunner gets out with it, and the vehicle or turret never
+            // sees it (0x005d1ef2).
+            pMove.trigger[sVehicleDismountTrigger] = move->trigger[sVehicleDismountTrigger];
+            cMove.trigger[sVehicleDismountTrigger] = false;
+         }
          if (move->freeLook) {
             // Filter yaw/picth/roll when freelooking.
             pMove.yaw = move->yaw;
@@ -2597,8 +2600,6 @@ void Player::allowAllPoses()
    mAllowCrouching = true;
    mAllowProne = true;
    mAllowSwimming = true;
-
-   mT2ControlFlagB = false;
 }
 
 void Player::updateMove(const Move* move)
@@ -3286,8 +3287,9 @@ void Player::updateMove(const Move* move)
       mFalling = vel.z < mDataBlock->fallingSpeedThreshold;
    }
    
-   // Vehicle Dismount   
-   if ( !isGhost() && move->trigger[sVehicleDismountTrigger] && canJump())
+   // Vehicle Dismount: the jump trigger while mounted, whatever else holds
+   // (0x005d485e).  canJump() is never true for a mounted player.
+   if ( !isGhost() && move->trigger[sVehicleDismountTrigger] && isMounted())
       mDataBlock->doDismount_callback( this );
 
    // Enter/Leave Liquid
@@ -5064,10 +5066,12 @@ F32 Player::_doCollisionImpact( const Collision *collision, bool fallingCollisio
 
 void Player::_handleCollision( const Collision &collision )
 {
-   // Track collisions
+   // Track collisions with shapes, the one stood on among them (0x005d88d1):
+   // Tribes 2 boards a player who lands on a vehicle (Armor::onCollision
+   // finds the seat).
    if (  !isGhost() && 
-         collision.object && 
-         collision.object != mContactInfo.contactObject )
+         collision.object &&
+         ( collision.object->getTypeMask() & ShapeBaseObjectType ) )
       queueCollision( collision.object, mVelocity - collision.object->getVelocity() );
 }
 
@@ -5166,7 +5170,16 @@ bool Player::updatePos(const F32 travelTime)
    else
    {
       if ( mVelocity.isZero() )
+      {
          newPos = delta.posVec;
+
+         // Retail's player at rest still presses into what it stands on
+         // every tick and reports it, so one who gets out of a tank and
+         // stays on top is seated again once he may mount.
+         SceneObject *under = mContactInfo.contactObject;
+         if ( !isGhost() && under && ( under->getTypeMask() & ShapeBaseObjectType ) )
+            queueCollision( under, -under->getVelocity() );
+      }
       else
          newPos = _move( travelTime, &col );
    
@@ -6435,7 +6448,7 @@ void Player::writePacketData(GameConnection *connection, BitStream *stream)
       stream->writeFlag(false);
 
    stream->writeFlag(mMoveDisabled);
-   stream->writeFlag(mT2ControlFlagB);
+   stream->writeFlag(mPilot);
 }
 
 
@@ -6485,7 +6498,7 @@ void Player::readPacketData(GameConnection *connection, BitStream *stream)
       setControlObject(0);
 
    mMoveDisabled = stream->readFlag();
-   mT2ControlFlagB = stream->readFlag();
+   mPilot = stream->readFlag();
 }
 
 
@@ -6796,6 +6809,14 @@ DefineEngineMethod( Player, clearControlObject, void, (),,
    "@see GameConnection::setControlObject()\n")
 {
    object->setControlObject(0);
+}
+
+DefineEngineMethod( Player, setPilot, void, ( bool pilot ),,
+   "@brief Mark the player as a vehicle's pilot, for the client's HUD.\n\n"
+   "@internal")
+{
+   // 0x5dc220.
+   object->setPilot( pilot );
 }
 
 DefineEngineMethod( Player, checkDismountPoint, bool, ( Point3F oldPos, Point3F pos ),,

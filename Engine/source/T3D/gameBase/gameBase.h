@@ -92,6 +92,8 @@ public:
    DECLARE_CONOBJECT(GameBaseData);
    GameBaseData();
    static void initPersistFields();
+   static bool setClassNameField( void *object, const char *index, const char *data );
+   static const char *getClassNameField( void *object, const char *data );
    bool preload(bool server, String &errorStr);
 
    /// @name Callbacks

@@ -206,6 +206,9 @@ protected:
    // The sensor group a server's scripts put this client in; 0 until they
    // do (0x5fa5eb).
    S32         mSensorGroup = 0;
+   /// Whether a vehicle this client buys teleports it into the pilot's
+   /// seat; on until its scripts say otherwise (0x5fa68c).
+   bool        mVehicleTeleportEnabled = true;
    /// The sensed state of each target as this client has it, from the flips
    /// sent so far. Writing a packet sends only what differs from it.
    U32         mSensedSent[TargetWords] = {};
@@ -307,6 +310,8 @@ public:
    // HH: Added for Tribes 2 compatibility.
    S32  getSensorGroup() const   { return mSensorGroup; }
    void setSensorGroup(S32 group) { mSensorGroup = group; }
+   bool isVehicleTeleportEnabled() const      { return mVehicleTeleportEnabled; }
+   void setVehicleTeleportEnabled(bool enabled) { mVehicleTeleportEnabled = enabled; }
    /// Set by the scripts once the client has its datablocks. Targets go to a
    /// connection only after that (retail's flag at +0x836c).
    bool getReceivedDataBlocks() const { return mReceivedDataBlocks; }

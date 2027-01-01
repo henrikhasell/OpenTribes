@@ -173,6 +173,9 @@ class FlyingVehicle: public Vehicle
    bool onNewDataBlock(GameBaseData* dptr,bool reload);
    void updateMove(const Move *move);
    void updateForces(F32);
+#ifdef OT_RETAIL_X87_PHYSICS
+   void updateForcesRetailX87();   // HH: Added for Tribes 2 compatibility.
+#endif
 //   bool collideBody(const MatrixF& mat,Collision* info);
    F32 getHeight();
 

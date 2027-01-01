@@ -113,6 +113,11 @@ namespace T2Protocol
       T2FieldTurretHeading,
       T2FieldTurretPitch,
       T2FieldTurretActivation,
+      T2FieldTurretMounted,         ///< a turret on a vehicle, which sends
+                                    ///< its capacitor's share
+      T2FieldTurretCapacitor,
+      T2FieldTurretControlled,      ///< the controller's own turret, whose
+                                    ///< aim goes in its packet data instead
 
       T2FieldStationObject,         ///< readInt(bits), the ghost index of the
                                     ///< station a station effect plays on
@@ -306,6 +311,9 @@ namespace T2Protocol
    // capacitor and the flag that sends its controller the aim in packet
    // data instead, then the aim itself (0x00658010).
       { "Turret",                 8, OpFlag,  1, T2FieldPowered          },
+      { "Turret",                 7, OpFlag,  1, T2FieldTurretMounted    },
+      { "Turret",                 6, OpRaw,   8, T2FieldTurretCapacitor  },
+      { "Turret",                 5, OpFlag,  1, T2FieldTurretControlled },
       { "Turret",                 4, OpFlag,  1, T2FieldTurretAim        },
       { "Turret",                 3, OpRaw,  10, T2FieldTurretHeading    },
       { "Turret",                 2, OpRaw,  10, T2FieldTurretPitch      },

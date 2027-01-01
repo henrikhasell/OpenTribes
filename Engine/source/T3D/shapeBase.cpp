@@ -22,6 +22,7 @@
 
 #include "platform/platform.h"
 #include "T3D/shapeBase.h"
+#include "T3D/vehicles/retailX87.h"   // HH: Added for Tribes 2 compatibility.
 #include "T3D/player.h"   // HH: Added for Tribes 2 compatibility.
 #include "T3D/gameBase/targetsT2.h"
 
@@ -1573,10 +1574,20 @@ void ShapeBase::onImpact(SceneObject* obj, VectorF vec)
       mDataBlock->onImpact_callback( this, obj, vec, vec.len() );
 }
 
+// HH: Modified for Tribes 2 compatibility.
+// Retail's (0x5e7f40) hands the scripts "0" for the object hit and prints
+// the vector and its length with "%f", six decimals, where a console float
+// would keep six significant digits; VehicleData::onImpact turns the length
+// into damage.
 void ShapeBase::onImpact(VectorF vec)
 {
-   if (!isGhost())
-      mDataBlock->onImpact_callback( this, NULL, vec, vec.len() );
+   if (isGhost())
+      return;
+
+   char vecStr[256], lenStr[32];
+   dSprintf(vecStr, sizeof(vecStr), "%f %f %f", vec.x, vec.y, vec.z);
+   dSprintf(lenStr, sizeof(lenStr), "%f", vec.len());
+   Con::executef(mDataBlock, "onImpact", getIdString(), "0", vecStr, lenStr);
 }
 
 
@@ -4276,7 +4287,10 @@ void ShapeBase::buildConvex(const Box3F& box, Convex* convex)
          cp->hullId     = i;
          cp->box        = mDataBlock->collisionBounds[i];
          cp->transform = 0;
-         cp->findNodeTransform();
+         // HH: Modified for Tribes 2 compatibility.
+         // Retail's convex carries no node transform: it builds a hull's
+         // accelerator with an identity matrix (0x6b2b00) and transforms the
+         // hull's vertices by the object's matrix alone (0x5f0700).
    }
 }
 
@@ -4284,6 +4298,16 @@ void ShapeBase::buildConvex(const Box3F& box, Convex* convex)
 //----------------------------------------------------------------------------
 
 void ShapeBase::queueCollision( SceneObject *obj, const VectorF &vec)
+{
+   queueCollisionEntry(obj, vec, NULL);
+}
+
+void ShapeBase::queueCollision( SceneObject *obj, F32 speed )
+{
+   queueCollisionEntry(obj, VectorF(0.0f, 0.0f, 0.0f), &speed);
+}
+
+void ShapeBase::queueCollisionEntry( SceneObject *obj, const VectorF &vec, const F32 *speed )
 {
    // Add object to list of collisions.
    SimTime time = Sim::getCurrentTime();
@@ -4329,6 +4353,8 @@ void ShapeBase::queueCollision( SceneObject *obj, const VectorF &vec)
    ptr->object = obj;
    ptr->objectNumber = obj->getId();
    ptr->vector = vec;
+   ptr->hasSpeed = speed && *speed != -1e9f;
+   ptr->speed = ptr->hasSpeed ? *speed : 0.0f;
    ptr->expireTime = time + CollisionTimeoutValue;
    ptr->next = mTimeoutList;
 
@@ -4534,6 +4560,11 @@ Point3F ShapeBaseConvex::support(const VectorF& v) const
       pShapeBase->mShapeInstance->getShape()->getAccelerator(pShapeBase->mDataBlock->collisionDetails[hullId]);
    AssertFatal(pAccel != NULL, "Error, no accel!");
 
+#ifdef OT_RETAIL_X87_PHYSICS
+   // HH: Added for Tribes 2 compatibility (troubleshooting build only).
+   // Retail's (0x5f0610) compares the dot products in extended precision.
+   return pAccel->vertexList[retailX87::supportIndex(pAccel->vertexList, pAccel->numVerts, v)];
+#endif
    F32 currMaxDP = mDot(pAccel->vertexList[0], v);
    U32 index = 0;
    for (U32 i = 1; i < pAccel->numVerts; i++) {
@@ -4557,9 +4588,14 @@ void ShapeBaseConvex::getFeatures(const MatrixF& mat, const VectorF& n, ConvexFe
       pShapeBase->mShapeInstance->getShape()->getAccelerator(pShapeBase->mDataBlock->collisionDetails[hullId]);
    AssertFatal(pAccel != NULL, "Error, no accel!");
 
-   F32 currMaxDP = mDot(pAccel->vertexList[0], n);
    U32 index = 0;
    U32 i;
+#ifdef OT_RETAIL_X87_PHYSICS
+   // HH: Added for Tribes 2 compatibility (troubleshooting build only).
+   // Retail's (0x5f0762) compares the dot products in extended precision.
+   index = retailX87::supportIndex(pAccel->vertexList, pAccel->numVerts, n);
+#else
+   F32 currMaxDP = mDot(pAccel->vertexList[0], n);
    for (i = 1; i < pAccel->numVerts; i++) {
       F32 dp = mDot(pAccel->vertexList[i], n);
       if (dp > currMaxDP) {
@@ -4567,6 +4603,7 @@ void ShapeBaseConvex::getFeatures(const MatrixF& mat, const VectorF& n, ConvexFe
          index = i;
       }
    }
+#endif
 
    const U8* emitString = pAccel->emitStrings[index];
    U32 currPos = 0;
@@ -4574,7 +4611,11 @@ void ShapeBaseConvex::getFeatures(const MatrixF& mat, const VectorF& n, ConvexFe
    for (i = 0; i < numVerts; i++) {
       cf->mVertexList.increment();
       U32 index = emitString[currPos++];
+#ifdef OT_RETAIL_X87_PHYSICS
+      retailX87::mulP(mat, pAccel->vertexList[index], &cf->mVertexList.last());
+#else
       mat.mulP(pAccel->vertexList[index], &cf->mVertexList.last());
+#endif
    }
 
    U32 numEdges = emitString[currPos++];
@@ -4590,7 +4631,11 @@ void ShapeBaseConvex::getFeatures(const MatrixF& mat, const VectorF& n, ConvexFe
    for (i = 0; i < numFaces; i++) {
       cf->mFaceList.increment();
       U32 plane = emitString[currPos++];
+#ifdef OT_RETAIL_X87_PHYSICS
+      retailX87::mulV(mat, pAccel->normalList[plane], &cf->mFaceList.last().normal);
+#else
       mat.mulV(pAccel->normalList[plane], &cf->mFaceList.last().normal);
+#endif
       for (U32 j = 0; j < 3; j++)
          cf->mFaceList.last().vertex[j] = emitString[currPos++];
    }
@@ -5542,6 +5587,29 @@ DefineEngineMethod( ShapeBase, getDamagePercent, F32, (),,
    "@see setDamageLevel()\n")
 {
    return object->getDamageValue();
+}
+
+// HH: Added for Tribes 2 compatibility.
+// Tribes 2's, at 0x005f25c0. VehicleData::onDestroyed and the player's death
+// set the way the debris and explosion are thrown; it is kept and sent with
+// the next damage update, and sets no mask bit itself.
+DefineEngineMethod( ShapeBase, setMomentumVector, void, ( const char* momentum ),,
+   "@brief Set the direction a destroyed object's explosion is thrown.\n\n"
+   "@internal")
+{
+   Point3F dir( 0.0f, 0.0f, 0.0f );
+   dSscanf( momentum, "%g %g %g", &dir.x, &dir.y, &dir.z );
+   object->setMomentumVector( dir );
+}
+
+// HH: Added for Tribes 2 compatibility.
+// Tribes 2's, at 0x005f25a0: the flag, and the damage update that carries it.
+DefineEngineMethod( ShapeBase, blowup, void, (),,
+   "@brief Mark the object to burst into its explosion and debris.\n\n"
+   "@internal")
+{
+   object->setBlowApart();
+   object->setMaskBits( ShapeBase::DamageMask );
 }
 
 DefineEngineMethod( ShapeBase, setDamageState, bool, ( const char* state ),,

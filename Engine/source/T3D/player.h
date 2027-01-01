@@ -534,7 +534,9 @@ protected:
    /// run or jet. It travels as the control data's first closing flag, so a
    /// client predicting its own player stands still with the server.
    bool  mMoveDisabled;
-   bool  mT2ControlFlagB;
+   /// Set by the scripts' setPilot, on a bomber's pilot (0xa09).  It rides
+   /// in the control object's packet data; the client's HUD reads it.
+   bool  mPilot;
 
    S32 mContactTimer;               ///< Ticks since last contact
 
@@ -815,6 +817,7 @@ public:
    void allowSwimming(bool state) { mAllowSwimming = state; }
    // HH: Added for Tribes 2 compatibility.
    void setMoveDisabled(bool state) { mMoveDisabled = state; }
+   void setPilot(bool pilot) { mPilot = pilot; }
 
    bool canJump();                                         ///< Can the player jump?
    bool canJetJump();                                      ///< Can the player jet?

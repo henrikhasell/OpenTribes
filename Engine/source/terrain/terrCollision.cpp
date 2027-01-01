@@ -22,6 +22,7 @@
 
 #include "platform/platform.h"
 #include "terrain/terrCollision.h"
+#include "T3D/vehicles/retailX87.h"   // HH: Added for Tribes 2 compatibility.
 
 #include "terrain/terrData.h"
 #include "collision/abstractPolyList.h"
@@ -46,82 +47,46 @@ S32 sVertexList[5][5] = {
    { 4, 0,1,2,3 } // Convex square
 };
 
-// Number of edges followed by edge index pairs
+// HH: Modified for Tribes 2 compatibility.
+// Number of edges followed by edge index pairs. Retail's tables
+// (0x793f44, 0x794204): every triangle is closed, and the square has its
+// diagonal, so a vehicle's hull meets each terrain edge it reaches.
 S32 sEdgeList45[16][11] = {
-   { 0 },                  //
    { 0 },
    { 0 },
-   { 1, 0,1 },             // 0-1
    { 0 },
-   { 1, 0,1 },             // 0-2
-   { 1, 0,1 },             // 1-2
-   { 3, 0,1,1,2,2,0 },     // 0-1,1-2,2-0
+   { 1, 0,1 },
    { 0 },
-   { 0,},                  //
+   { 1, 0,1 },
+   { 1, 0,1 },
+   { 3, 0,1,1,2,2,0 },
    { 0 },
-   { 1, 0,1 },             // 0-1,
-   { 0, },                 //
-   { 1, 0,1 },             // 0-2,
-   { 1, 0,1 },             // 1-2
-   { 3, 0,1,1,2,0,2 },
+   { 1, 0,1 },
+   { 0 },
+   { 2, 0,1,0,2 },
+   { 1, 0,1 },
+   { 3, 0,1,1,2,2,0 },
+   { 2, 0,1,1,2 },
+   { 5, 0,1,1,2,2,3,3,0,0,2 },
 };
 
 S32 sEdgeList135[16][11] = {
    { 0 },
    { 0 },
    { 0 },
-   { 1, 0,1 },             // 0-1
+   { 1, 0,1 },
    { 0 },
    { 0 },
-   { 1, 0,1 },             // 1-2
-   { 2, 0,1,1,2 },         // 0-1,1-2
-   { 0 },
-   { 0, },                 //
-   { 1, 0,1 },             // 1-3
-   { 2, 0,1,1,2 },         // 0-1,1-3,
-   { 0 },                  //
-   { 0 },                  //
-   { 2, 0,1,2,0 },         // 1-2,3-1
-   { 3, 0,1,1,2,1,3 },
-};
-
-// On split squares, the FaceA diagnal is also removed
-S32 sEdgeList45A[16][11] = {
-   { 0 },                  //
-   { 0 },
-   { 0 },
-   { 1, 0,1 },             // 0-1
-   { 0 },
-   { 0 },                  //
-   { 1, 0,1 },             // 1-2
-   { 2, 0,1,1,2 },         // 0-1,1-2
-   { 0 },
-   { 0,},                  //
-   { 0 },
-   { 1, 0,1 },             // 0-1
-   { 0, },                 //
-   { 0, 0,1 },             //
-   { 1, 0,1 },             // 1-2
-   { 3, 0,1,1,2 },
-};
-
-S32 sEdgeList135A[16][11] = {
-   { 0 },
-   { 0 },
-   { 0 },
-   { 1, 0,1 },             // 0-1
-   { 0 },
-   { 0 },
-   { 1, 0,1 },             // 1-2
-   { 2, 0,1,1,2 },         // 0-1,1-2
-   { 0 },
-   { 0 },                  //
-   { 0 },                  //
-   { 1, 0,1 },             // 0-1
-   { 0 },                  //
-   { 0 },                  //
-   { 1, 0,1 },             // 1-2
-   { 3, 0,1,1,2 },
+   { 1, 0,1 },
+   { 2, 0,1,1,2 },
+   { 1, 0,1 },
+   { 1, 0,1 },
+   { 1, 0,1 },
+   { 3, 0,1,1,2,2,0 },
+   { 1, 0,1 },
+   { 2, 0,2,1,2 },
+   { 3, 0,1,1,2,2,0 },
+   { 5, 0,1,1,2,2,3,3,0,1,3 },
 };
 
 
@@ -209,6 +174,23 @@ Point3F TerrainConvex::support(const VectorF& v) const
 
    S32 *ve = vp + vp[0] + 1;
    const Point3F *bp = &point[vp[1]];
+#ifdef OT_RETAIL_X87_PHYSICS
+   {
+      // HH: Added for Tribes 2 compatibility (troubleshooting build only).
+      // Retail's (0x5950c0) compares the dot products in extended precision.
+      typedef retailX87::D D;
+      D bd = D(bp->y) * v.y + D(bp->x) * v.x + D(bp->z) * v.z;
+      for (vp += 2; vp < ve; vp++) {
+         const Point3F* cp = &point[*vp];
+         const D dd = D(cp->y) * v.y + D(cp->x) * v.x + D(cp->z) * v.z;
+         if (dd > bd) {
+            bd = dd;
+            bp = cp;
+         }
+      }
+      return *bp;
+   }
+#endif
    F32 bd = mDot(*bp,v);
    for (vp += 2; vp < ve; vp++) {
       const Point3F* cp = &point[*vp];
@@ -252,14 +234,18 @@ void TerrainConvex::getFeatures(const MatrixF& mat,const VectorF& n, ConvexFeatu
    {
       Point3F& cp = point[vertexListPointer[i]];
       cf->mVertexList.increment();
+#ifdef OT_RETAIL_X87_PHYSICS
+      retailX87::mulP(mat, cp, &cf->mVertexList.last());   // 0x59533d
+#else
       mat.mulP(cp,&cf->mVertexList.last());
+#endif
       pm |= 1 << vertexListPointer[i];
    }
 
    // Emit Edges
-   S32* ep = (square && halfA)?
-      (split45 ? sEdgeList45A[pm]: sEdgeList135A[pm]):
-      (split45 ? sEdgeList45[pm]: sEdgeList135[pm]);
+   // HH: Modified for Tribes 2 compatibility.
+   // Retail (0x5953bf) has no separate tables for a split square's halves.
+   S32* ep = split45 ? sEdgeList45[pm]: sEdgeList135[pm];
 
    S32 numEdges = *ep;
    S32 edgeListStart = cf->mEdgeList.size();
