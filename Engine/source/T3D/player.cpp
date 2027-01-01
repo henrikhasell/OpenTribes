@@ -3052,10 +3052,21 @@ void Player::updateMove(const Move* move)
 
       // Tribes 2 raises heat in updateMove (0x005d3ce9) and lowers it in the tick
       // behind it (0x005d21f0); nothing on the wire carries it.
+   // HH: Modified for Tribes 2 compatibility. Full heat cools to 0.99999
+   // in one tick, whatever the armor's rate; anything less cools at the
+   // rate, down to zero (0x005d21c1).
    if (mJetting)
       setHeat(getHeat() + TickSec * mDataBlock->heatIncreasePerSec);
-   else if (getHeat() > 0.0f)
-      setHeat(getHeat() - TickSec * mDataBlock->heatDecayPerSec);
+   else if (getHeat() == 1.0f)
+      setHeat(0.99999f);
+   else if (getHeat() != 0.0f)
+#ifdef OT_RETAIL_X87_PHYSICS
+      setHeat(getMax(F32(retailMathT2::Real(getHeat()) -
+                         retailMathT2::Real(TickSec) * mDataBlock->heatDecayPerSec),
+                     0.0f));
+#else
+      setHeat(getMax(getHeat() - TickSec * mDataBlock->heatDecayPerSec, 0.0f));
+#endif
 
    // Acceleration from Jumping
    if (move->trigger[sJumpTrigger] && canJump())// !isMounted() &&
