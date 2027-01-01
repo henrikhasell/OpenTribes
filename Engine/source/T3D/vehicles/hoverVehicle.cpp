@@ -38,6 +38,7 @@
 #include "math/mathIO.h"
 #include "T3D/gameBase/gravityT2.h"   // HH: Added for Tribes 2 compatibility.
 #include "T3D/gameBase/t2Layout.h"    // HH: Added for Tribes 2 compatibility.
+#include "T3D/vehicles/retailX87.h"   // HH: Added for Tribes 2 compatibility.
 
 
 IMPLEMENT_CO_DATABLOCK_V1(HoverVehicleData);
@@ -76,9 +77,13 @@ const U32 sIntergrationsPerTick = 1;
 // HH: Modified for Tribes 2 compatibility.
 F32 &sHoverVehicleGravity = gWorldGravity;
 
+// HH: Modified for Tribes 2 compatibility.
+// Retail's mask (0x618d20, 0x103610c, on server and client alike) adds the
+// force fields to Torque's.
 const U32 sCollisionMoveMask = (TerrainObjectType        | InteriorObjectType   |
                                 PlayerObjectType         | StaticShapeObjectType |
-                                VehicleObjectType        | VehicleBlockerObjectType);
+                                VehicleObjectType        | VehicleBlockerObjectType |
+                                ForceFieldObjectType);
 
 const U32 sServerCollisionMask = sCollisionMoveMask; // ItemObjectType
 const U32 sClientCollisionMask = sCollisionMoveMask;
@@ -705,6 +710,11 @@ void HoverVehicle::updateForces(F32 /*dt*/)
 {
    PROFILE_SCOPE( HoverVehicle_UpdateForces );
 
+#ifdef OT_RETAIL_X87_PHYSICS
+   updateForcesRetailX87();
+   return;
+#endif
+
    Point3F gravForce(0, 0, sHoverVehicleGravity * mRigid.mass * mGravityMod);
 
    MatrixF currTransform;
@@ -732,11 +742,14 @@ void HoverVehicle::updateForces(F32 /*dt*/)
    Point3F stabExtend(0, 0, -baseStabLen);
    currTransform.mulV(stabExtend);
 
+   // HH: Modified for Tribes 2 compatibility.
+   // Retail (0x6178d5) puts both stabilisers on the box's left edge: it
+   // averages the box's minimum x with itself, not with the maximum.
    StabPoint stabPoints[2];
-   stabPoints[0].osPoint = Point3F((mObjBox.minExtents.x + mObjBox.maxExtents.x) * 0.5,
+   stabPoints[0].osPoint = Point3F((mObjBox.minExtents.x + mObjBox.minExtents.x) * 0.5,
                                    mObjBox.maxExtents.y,
                                    (mObjBox.minExtents.z + mObjBox.maxExtents.z) * 0.5);
-   stabPoints[1].osPoint = Point3F((mObjBox.minExtents.x + mObjBox.maxExtents.x) * 0.5,
+   stabPoints[1].osPoint = Point3F((mObjBox.minExtents.x + mObjBox.minExtents.x) * 0.5,
                                    mObjBox.minExtents.y,
                                    (mObjBox.minExtents.z + mObjBox.maxExtents.z) * 0.5);
    U32 j, i;
@@ -911,6 +924,317 @@ void HoverVehicle::updateForces(F32 /*dt*/)
    mRigid.force  = force;
    mRigid.torque = torque;
 }
+
+
+#ifdef OT_RETAIL_X87_PHYSICS
+//----------------------------------------------------------------------------
+// HH: Added for Tribes 2 compatibility (troubleshooting build only).
+// getBaseStabilizerLength as retail's x87 computes it (0x617470): the speed
+// through a double, the ratio kept in extended precision.
+F32 HoverVehicle::getBaseStabilizerLengthRetailX87() const
+{
+   using namespace retailX87;
+   const HoverVehicleData* db = mDataBlock;
+   const F32 base = db->stabLenMin;
+   const F32 lengthDiff = F32(D(db->stabLenMax) - base);
+   const F32 velLength = lengthViaDouble(mRigid.linVelocity);
+   const F32 maxSpeed = db->maxThrustSpeed;
+   const F32 minVel = velLength > maxSpeed ? maxSpeed : velLength;
+   const D velRatio = (D(maxSpeed) - minVel) / maxSpeed;
+   const F32 inc = F32((1.0 - velRatio) * lengthDiff);
+   return F32(D(inc) + base);
+}
+
+//----------------------------------------------------------------------------
+// HH: Added for Tribes 2 compatibility (troubleshooting build only).
+// updateForces as retail's x87 computes it (0x617550): the same terms in the
+// same order, with retail's float stores. Retail weighs nothing by a mass
+// here; the body's mass is 1.
+void HoverVehicle::updateForcesRetailX87()
+{
+   using namespace retailX87;
+   const HoverVehicleData* db = mDataBlock;
+   const D G = sHoverVehicleGravity;
+   const F32 gravZ = F32(G * mGravityMod);
+
+   MatrixF mat;
+   rigidTransform(mRigid, &mat);
+   const F32* M = mat;
+   const Point3F& v = mRigid.linVelocity;
+   const Point3F& am = mRigid.angMomentum;
+   mRigid.atRest = false;
+
+   // Thrust (0x617592): Torque's sum of four vectors, as the compiler kept it.
+   const D strafe = db->strafeThrustForce;
+   mThrustLevel = F32(D(mReverseThrust) * db->reverseThrustForce +
+                      D(mForwardThrust) * db->mainThrustForce +
+                      D(mLeftThrust) * strafe + D(mRightThrust) * strafe);
+   const D right = D(mRightThrust) * strafe;
+   const D left = D(mLeftThrust) * strafe;
+   const D rev = D(mReverseThrust) * db->reverseThrustForce;
+   const D fwd = D(mForwardThrust) * db->mainThrustForce;
+   const F32 xLeft = F32(D(-1.0f) * left);
+   const F32 xRev = F32(D(0.0f) * rev);
+   const F32 xFwd = F32(D(0.0f) * fwd);
+   Point3F thrustForce(F32(D(1.0f) * right + (D(xFwd) + xRev + xLeft)),
+                       F32(D(-1.0f) * rev + D(1.0f) * fwd + D(0.0f) * left + D(0.0f) * right),
+                       F32(D(xFwd) + xRev + D(0.0f) * left + D(0.0f) * right));
+   mulV(mat, thrustForce, &thrustForce);
+   if (mJetting)
+      thrustForce.set(F32(D(thrustForce.x) * db->turboFactor),
+                      F32(D(thrustForce.y) * db->turboFactor),
+                      F32(D(thrustForce.z) * db->turboFactor));
+
+   // Stabilisers (0x6177a1): both on the box's left edge.
+   const F32 baseStabLen = getBaseStabilizerLengthRetailX87();
+   Point3F stabExtend(0.0f, 0.0f, -baseStabLen);
+   mulV(mat, stabExtend, &stabExtend);
+
+   const F32 xs = F32((D(mObjBox.minExtents.x) + mObjBox.minExtents.x) * 0.5);
+   const F32 zc = F32((D(mObjBox.minExtents.z) + mObjBox.maxExtents.z) * 0.5);
+   StabPoint stabPoints[2];
+   stabPoints[0].osPoint.set(xs, mObjBox.maxExtents.y, zc);
+   stabPoints[1].osPoint.set(xs, mObjBox.minExtents.y, zc);
+   for (U32 i = 0; i < 2; i++)
+   {
+      mulP(mat, stabPoints[i].osPoint, &stabPoints[i].wsPoint);
+      stabPoints[i].wsExtension = stabExtend;
+      stabPoints[i].extension = baseStabLen;
+      stabPoints[i].wsVelocity = v;
+   }
+
+   mFloating = true;
+   bool reallyFloating = true;
+   F32 compression[2] = { 0.0f, 0.0f };
+   F32 normalMod[2] = { 0.0f, 0.0f };
+   bool normalSet[2] = { false, false };
+   Point3F normal[2];
+   for (U32 j = 0; j < 2; j++)
+   {
+      const StabPoint& sp = stabPoints[j];
+      const Point3F end(F32(D(sp.wsExtension.x) * 2.0f + sp.wsPoint.x),
+                        F32(D(sp.wsExtension.y) * 2.0f + sp.wsPoint.y),
+                        F32(D(sp.wsExtension.z) * 2.0f + sp.wsPoint.z));
+      RayInfo rinfo;
+      if (getContainer()->castRay(sp.wsPoint, end,
+                                  TerrainObjectType | InteriorObjectType | WaterObjectType, &rinfo))
+      {
+         reallyFloating = false;
+         if (rinfo.t <= 0.5)
+            compression[j] = F32(D(baseStabLen) * (1.0 - D(rinfo.t) * 2.0));
+         normalSet[j] = true;
+         normalMod[j] = rinfo.t < 0.5 ? 1.0f : F32(1.0 - (D(rinfo.t) - 0.5) * 2.0);
+         normal[j] = rinfo.normal;
+      }
+      if (pointInWater(stabPoints[j].wsPoint))
+         compression[j] = baseStabLen;
+   }
+
+   // Springs and damping (0x617da0).
+   F32 fx = 0.0f, fy = 0.0f, fz = 0.0f;
+   for (U32 j = 0; j < 2; j++)
+   {
+      const F32 comp = compression[j];
+      if (comp == 0.0f)
+         continue;
+      mFloating = false;
+      const StabPoint& sp = stabPoints[j];
+      Point3F s(-sp.wsExtension.x, -sp.wsExtension.y, -sp.wsExtension.z);
+      pointNormalize(s);
+      const D k = D(db->stabSpringConstant) * comp;
+      s.set(F32(D(s.x) * k), F32(D(s.y) * k), F32(D(s.z) * k));
+      Point3F d(-sp.wsExtension.x, -sp.wsExtension.y, -sp.wsExtension.z);
+      pointNormalize(d);
+      D dot = D(d.y) * sp.wsVelocity.y + D(d.x) * sp.wsVelocity.x + D(d.z) * sp.wsVelocity.z;
+      if (dot > D(0.7f))
+         dot = D(0.7f);
+      const D kd = -dot * db->stabDampingConstant;
+      d.set(F32(D(d.x) * kd), F32(D(d.y) * kd), F32(D(d.z) * kd));
+      fx = F32(D(s.x) + d.x + fx);
+      fy = F32(D(s.y) + d.y + fy);
+      fz = F32(D(s.z) + d.z + fz);
+   }
+
+   // Gravity (0x617f4e).
+   if (!reallyFloating)
+   {
+      fx = F32(D(fx) + 0.0f);
+      fy = F32(D(fy) + 0.0f);
+      fz = F32(D(fz) + gravZ);
+   }
+   else
+   {
+      const D gm = db->floatingGravMag;
+      const D zero = D(0.0f) * gm;
+      fx = F32(D(fx) + zero);
+      fy = F32(D(fy) + zero);
+      fz = F32(D(gravZ) * gm + fz);
+   }
+
+   // Braking (0x617fe0).
+   const F32 speed = lengthViaDouble(v);
+   if (mThrottle == 0.0f && mLeftThrust == 0.0f && mRightThrust == 0.0f &&
+       speed != 0.0f && speed < db->brakingActivationSpeed)
+   {
+      Point3F dir = v;
+      pointNormalize(dir);
+      const D bf = db->brakingForce;
+      fx = F32(-D(dir.x) * bf + fx);
+      fy = F32(-D(dir.y) * bf + fy);
+      fz = F32(-D(dir.z) * bf + fz);
+   }
+
+   // Gyro drag (0x61818a).
+   const D gd = db->gyroDrag;
+   F32 tx = F32(-D(am.x) * gd), ty = F32(-D(am.y) * gd), tz = F32(-D(am.z) * gd);
+
+   // Move to the ground's normal (0x6181ca).
+   const Point3F sn(M[2], M[6], M[10]);
+   if (normalSet[0] && normalSet[1])
+   {
+      const Point3F& n0 = normal[0];
+      const Point3F& n1 = normal[1];
+      const F32 dot = F32(D(n0.y) * n1.y + D(n0.x) * n1.x + D(n0.z) * n1.z);
+      if (dot > 0.999)
+      {
+         const D ex = D(sn.x) - n0.x, ey = D(sn.y) - n0.y, ez = D(sn.z) - n0.z;
+         if (ey * ey + ex * ex + ez * ez > 0.00001)
+         {
+            const Point3F r(F32(D(sn.y) * n0.z - D(sn.z) * n0.y),
+                            F32(D(sn.z) * n0.x - D(sn.x) * n0.z),
+                            F32(D(sn.x) * n0.y - D(sn.y) * n0.x));
+            const D nf = db->normalForce;
+            tx = F32(D(r.x) * nf * normalMod[0] + tx);
+            ty = F32(D(r.y) * nf * normalMod[0] + ty);
+            tz = F32(D(r.z) * nf * normalMod[0] + tz);
+         }
+      }
+      else
+      {
+         Point3F rotAxis(F32(D(n0.y) * n1.z - D(n0.z) * n1.y),
+                         F32(D(n0.z) * n1.x - D(n0.x) * n1.z),
+                         F32(D(n0.x) * n1.y - D(n0.y) * n1.x));
+         pointNormalize(rotAxis);
+         const F32 angle0 = F32(x87Pi() * D(0.5f) - x87Patan(dot, std::sqrt(1.0L - D(dot) * dot)));
+         const F32 modSum = F32(D(normalMod[0]) + normalMod[1]);
+         const F32 angle = F32(D(normalMod[0]) / modSum * angle0);
+         QuatF q;
+         quatFromAngAxis(rotAxis, angle, q);
+         MatrixF tempMat(true);
+         quatSetMatrix(q, &tempMat);
+         const F32* Q = tempMat;
+         const D nnx = D(Q[1]) * n1.y + D(Q[0]) * n1.x + D(Q[2]) * n1.z;
+         const D nny = D(Q[5]) * n1.y + D(Q[4]) * n1.x + D(Q[6]) * n1.z;
+         const D nnz = D(Q[9]) * n1.y + D(Q[8]) * n1.x + D(Q[10]) * n1.z;
+         const D ex = sn.x - nnx, ey = sn.y - nny, ez = sn.z - nnz;
+         if (ey * ey + ex * ex + ez * ez > 0.00001)
+         {
+            const Point3F r(F32(sn.y * nnz - sn.z * nny),
+                            F32(sn.z * nnx - sn.x * nnz),
+                            F32(sn.x * nny - sn.y * nnx));
+            const F32 k = F32(D(modSum) * 0.5 * db->normalForce);
+            tx = F32(D(r.x) * k + tx);
+            ty = F32(D(r.y) * k + ty);
+            tz = F32(D(r.z) * k + tz);
+         }
+      }
+   }
+   else if (normalSet[0] || normalSet[1])
+   {
+      const Point3F& n = normalSet[0] ? normal[0] : normal[1];
+      const F32 mod = normalSet[0] ? normalMod[0] : normalMod[1];
+      const D ex = D(sn.x) - n.x, ez = D(sn.z) - n.z;
+      const F32 ey = F32(D(sn.y) - n.y);
+      if (D(ey) * ey + ex * ex + ez * ez > 0.00001)
+      {
+         const Point3F r(F32(D(sn.y) * n.z - D(sn.z) * n.y),
+                         F32(D(sn.z) * n.x - D(sn.x) * n.z),
+                         F32(D(sn.x) * n.y - D(sn.y) * n.x));
+         const D nf = db->normalForce;
+         tx = F32(D(r.x) * nf * mod + tx);
+         ty = F32(D(r.y) * nf * mod + ty);
+         tz = F32(D(r.z) * nf * mod + tz);
+      }
+   }
+   else
+   {
+      const D ex = D(sn.x) - 0.0f, ey = D(sn.y) - 0.0f, ez = D(sn.z) - 1.0f;
+      if (ey * ey + ex * ex + ez * ez > 0.00001)
+      {
+         const Point3F r(F32(D(sn.y) * 1.0f - D(sn.z) * 0.0f),
+                         F32(D(sn.z) * 0.0f - D(sn.x) * 1.0f),
+                         F32(D(sn.x) * 0.0f - D(sn.y) * 0.0f));
+         const D rf = db->restorativeForce;
+         tx = F32(D(r.x) * rf + tx);
+         ty = F32(D(r.y) * rf + ty);
+         tz = F32(D(r.z) * rf + tz);
+      }
+   }
+
+   // Steering, roll and pitch (0x61882f): each about a normalised cross of
+   // two of the matrix's columns.
+   Point3F r(F32(D(M[4]) * M[9] - D(M[8]) * M[5]),
+             F32(D(M[8]) * M[1] - D(M[0]) * M[9]),
+             F32(D(M[0]) * M[5] - D(M[4]) * M[1]));
+   pointNormalize(r);
+   D k = D(mSteering.x) * db->steeringForce;
+   tx = F32(D(tx) - D(r.x) * k);
+   ty = F32(D(ty) - D(r.y) * k);
+   tz = F32(D(tz) - D(r.z) * k);
+
+   r.set(F32(D(M[4]) * M[10] - D(M[8]) * M[6]),
+         F32(D(M[8]) * M[2] - D(M[0]) * M[10]),
+         F32(D(M[0]) * M[6] - D(M[4]) * M[2]));
+   pointNormalize(r);
+   k = D(mSteering.x) * db->rollForce;
+   tx = F32(D(tx) - D(r.x) * k);
+   ty = F32(D(ty) - D(r.y) * k);
+   tz = F32(D(tz) - D(r.z) * k);
+
+   r.set(F32(D(M[5]) * M[10] - D(M[9]) * M[6]),
+         F32(D(M[9]) * M[2] - D(M[1]) * M[10]),
+         F32(D(M[1]) * M[6] - D(M[5]) * M[2]));
+   pointNormalize(r);
+   k = D(mSteering.y) * db->pitchForce;
+   tx = F32(D(tx) - D(r.x) * k);
+   ty = F32(D(ty) - D(r.y) * k);
+   tz = F32(D(tz) - D(r.z) * k);
+
+   // Drag (0x618a9d).
+   const F32 horiz = mFloating ? 0.25f : 1.0f;
+   const D dvx = D(v.x) * horiz, dvy = D(v.y) * horiz, dvz = D(v.z) * db->vertFactor;
+   const D dragForce = db->dragForce;
+   fx = F32(D(fx) - dvx * dragForce);
+   fy = F32(D(fy) - dvy * dragForce);
+   fz = F32(D(fz) - dvz * dragForce);
+
+   // Thrust, physical zones, buoyancy and container drag (0x618b1f).
+   if (mFloating)
+   {
+      const D ft = db->floatingThrustFactor;
+      thrustForce.set(F32(D(thrustForce.x) * ft), F32(D(thrustForce.y) * ft),
+                      F32(D(thrustForce.z) * ft));
+   }
+   fx = F32(D(fx) + thrustForce.x);
+   fy = F32(D(fy) + thrustForce.y);
+   fz = F32(D(fz) + thrustForce.z);
+   fx = F32(D(fx) + mAppliedForce.x);
+   fy = F32(D(fy) + mAppliedForce.y);
+   fz = F32(D(fz) + mAppliedForce.z);
+   fx = F32(D(fx) + 0.0f);
+   fy = F32(D(fy) + 0.0f);
+   fz = F32(-D(mBuoyancy) * G * mGravityMod + fz);
+   fx = F32(D(fx) - D(v.x) * mDrag);
+   fy = F32(D(fy) - D(v.y) * mDrag);
+   fz = F32(D(fz) - D(v.z) * mDrag);
+   tx = F32(D(tx) - D(am.x) * mDrag);
+   ty = F32(D(ty) - D(am.y) * mDrag);
+   tz = F32(D(tz) - D(am.z) * mDrag);
+
+   mRigid.force.set(fx, fy, fz);
+   mRigid.torque.set(tx, ty, tz);
+}
+#endif
 
 
 //--------------------------------------------------------------------------

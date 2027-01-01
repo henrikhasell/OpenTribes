@@ -148,6 +148,55 @@ inline F32 length(const Point3F& v)
    return F32(std::sqrt(D(v.y) * v.y + D(v.x) * v.x + D(v.z) * v.z));
 }
 
+/// The same length stored to a double before it is a float, as the hover
+/// vehicle takes its speed (0x6174ca, 0x618025).
+inline F32 lengthViaDouble(const Point3F& v)
+{
+   return F32(F64(std::sqrt(D(v.y) * v.y + D(v.x) * v.x + D(v.z) * v.z)));
+}
+
+/// The x87's own instructions, for the few places retail uses them inline.
+inline D x87Patan(D y, D x)
+{
+   D r;
+   __asm__("fpatan" : "=t"(r) : "0"(x), "u"(y) : "st(1)");
+   return r;
+}
+
+inline D x87Sin(D x)
+{
+   D r;
+   __asm__("fsin" : "=t"(r) : "0"(x));
+   return r;
+}
+
+inline D x87Cos(D x)
+{
+   D r;
+   __asm__("fcos" : "=t"(r) : "0"(x));
+   return r;
+}
+
+inline D x87Pi()
+{
+   D r;
+   __asm__("fldpi" : "=t"(r));
+   return r;
+}
+
+/// QuatF::set(const AngAxisF&) (0x54f150): the sine and cosine of half the
+/// angle, each a float.
+inline void quatFromAngAxis(const Point3F& axis, F32 angle, QuatF& q)
+{
+   const D half = D(0.5f) * angle;
+   const F32 s = F32(x87Sin(half));
+   const F32 c = F32(x87Cos(half));
+   q.x = F32(D(axis.x) * s);
+   q.y = F32(D(axis.y) * s);
+   q.z = F32(D(axis.z) * s);
+   q.w = c;
+}
+
 } // namespace retailX87
 
 #endif // OT_RETAIL_X87_PHYSICS
