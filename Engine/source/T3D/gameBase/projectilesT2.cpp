@@ -1247,6 +1247,12 @@ protected:
    U32     mArmTick;          ///< ...the last one it still bounces on...
    U32     mEndTick;          ///< ...and the one it is deleted on (~0: none)
    bool    mInWater;          ///< a grenade's drag test found it in water
+public:
+   bool    mFlare;            ///< a flare, which a seeker may take for its
+                              ///< target
+   S32     mSeekers;          ///< seekers chasing it (GameBase 0x280)
+   static Vector<ProjectileT2 *> smFlares;  ///< a server's flares (0x009e89fc)
+protected:
    S32     mRetireTicks;      ///< ticks a server keeps what went off before
                               ///< deleting it, so the explosion gets out; -1
                               ///< while it is still flying
@@ -1423,6 +1429,8 @@ ProjectileT2::ProjectileT2()
    mStopsOnDamageable = false;
    mGrenadeFamily = false;
    mGrenadeFlight = false;
+   mFlare = false;
+   mSeekers = 0;
    mTicks = 0;
    mArmTick = 0;
    mEndTick = ~U32(0);
@@ -1436,6 +1444,8 @@ ProjectileT2::~ProjectileT2()
    delete mShapeInstance;
    SAFE_DELETE(mLight);
 }
+
+Vector<ProjectileT2 *> ProjectileT2::smFlares;
 
 /// HH: Added for Tribes 2 compatibility. What a projectile inherits from
 /// what fired it (Projectile::onAdd 0x00631d38): the firer's velocity (its
@@ -1516,6 +1526,11 @@ bool ProjectileT2::onAdd()
    resetWorldBox();
    addToScene();
 
+   // HH: Added for Tribes 2 compatibility. A server's flares are kept in a
+   // set, where seekers look for them.
+   if(isServerObject() && mFlare)
+      smFlares.push_back(this);
+
    // The launch processTick makes is worked out here, once the object has the
    // container the water test needs, so a body can say it before the first tick.
    if(isServerObject() && mNeedsSpeed && mData)
@@ -1595,6 +1610,10 @@ bool ProjectileT2::onAdd()
 void ProjectileT2::onRemove()
 {
    SFX_DELETE(mSound);
+
+   for(S32 i = smFlares.size() - 1; i >= 0; i--)
+      if(smFlares[i] == this)
+         smFlares.erase(i);
 
       // What it has already trailed is left to clear on its own.
    if(bool(mEmitter))
@@ -3105,6 +3124,7 @@ void ProjectileT2::drawGlow(const SceneRenderState *state, F32 clear)
          mStopsOnDamageable = stopsOnDamageable;                             \
          mGrenadeFamily = grenade;                                           \
          mGrenadeFlight = grenadeFlight;                                     \
+         mFlare = !dStrcmp(#className, "FlareProjectile");                   \
       }                                                                      \
       DECLARE_CONOBJECT(className);                                          \
    };                                                                        \
@@ -6402,10 +6422,6 @@ bool SeekerProjectileDataT2::unpackData(BitStream *stream, U32 classId)
 /// second where a thirty-second tick holds 91.2.
 static const F32 sSeekerTickSec = 0.032f;
 
-/// Ticks a server keeps a missile that has gone off, counted from the impact,
-/// so the explosion is packed into an update before the object is deleted.
-static const S32 sSeekerRetireTicks = 13;
-
 /// Turn `way` towards `want` by at most `limit` radians, and answer whether
 /// `want` lies ahead of it at all -- which is what tells a missile it has gone
 /// past what it was chasing (0x006399cc). Retail builds the same turn out of
@@ -6474,6 +6490,8 @@ class SeekerProjectileT2 : public GameBase, public ISceneLight
 
    U32         mChasing;
    SimObjectId mTargetId;
+   SimObjectId mOrigTargetId; ///< what it was fired at, which a flare may
+                              ///< have taken it off (0x378)
    Point3F     mTargetPoint;  ///< where the target was, which is what a lost
                               ///< lock leaves behind (0x00638ed7)
 
@@ -6507,10 +6525,17 @@ class SeekerProjectileT2 : public GameBase, public ISceneLight
    Point3F mInitialPosition;
    VectorF mInitialDirection;
 
-      /// Server only: the whole ticks it has flown, and the ticks left before
-      /// one that has gone off is deleted (-1 while it is still flying).
+      /// Server only: the whole ticks it has flown.
    U32     mTicks;
-   S32     mRetireTicks;
+
+      /// HH: Added for Tribes 2 compatibility. A server's flight as
+      /// SeekerProjectile::processTick has it (0x0063a45d): the tick its
+      /// lifetime ends on, the tick it is deleted on, and whether its last
+      /// hit also crossed water.
+   U32     mLifeTick;
+   U32     mDeleteTick;
+   bool    mHitWater;
+   bool    mFizzled;          ///< it stopped without going off
 
    ParticleEmitter *createEmitter(U32 dataId);
    bool motorLit() const;
@@ -6523,11 +6548,15 @@ class SeekerProjectileT2 : public GameBase, public ISceneLight
    void blowExhaust(F32 dt);
 
    bool targetPosition(Point3F *out);
+   void serverTick();
+   bool guide(const Point3F &target, VectorF *outVel);
+   bool moveTo(const Point3F &to, Point3F *point, VectorF *normal);
+   void serverExplode(const Point3F &at, const VectorF &normal);
+   void releaseFlare();
    void seek(F32 dt);
    void avoidTerrain(const Point3F &target, F32 dt);
    void step(F32 dt);
    void explode(const Point3F &at, const VectorF &normal);
-   void retire();
 
 public:
    SeekerProjectileT2();
@@ -6601,7 +6630,8 @@ void SeekerProjectileT2::getT2Body(T2Layout::Body *body, bool isInitial,
 
       // What went off is the impact arm: where it went off, and the surface
       // it hit. The reader takes an explode point for the end of the flight.
-   if(mExploded)
+      // One that stopped without going off says nothing of it.
+   if(mExploded && !mFizzled)
    {
       body->hasExplodePoint = true;
       body->explodePoint = mPosition;
@@ -6671,6 +6701,7 @@ SeekerProjectileT2::SeekerProjectileT2()
      mLaunchDir(0.0f, 1.0f, 0.0f),
      mChasing(ChasingNothing),
      mTargetId(0),
+     mOrigTargetId(0),
      mTargetPoint(0.0f, 0.0f, 0.0f),
      mCoasting(false),
      mPuffed(false),
@@ -6690,7 +6721,10 @@ SeekerProjectileT2::SeekerProjectileT2()
      mInitialPosition(0.0f, 0.0f, 0.0f),
      mInitialDirection(0.0f, 0.0f, 0.0f),
      mTicks(0),
-     mRetireTicks(-1)
+     mLifeTick(0),
+     mDeleteTick(~U32(0)),
+     mHitWater(false),
+     mFizzled(false)
 {
    mTypeMask |= ProjectileObjectType;
 }
@@ -6722,16 +6756,35 @@ bool SeekerProjectileT2::onAdd()
       along.normalize();
       mLaunchDir = along;
 
+      // HH: Modified for Tribes 2 compatibility.
+      // The shooter's velocity times velInheritFactor is kept as a way and
+      // a whole number of metres a second, rounded (Projectile::onAdd
+      // 0x00631d6a); a seeker keeps the share of that speed along its aim,
+      // rounded down, the way its shooter went (0x00638885). It leaves at
+      // the aim as given times its muzzle velocity, and that on top.
+      typedef retailMathT2::Real Real;
+      mVelocity.set(F32(Real(mInitialDirection.x) * mData->velocity),
+                    F32(Real(mInitialDirection.y) * mData->velocity),
+                    F32(Real(mInitialDirection.z) * mData->velocity));
       mInherit.set(0.0f, 0.0f, 0.0f);
-      ShapeBase *source = NULL;
-      if(mSourceObject && Sim::findObject(mSourceObject, source))
+      SceneObject *source = NULL;
+      if(mSourceObject)
+         Sim::findObject(mSourceObject, source);
+      VectorF way;
+      const U32 whole = inheritT2(source, NULL, mData->velInheritFactor, &way);
+      if(whole)
       {
-         const Point3F shooter = source->getVelocity();
-         mInherit = shooter * mData->velInheritFactor;
+         const F32 share = mFabs(F32(Real(way.y) * mInitialDirection.y +
+                                     Real(way.x) * mInitialDirection.x +
+                                     Real(way.z) * mInitialDirection.z));
+         const Real kept = Real(U32(S64(Real(share) * Real(whole))));
+         mInherit.set(F32(way.x * kept), F32(way.y * kept), F32(way.z * kept));
+         mVelocity.set(F32(way.x * kept + mVelocity.x), F32(way.y * kept + mVelocity.y),
+                       F32(way.z * kept + mVelocity.z));
       }
 
-      // A script's muzzleVelocity is the datablock's velocity field.
-      mVelocity = mInherit + along * mData->velocity;
+      mLifeTick = mData->lifetimeWord() >> 5;
+      mDeleteTick = mLifeTick + 13;
       mPosition = mInitialPosition;
       mCoasting = true;
       mAge = 0.0f;
@@ -6964,6 +7017,58 @@ bool SeekerProjectileT2::targetPosition(Point3F *out)
 {
    if(mChasing == ChasingNothing)
       return false;
+
+   // HH: Added for Tribes 2 compatibility. A server's seeker goes back to
+   // what it was fired at once the flare it took went, and while it chases
+   // that, takes the nearest flare within flareDistance and flareAngle of
+   // its flight that no other seeker has taken (0x00638f00..0x00639286).
+   if(mChasing == ChasingObject && isServerObject() && mData)
+   {
+      if(!mTargetId || !Sim::findObject(mTargetId))
+      {
+         if(!mOrigTargetId || !Sim::findObject(mOrigTargetId))
+            return false;
+         mTargetId = mOrigTargetId;
+      }
+      if(mTargetId == mOrigTargetId && mData->flareDistance > 0.0f &&
+         mData->flareAngle > 0.0f)
+      {
+         typedef retailMathT2::Real Real;
+         const F32 cosFlare = retailMathT2::cosF(
+            F32(Real(mData->flareAngle) * 3.141592653589793 * 0.005555555555555556));
+         ProjectileT2 *best = NULL;
+         F32 bestDist = 100000000.0f;
+         for(U32 i = 0; i < ProjectileT2::smFlares.size(); i++)
+         {
+            ProjectileT2 *flare = ProjectileT2::smFlares[i];
+            if(flare->mSeekers != 0)
+               continue;
+            const Box3F &box = flare->getWorldBox();
+            VectorF d(F32((Real(box.minExtents.x) + box.maxExtents.x) * 0.5) - mPosition.x,
+                      F32((Real(box.minExtents.y) + box.maxExtents.y) * 0.5) - mPosition.y,
+                      F32((Real(box.minExtents.z) + box.maxExtents.z) * 0.5) - mPosition.z);
+            const F32 dist = retailMathT2::sqrtF(Real(d.y) * d.y + Real(d.x) * d.x +
+                                                 Real(d.z) * d.z);
+            if(dist > mData->flareDistance || dist > bestDist)
+               continue;
+            d.normalize();
+            VectorF way = mVelocity;
+            way.normalize();
+            if(Real(d.y) * way.y + Real(d.x) * way.x + Real(d.z) * way.z > cosFlare)
+            {
+               best = flare;
+               bestDist = dist;
+            }
+         }
+         if(best && best->getId() != mTargetId)
+         {
+            releaseFlare();
+            mTargetId = best->getId();
+            best->mSeekers++;
+            setMaskBits(FlightMask);
+         }
+      }
+   }
 
    if(mChasing == ChasingObject)
    {
@@ -7308,16 +7413,359 @@ void SeekerProjectileT2::onT2BodyRead(const T2Layout::Body &body)
    }
 }
 
-void SeekerProjectileT2::retire()
-{
-   mRetireTicks = sSeekerRetireTicks;
-}
-
 // HH: Added for Tribes 2 compatibility. A server flies its own copy a tick at
 // a time, and this is what goes off and damages what it reaches. The flight
 // is step(), as a ghost's is, with the hit test widened to what it can
 // damage. advanceTime is the client's alone (StdClientProcessList), so the
 // server's flight is here rather than there, as ProjectileT2's is.
+// HH: Added for Tribes 2 compatibility. A server's seeker, a tick at a time,
+// as SeekerProjectile::processTick flies it (0x0063a45d..0x0063ae32). With
+// OT_RETAIL_X87_PHYSICS the rounding is retail's too.
+namespace
+{
+typedef retailMathT2::Real SeekReal;
+
+/// A length as retail's inlined ones are: the squares summed y, x, z, the
+/// root a double, read as a float.
+inline F32 seekLen(SeekReal x, SeekReal y, SeekReal z)
+{
+   return retailMathT2::sqrtF(y * y + x * x + z * z);
+}
+
+/// The x87's fldpi.
+inline SeekReal seekPi()
+{
+#ifdef OT_RETAIL_X87_PHYSICS
+   long double r;
+   __asm__("fldpi" : "=t"(r));
+   return r;
+#else
+   return M_PI;
+#endif
+}
+
+/// The angle whose cosine is c, as retail works it out: a quarter turn less
+/// the fpatan of c over the root of 1 - c squared (0x00639abe).
+inline F32 seekAcos(SeekReal c)
+{
+   return F32(seekPi() * SeekReal(0.5f) -
+              retailMathT2::atan2(c, std::sqrt(SeekReal(1) - c * c)));
+}
+
+/// The cosine of a turn of `degrees` a second over a 32 ms tick, as the
+/// datablock's preload keeps it (0x00637a14): the angle a float, the cosine
+/// the x87's.
+inline F32 seekTickCos(F32 degrees)
+{
+   const F32 a = F32(SeekReal(0.032f) * degrees * 3.141592653589793 *
+                     0.005555555555555556);
+   return retailMathT2::cosF(a);
+}
+
+/// v turned by angle about axis, through QuatF::set and setMatrix, each row
+/// summed y, x, z (0x00639bc4..0x00639cda).
+VectorF seekTurn(const VectorF &v, const VectorF &axis, F32 angle)
+{
+   QuatF q;
+   q.set(AngAxisF(axis, angle));
+   MatrixF m(true);
+   q.setMatrix(&m);
+   const F32 *r = m;
+   return VectorF(F32(SeekReal(r[1]) * v.y + SeekReal(r[0]) * v.x + SeekReal(r[2]) * v.z),
+                  F32(SeekReal(r[5]) * v.y + SeekReal(r[4]) * v.x + SeekReal(r[6]) * v.z),
+                  F32(SeekReal(r[9]) * v.y + SeekReal(r[8]) * v.x + SeekReal(r[10]) * v.z));
+}
+}
+
+/// The turn towards the target (0x006397a0): the velocity is turned onto
+/// the way to the target by no more than turningSpeed a tick -- and, for a
+/// target object, no more than turningSpeed times its heat, in radians --
+/// and then pulls up for ground ahead. Returns whether the target is not
+/// behind it.
+bool SeekerProjectileT2::guide(const Point3F &target, VectorF *outVel)
+{
+   const SeekReal dx = SeekReal(target.x) - mPosition.x;
+   const SeekReal dy = SeekReal(target.y) - mPosition.y;
+   const SeekReal dz = SeekReal(target.z) - mPosition.z;
+   VectorF to((F32)dx, (F32)dy, (F32)dz);
+   VectorF way = mVelocity;
+   const F32 toLen = seekLen(dx, dy, dz);
+   const F32 wayLen = seekLen(way.x, way.y, way.z);
+   if(toLen > 1e-9)
+   {
+      const SeekReal f = SeekReal(1.0f) / toLen;
+      to.set(F32(to.x * f), F32(to.y * f), F32(to.z * f));
+   }
+   else
+      to.set(0.0f, 0.0f, 1.0f);
+   if(wayLen > 1e-9)
+   {
+      const SeekReal f = SeekReal(1.0f) / wayLen;
+      way.set(F32(way.x * f), F32(way.y * f), F32(way.z * f));
+   }
+   else
+      way.set(0.0f, 0.0f, 1.0f);
+
+   const F32 dot = F32(SeekReal(to.y) * way.y + SeekReal(to.x) * way.x +
+                       SeekReal(to.z) * way.z);
+   const bool ahead = !(dot < 0.0);
+
+   if(dot < 0.99985)
+   {
+      VectorF axis(F32(SeekReal(to.y) * way.z - SeekReal(to.z) * way.y),
+                   F32(SeekReal(to.z) * way.x - SeekReal(to.x) * way.z),
+                   F32(SeekReal(to.x) * way.y - SeekReal(to.y) * way.x));
+      axis.normalize();
+      const F32 turnCos = seekTickCos(mData->turningSpeed);
+      F32 angle = seekAcos(dot < turnCos ? turnCos : dot);
+      if(mChasing == ChasingObject)
+      {
+         ShapeBase *shape = NULL;
+         const F32 heat = (mTargetId && Sim::findObject(mTargetId, shape)) ?
+                          shape->getHeat() : 0.0f;
+         const F32 most = F32(SeekReal(mData->turningSpeed) * heat);
+         if(angle > most)
+            angle = most;
+      }
+      // No turn at all is the end of it; a turn goes on to the look for
+      // ground, as a missile already lined up does (0x00639cdd).
+      if(angle == 0.0f)
+      {
+         *outVel = mVelocity;
+         return ahead;
+      }
+      *outVel = seekTurn(mVelocity, axis, angle);
+   }
+   else
+      *outVel = mVelocity;
+
+   if(mData->scanAhead <= 0.0f || !getContainer())
+      return ahead;
+
+   // Near the target it only pulls up for ground between the two: a ray
+   // that stops on the target, or on nothing, leaves it be (0x00639e11).
+   U32 mask = TerrainObjectType;
+   SceneObject *obj = NULL;
+   if(mChasing == ChasingObject && mTargetId && Sim::findObject(mTargetId, obj))
+      mask |= obj->getTypeMask();
+   const F32 dist = seekLen(SeekReal(mPosition.x) - target.x,
+                            SeekReal(mPosition.y) - target.y,
+                            SeekReal(mPosition.z) - target.z);
+   RayInfo info;
+   if(dist < mData->avoidanceRadius)
+   {
+      disableCollision();
+      const bool hit = getContainer()->castRay(mPosition, target, mask, &info);
+      enableCollision();
+      if(!hit || !dynamic_cast<TerrainBlock *>(info.object))
+         return ahead;
+   }
+
+   // A look scanAhead along the flight and heightFail down, then straight
+   // down: ground either way turns it up by avoidanceSpeed a tick
+   // (0x00639eeb, 0x00639fd5).
+   VectorF look = *outVel;
+   look.normalize();
+   look.set(F32(look.x * mData->scanAhead), F32(look.y * mData->scanAhead),
+            F32(look.z * mData->scanAhead));
+   const Point3F probe(F32(SeekReal(mPosition.x) - 0.0f + look.x),
+                       F32(SeekReal(look.y) + (SeekReal(mPosition.y) - 0.0f)),
+                       F32(SeekReal(look.z) + (SeekReal(mPosition.z) - mData->heightFail)));
+   disableCollision();
+   bool ground = getContainer()->castRay(mPosition, probe, TerrainObjectType, &info);
+   if(!ground)
+   {
+      const Point3F down(F32(SeekReal(mPosition.x) - 0.0f),
+                         F32(SeekReal(mPosition.y) - 0.0f),
+                         F32(SeekReal(mPosition.z) - mData->heightFail));
+      ground = getContainer()->castRay(mPosition, down, TerrainObjectType, &info);
+   }
+   enableCollision();
+   if(!ground)
+      return ahead;
+
+   VectorF n = *outVel;
+   n.normalize();
+   const F32 up = F32(SeekReal(0.0f) * n.x + SeekReal(0.0f) * n.y + SeekReal(1.0f) * n.z);
+   VectorF axis(F32(SeekReal(0.0f) * n.z - SeekReal(1.0f) * n.y),
+                F32(SeekReal(1.0f) * n.x - SeekReal(0.0f) * n.z),
+                F32(SeekReal(0.0f) * n.y - SeekReal(0.0f) * n.x));
+   axis.normalize();
+   const F32 avoidCos = seekTickCos(mData->avoidanceSpeed);
+   *outVel = seekTurn(*outVel, axis, seekAcos(up < avoidCos ? avoidCos : up));
+   return ahead;
+}
+
+/// The move to `to` (0x00639670): a cast against the world and what it can
+/// damage, and water if its datablock goes off in water, with the shooter
+/// always left out. A hit also notes whether the way crossed water. Returns
+/// whether it got there.
+bool SeekerProjectileT2::moveTo(const Point3F &to, Point3F *point, VectorF *normal)
+{
+   SceneObject *source = NULL;
+   if(mSourceObject)
+      Sim::findObject(mSourceObject, source);
+   if(source)
+      source->disableCollision();
+
+   U32 mask = sProjectileStaticMask | sLineDamageableMask;
+   if(mData->explodeOnWaterImpact)
+      mask |= WaterObjectType;
+
+   RayInfo info;
+   disableCollision();
+   const bool hit = getContainer()->castRay(mPosition, to, mask, &info);
+   if(hit)
+   {
+      *point = info.point;
+      *normal = info.normal;
+      RayInfo water;
+      if(getContainer()->castRay(mPosition, to, WaterObjectType, &water))
+         mHitWater = true;
+   }
+   enableCollision();
+
+   if(source)
+      source->enableCollision();
+   return !hit;
+}
+
+/// Going off (0x00639370): the splash a centimetre out along the normal.
+/// A flare it lets go of may be taken by another seeker.
+void SeekerProjectileT2::releaseFlare()
+{
+   ProjectileT2 *flare = dynamic_cast<ProjectileT2 *>(Sim::findObject(mTargetId));
+   if(flare && flare->mFlare && flare->mSeekers > 0)
+      flare->mSeekers--;
+}
+
+void SeekerProjectileT2::serverExplode(const Point3F &at, const VectorF &normal)
+{
+   if(mExploded)
+      return;
+
+   // The flare it was chasing goes with it (0x006393ab).
+   if(mChasing == ChasingObject)
+   {
+      ProjectileT2 *flare = dynamic_cast<ProjectileT2 *>(Sim::findObject(mTargetId));
+      if(flare && flare->mFlare)
+         flare->safeDeleteObject();
+   }
+   mExploded = true;
+   mFlying = false;
+   mImpactNormal = normal;
+   mPosition = at;
+   setMaskBits(ExplodeMask);
+   const Point3F splash(F32(SeekReal(normal.x) * 0.01f + at.x),
+                        F32(SeekReal(normal.y) * 0.01f + at.y),
+                        F32(SeekReal(normal.z) * 0.01f + at.z));
+   if(mData)
+      mData->explodeCallback(this, splash, 1.0f);
+}
+
+void SeekerProjectileT2::serverTick()
+{
+   mTicks++;
+   mAge += TickSec;
+   if(mTicks >= mDeleteTick)
+   {
+      safeDeleteObject();
+      return;
+   }
+   if(mExploded)
+      return;
+
+   // Its lifetime out, it goes off where it is, facing back along its flight.
+   if(mTicks >= mLifeTick)
+   {
+      VectorF back(F32(mVelocity.x * -1.0f), F32(mVelocity.y * -1.0f),
+                   F32(mVelocity.z * -1.0f));
+      back.normalize();
+      serverExplode(mPosition, back);
+      mChasing = ChasingNothing;
+      return;
+   }
+
+   Point3F target;
+   if(targetPosition(&target))
+   {
+      VectorF turned;
+      const bool ahead = guide(target, &turned);
+      mVelocity = turned;
+      if(!ahead)
+      {
+         // Past the target, inside the proximity radius (0x0063a664).
+         const F32 dist = seekLen(SeekReal(mPosition.x) - target.x,
+                                  SeekReal(mPosition.y) - target.y,
+                                  SeekReal(mPosition.z) - target.z);
+         if(dist < mData->proximityRadius)
+         {
+            VectorF back(F32(mVelocity.x * -1.0f), F32(mVelocity.y * -1.0f),
+                         F32(mVelocity.z * -1.0f));
+            back.normalize();
+            serverExplode(mPosition, back);
+            mChasing = ChasingNothing;
+            mDeleteTick = mTicks + 13;
+            return;
+         }
+      }
+   }
+   else
+      mChasing = ChasingNothing;
+
+   // The motor, once lit, up to maxVelocity: along the flight less what it
+   // inherited, accelerating 32 ms (0x0063a872).
+   const bool lit = mTicks >= (mData->flechetteDelayMS >> 5);
+   if(lit && seekLen(mVelocity.x, mVelocity.y, mVelocity.z) < mData->maxVelocity)
+   {
+      mVelocity -= mInherit;
+      VectorF d = mVelocity;
+      F32 len;
+      if(retailMathT2::isZero(d))
+         len = 0.0f;
+      else
+         len = seekLen(d.x, d.y, d.z);
+      if(len > 0.0001)
+      {
+         const F32 f = F32(1.0 / SeekReal(len));
+         d.set(d.x * f, d.y * f, d.z * f);
+      }
+      const F32 accel = mData->acceleration;
+      mVelocity.set(F32(SeekReal(d.x) * accel * 0.032f + mVelocity.x),
+                    F32(SeekReal(d.y) * accel * 0.032f + mVelocity.y),
+                    F32(SeekReal(d.z) * accel * 0.032f + mVelocity.z));
+      mVelocity += mInherit;
+   }
+
+   const Point3F to(F32(SeekReal(mVelocity.x) * 0.032f + mPosition.x),
+                    F32(SeekReal(mVelocity.y) * 0.032f + mPosition.y),
+                    F32(SeekReal(mVelocity.z) * 0.032f + mPosition.z));
+   Point3F point;
+   VectorF normal;
+   if(moveTo(to, &point, &normal))
+   {
+      mPosition = to;
+      MatrixF mat(true);
+      mat.setPosition(mPosition);
+      setTransform(mat);
+      setMaskBits(FlightMask);
+      return;
+   }
+
+   // What it hits sets it off, unless its motor had not lit or the way went
+   // through water, when it simply stops (0x0063ac35).
+   if(mHitWater || !lit)
+   {
+      mExploded = true;
+      mFizzled = true;
+      mFlying = false;
+   }
+   else
+      serverExplode(point, normal);
+   mChasing = ChasingNothing;
+   mDeleteTick = mTicks + 13;
+}
+
 void SeekerProjectileT2::processTick(const Move *move)
 {
    Parent::processTick(move);
@@ -7325,53 +7773,15 @@ void SeekerProjectileT2::processTick(const Move *move)
    if(!isServerObject() || !mData)
       return;
 
-      // What has gone off stays a few ticks, so its explosion is packed into
-      // an update before the object is deleted and its ghost with it.
-   if(!mFlying)
-   {
-      if(mRetireTicks >= 0 && --mRetireTicks <= 0)
-         safeDeleteObject();
-      return;
-   }
-
-   mTicks++;
-   mAge += TickSec;
-
-      // One that runs out of life goes off where it is, along the way it is
-      // flying (the lifetime is whole ticks: lifetimeMS over TickMs).
-   if(mData->lifetimeMS && mTicks >= mData->lifetimeMS / TickMs)
-   {
-      VectorF along = mVelocity;
-      if(!along.isZero())
-         along.normalize();
-
-      mFlying = false;
-      explode(mPosition, along);
-      retire();
-      return;
-   }
-
-   step(TickSec);
-
-   MatrixF mat(true);
-   headingMatrixT2(&mat, mVelocity);
-   mat.setPosition(mPosition);
-   setTransform(mat);
-
-      // step() ends the flight where it hit something, or where its target
-      // was reached; the object is kept for the ticks it takes that to reach
-      // the ghosts. Otherwise the flight is sent again, every tick.
-   if(mFlying)
-      setMaskBits(FlightMask);
-   else
-      retire();
+   // HH: Modified for Tribes 2 compatibility. Retail's server flight.
+   serverTick();
 }
 
 void SeekerProjectileT2::chaseObject(SceneObject *obj)
 {
       // Retail keeps the id, lets go of any point and takes the object as the
       // mode. Nothing to chase is no lock at all, the same as a lost one.
-   mTargetId = obj ? obj->getId() : 0;
+   mTargetId = mOrigTargetId = obj ? obj->getId() : 0;
    mChasing = obj ? ChasingObject : ChasingNothing;
 }
 
