@@ -1276,7 +1276,7 @@ public:
       // HH: Added for Tribes 2 compatibility. What a server's scripts state
       // when they fire one, and what its body says when it is ghosted.
    static void initPersistFields();
-   enum { ExplodeMask = Parent::NextFreeMask };
+   enum { ExplodeMask = Parent::NextFreeMask, BounceMask = ExplodeMask << 1 };
    void getT2Body(T2Layout::Body *body, bool isInitial, U32 mask,
                   NetConnection *conn) const;
 
@@ -1375,6 +1375,16 @@ void ProjectileT2::getT2Body(T2Layout::Body *body, bool isInitial, U32 mask,
          body->sourceObject = U32(ghost);
          body->sourceSlot = U32(mSourceSlotField);
       }
+   }
+   else if(mGrenadeFamily && (mask & BounceMask))
+   {
+      // HH: Added for Tribes 2 compatibility. After it comes off a shape, a
+      // grenade's flight as it is now (GrenadeProjectile::packUpdate
+      // 0x00635ee7).
+      body->hasPosition = true;
+      body->position = mPosition;
+      body->hasVelocity = true;
+      body->velocity = mVelocity;
    }
 }
 
@@ -2402,6 +2412,11 @@ void ProjectileT2::stepGrenade()
             mPosition = end;
             break;
          }
+
+         // What it hits that is not the world sends its flight again, so
+         // its clients see it come off (0x00634e01).
+         if(!info.object || !(info.object->getTypeMask() & sProjectileStaticMask))
+            setMaskBits(BounceMask);
 
          if(mTicks > mArmTick)
          {
