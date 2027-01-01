@@ -477,6 +477,20 @@ void Turret::setAimThreads(F32 heading, F32 pitch)
       return;
 
    pitch = mClampF(pitch, mDataBlock->thetaMin, mDataBlock->thetaMax);
+#ifdef OT_RETAIL_X87_PHYSICS
+   // Retail wraps the heading on the x87 and takes each share of its
+   // sequence by the float reciprocals of 360 and 180 (0x00656110).
+   retailMathT2::Real turn = heading;
+   while(turn >= 360.0f)
+      turn -= 360.0f;
+   while(turn < 0.0f)
+      turn += 360.0f;
+
+   if(mTurnThread)
+      shape->setPos(mTurnThread, F32(turn * (1.0f / 360.0f)));
+   if(mElevateThread)
+      shape->setPos(mElevateThread, F32(pitch * (1.0f / 180.0f)));
+#else
    while(heading >= 360.0f)
       heading -= 360.0f;
    while(heading < 0.0f)
@@ -486,6 +500,7 @@ void Turret::setAimThreads(F32 heading, F32 pitch)
       shape->setPos(mTurnThread, heading / 360.0f);
    if(mElevateThread)
       shape->setPos(mElevateThread, pitch / 180.0f);
+#endif
 }
 
 /// 0x00655948, where a client that does not control the turret takes what

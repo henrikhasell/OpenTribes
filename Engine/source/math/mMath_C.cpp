@@ -707,6 +707,19 @@ static F32 m_matF_determinant_C(const F32 *m)
 // specialized SSE/AMD versions) elsewhere.
 void default_matF_x_matF_C(const F32 *a, const F32 *b, F32 *mresult)
 {
+#ifdef OT_RETAIL_X87_PHYSICS
+   // HH: Added for Tribes 2 compatibility. Retail's (0x0054df70) sums each
+   // element on the x87 (the second term first) and rounds it once.
+   typedef long double Real;
+   for (U32 r = 0; r < 4; r++)
+   {
+      const F32 *row = a + r * 4;
+      for (U32 c = 0; c < 4; c++)
+         mresult[r * 4 + c] = F32(Real(row[1]) * b[4 + c] + Real(row[0]) * b[c] +
+                                  Real(row[2]) * b[8 + c] + Real(row[3]) * b[12 + c]);
+   }
+   return;
+#endif
    mresult[0] = a[0]*b[0] + a[1]*b[4] + a[2]*b[8]  + a[3]*b[12];
    mresult[1] = a[0]*b[1] + a[1]*b[5] + a[2]*b[9]  + a[3]*b[13];
    mresult[2] = a[0]*b[2] + a[1]*b[6] + a[2]*b[10] + a[3]*b[14];

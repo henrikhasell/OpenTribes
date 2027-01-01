@@ -77,9 +77,18 @@ struct TSTransform
 
 inline Point3F & TSTransform::interpolate(const Point3F & p1, const Point3F & p2, F32 t, Point3F * p)
 {
+#ifdef OT_RETAIL_X87_PHYSICS
+   // HH: Added for Tribes 2 compatibility. Retail (0x006b8300) blends each
+   // part on the x87 and rounds it once.
+   typedef long double Real;
+   p->x = F32((Real(p2.x) - p1.x) * t + p1.x);
+   p->y = F32((Real(p2.y) - p1.y) * t + p1.y);
+   p->z = F32((Real(p2.z) - p1.z) * t + p1.z);
+#else
    p->x = p1.x + t * (p2.x-p1.x);
    p->y = p1.y + t * (p2.y-p1.y);
    p->z = p1.z + t * (p2.z-p1.z);
+#endif
    return *p;
 }
 
