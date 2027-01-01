@@ -233,6 +233,33 @@ static void m_point3D_interpolate_C(const F64 *from, const F64 *to, F64 factor, 
 
 static void m_quatF_set_matF_C( F32 x, F32 y, F32 z, F32 w, F32* m )
 {
+#ifdef OT_RETAIL_X87_PHYSICS
+   // HH: Added for Tribes 2 compatibility. Retail's (0x0054d500) keeps the
+   // doubled parts and most products on the x87, and stores only wy, wz, xy
+   // and yz (and wx where it is used) as floats.
+   {
+      typedef long double Real;
+      const Real xs = Real(2.0f) * x, ys = Real(2.0f) * y, zs = Real(2.0f) * z;
+      const F32 wx = F32(w * xs), wy = F32(w * ys), xy = F32(x * ys), yz = F32(y * zs);
+      m[0]  = F32(Real(1.0f) - (y * ys + z * zs));
+      m[4]  = F32(Real(xy) - w * zs);
+      m[8]  = F32(x * zs + Real(wy));
+      m[12] = 0.0f;
+      m[1]  = F32(Real(xy) + w * zs);
+      m[5]  = F32(Real(1.0f) - (x * xs + z * zs));
+      m[9]  = F32(Real(yz) - wx);
+      m[13] = 0.0f;
+      m[2]  = F32(x * zs - Real(wy));
+      m[6]  = F32(Real(yz) + wx);
+      m[10] = F32(Real(1.0f) - (x * xs + y * ys));
+      m[14] = 0.0f;
+      m[3]  = 0.0f;
+      m[7]  = 0.0f;
+      m[11] = 0.0f;
+      m[15] = 1.0f;
+      return;
+   }
+#endif
 #define qidx(r,c) (r*4 + c)
       F32 xs = x * 2.0f;
       F32 ys = y * 2.0f;
