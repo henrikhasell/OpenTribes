@@ -4785,7 +4785,6 @@ Point3F Player::_move( const F32 travelTime, Collision *outCol )
    MatrixF collisionMatrix(true);
    collisionMatrix.setColumn(3, start);
 
-   VectorF firstNormal(0.0f, 0.0f, 0.0f);
    F32 maxStep = mDataBlock->maxStepHeight;
    F32 time = travelTime;
    U32 count = 0;
@@ -4817,7 +4816,9 @@ Point3F Player::_move( const F32 travelTime, Collision *outCol )
       {
          // We can potentially early out of this.  If there are no polys in the clipped polylist at our
          //  end position, then we can bail, and just set start = end;
-         Box3F wBox = mScaledBox;
+         // HH: Modified for Tribes 2 compatibility. Retail's box here and
+         // below is the object box, unscaled (0x005d78ca, 0x005d7dcc).
+         Box3F wBox = mObjBox;
          wBox.minExtents += end;
          wBox.maxExtents += end;
 
@@ -4860,10 +4861,10 @@ Point3F Player::_move( const F32 travelTime, Collision *outCol )
       }
 
       collisionMatrix.setColumn(3, start);
-      sBoxPolyhedron.buildBox(collisionMatrix, mScaledBox, true);
+      sBoxPolyhedron.buildBox(collisionMatrix, mObjBox, true);
 
       // Setup the bounding box for the extrudedPolyList
-      Box3F plistBox = mScaledBox;
+      Box3F plistBox = mObjBox;
       collisionMatrix.mul(plistBox);
       Point3F oldMin = plistBox.minExtents;
       Point3F oldMax = plistBox.maxExtents;
@@ -4910,27 +4911,43 @@ Point3F Player::_move( const F32 travelTime, Collision *outCol )
 
       if (collisionList.getCount() != 0 && collisionList.getTime() < 1.0f) 
       {
+         // HH: Modified for Tribes 2 compatibility.
+         // Retail's response (0x005d8287..0x005d88f7): the step to the
+         // collision kept extended, no re-orienting along a crease, and each
+         // pass's shape reported as it is hit. With OT_RETAIL_X87_PHYSICS the
+         // rounding is retail's too.
          // Set to collision point
          F32 velLen = mVelocity.len();
+#ifdef OT_RETAIL_X87_PHYSICS
+         typedef long double MoveReal;
+#else
+         typedef F32 MoveReal;
+#endif
+         const MoveReal dt = MoveReal(time) * getMin(collisionList.getTime(), 1.0f);
+         start.x = F32(mVelocity.x * dt + start.x);
+         start.y = F32(mVelocity.y * dt + start.y);
+         start.z = F32(mVelocity.z * dt + start.z);
+         time = F32(time - dt);
 
-         F32 dt = time * getMin(collisionList.getTime(), 1.0f);
-         start += mVelocity * dt;
-         time -= dt;
-
-         totalMotion += velLen * dt;
+         totalMotion = F32(velLen * dt + totalMotion);
 
          bool wasFalling = mFalling;
          mFalling = false;
 
          // Back off...
          if ( velLen > 0.f ) {
-            F32 newT = getMin(0.01f / velLen, dt);
-            start -= mVelocity * newT;
-            totalMotion -= velLen * newT;
+            MoveReal newT = MoveReal(0.01f) / velLen;
+            if (newT > dt)
+               newT = dt;
+            start.x = F32(start.x - mVelocity.x * newT);
+            start.y = F32(start.y - mVelocity.y * newT);
+            start.z = F32(start.z - mVelocity.z * newT);
+            totalMotion = F32(totalMotion - velLen * newT);
          }
 
-         // Try stepping if there is a vertical surface
-         if (collisionList.getMaxHeight() < start.z + mDataBlock->maxStepHeight * scale.z) 
+         // Try stepping if there is a vertical surface; retail's step height
+         // is the datablock's, unscaled (0x005d845d).
+         if (collisionList.getMaxHeight() < MoveReal(start.z) + mDataBlock->maxStepHeight)
          {
             bool stepped = false;
             for (U32 c = 0; c < collisionList.getCount(); c++) 
@@ -4968,33 +4985,17 @@ Point3F Player::_move( const F32 travelTime, Collision *outCol )
          *outCol = *collision;
 
          // Subtract out velocity
-         VectorF dv = collision->normal * (bd + sNormalElasticity);
-         mVelocity += dv;
-         if (count == 0)
-         {
-            firstNormal = collision->normal;
-         }
-         else
-         {
-            if (count == 1)
-            {
-               // Re-orient velocity along the crease.
-               if (mDot(dv,firstNormal) < 0.0f &&
-                   mDot(collision->normal,firstNormal) < 0.0f)
-               {
-                  VectorF nv;
-                  mCross(collision->normal,firstNormal,&nv);
-                  F32 nvl = nv.len();
-                  if (nvl)
-                  {
-                     if (mDot(nv,mVelocity) < 0.0f)
-                        nvl = -nvl;
-                     nv *= mVelocity.len() / nvl;
-                     mVelocity = nv;
-                  }
-               }
-            }
-         }
+         const MoveReal k = MoveReal(bd) + sNormalElasticity;
+         mVelocity.x = F32(collision->normal.x * k + mVelocity.x);
+         mVelocity.y = F32(collision->normal.y * k + mVelocity.y);
+         mVelocity.z = F32(collision->normal.z * k + mVelocity.z);
+
+         // A shape is told of every pass that hits it (0x005d88d1): Tribes 2
+         // boards a player who lands on a vehicle (Armor::onCollision finds
+         // the seat).
+         if (!isGhost() && collision->object &&
+             (collision->object->getTypeMask() & ShapeBaseObjectType))
+            queueCollision(collision->object, -1e9f);
       }
       else
       {
@@ -5016,7 +5017,16 @@ Point3F Player::_move( const F32 travelTime, Collision *outCol )
 
 F32 Player::_doCollisionImpact( const Collision *collision, bool fallingCollision)
 {
+#ifdef OT_RETAIL_X87_PHYSICS
+   typedef long double ImpactReal;
+   // Summed y, x, z on the x87 (0x005d852a).
+   F32 bd = F32(-(ImpactReal(mVelocity.y) * collision->normal.y +
+                  ImpactReal(mVelocity.x) * collision->normal.x +
+                  ImpactReal(mVelocity.z) * collision->normal.z));
+#else
+   typedef F32 ImpactReal;
    F32 bd = -mDot( mVelocity, collision->normal);
+#endif
 
    // shake camera on ground impact
    if( bd > mDataBlock->groundImpactMinSpeed && isControlObject() )
@@ -5034,8 +5044,10 @@ F32 Player::_doCollisionImpact( const Collision *collision, bool fallingCollisio
       gCamFXMgr.addFX( groundImpactShake );
    }
 
-   if ( ((bd > mDataBlock->minImpactSpeed && fallingCollision) || bd > mDataBlock->minLateralImpactSpeed) 
-      && !mMountPending )
+   // HH: Modified for Tribes 2 compatibility.
+   // Retail's impact is any hit faster than minImpactSpeed, falling or not,
+   // with no lateral speed of its own (0x005d8698).
+   if ( bd > mDataBlock->minImpactSpeed && !mMountPending )
    {
       if ( !isGhost() )
          onImpact( collision->object, collision->normal * bd );
@@ -5044,29 +5056,24 @@ F32 Player::_doCollisionImpact( const Collision *collision, bool fallingCollisio
       // A landing does not knock down a player held still (0x005d872f).
       if (mDamageState == Enabled && mState != RecoverState && !mMoveDisabled)
       {
-         // Scale how long we're down for
-         if (mDataBlock->landSequenceTime > 0.0f)
-         {
-            // Recover time is based on the land sequence
-            setState(RecoverState);
-         }
-         else
-         {
-            // Legacy recover system
-            F32   value = (bd - mDataBlock->minImpactSpeed);
-            F32   range = (mDataBlock->minImpactSpeed * 0.9f);
-            U32   recover = mDataBlock->recoverDelay;
-            if (value < range)
-               recover = 1 + S32(mFloor( F32(recover) * value / range) );
-            //Con::printf("Used %d recover ticks", recover);
-            //Con::printf("  minImpact = %g, this one = %g", mDataBlock->minImpactSpeed, bd);
-            setState(RecoverState, recover);
-         }
+         // Scale how long we're down for: retail has no land sequence time,
+         // and its range is 0.9 in a double, rounded (0x005d873c).
+         const ImpactReal value = ImpactReal(bd) - mDataBlock->minImpactSpeed;
+         const F32 range = F32(mDataBlock->minImpactSpeed * 0.9);
+         U32   recover = mDataBlock->recoverDelay;
+         if (value < range)
+#ifdef OT_RETAIL_X87_PHYSICS
+            recover = 1 + S32(F32(floorl( ImpactReal(recover) * value / range) ));
+#else
+            recover = 1 + S32(mFloor( F32(recover) * value / range) );
+#endif
+         setState(RecoverState, recover);
       }
    }
 
+   // A third of minImpactSpeed sounds an impact (0x005d881a).
    if ( isServerObject() && 
-      (bd > (mDataBlock->minImpactSpeed / 3.0f) || bd > (mDataBlock->minLateralImpactSpeed / 3.0f )) ) 
+      ImpactReal(mDataBlock->minImpactSpeed) * 0.33333334f < bd )
    {
       mImpactSound = PlayerData::ImpactNormal;
       setMaskBits(ImpactMask);
@@ -5193,8 +5200,6 @@ bool Player::updatePos(const F32 travelTime)
       }
       else
          newPos = _move( travelTime, &col );
-   
-      _handleCollision( col );
    }
 
    // DEBUG:
