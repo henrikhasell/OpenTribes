@@ -21,6 +21,7 @@
 //-----------------------------------------------------------------------------
 
 #include "core/strings/stringFunctions.h"
+#include <cmath>
 #include "console/consoleTypes.h"
 #include "console/console.h"
 #include "console/engineAPI.h"
@@ -651,7 +652,18 @@ DefineConsoleFunction( VectorNormalize, VectorF, ( VectorF v ),,
    "@ingroup Vectors" )
 {
    VectorF n( v );
-   n.normalizeSafe();
+   // HH: Modified for Tribes 2 compatibility. Retail's (0x00550820) takes
+   // the length from the squares summed y, x, z, as a float from a double
+   // root, and normalizes anything whose length is not zero.
+#ifdef OT_RETAIL_X87_PHYSICS
+   typedef long double Real;
+   const Real squared = Real( n.y ) * n.y + Real( n.x ) * n.x + Real( n.z ) * n.z;
+   if ( F32( F64( std::sqrt( squared ) ) ) != 0.0f )
+      n.normalize();
+#else
+   if ( n.len() != 0.0f )
+      n.normalize();
+#endif
    return n;
 }
 

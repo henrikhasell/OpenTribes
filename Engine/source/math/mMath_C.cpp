@@ -122,6 +122,27 @@ static void m_point3D_normalize_f_C(F64 *p, F64 val)
 //--------------------------------------
 static void m_point3F_normalize_C(F32 *p)
 {
+#ifdef OT_RETAIL_X87_PHYSICS
+   // HH: Added for Tribes 2 compatibility. Retail's (0x0054d2a0) sums the
+   // squares y, x, z on the x87, takes a float length from a double root and
+   // keeps 1 / length on the x87, each part rounded once.
+   typedef long double Real;
+   const Real squared = Real(p[1]) * p[1] + Real(p[0]) * p[0] + Real(p[2]) * p[2];
+   if (squared != 0.0)
+   {
+      const F32 len = F32(F64(sqrtl(squared)));
+      const Real factor = Real(1.0f) / len;
+      p[0] = F32(p[0] * factor);
+      p[1] = F32(p[1] * factor);
+      p[2] = F32(p[2] * factor);
+   }
+   else
+   {
+      p[0] = 0.0f;
+      p[1] = 0.0f;
+      p[2] = 1.0f;
+   }
+#else
    F32 squared = p[0]*p[0] + p[1]*p[1] + p[2]*p[2];
    // This can happen in Container::castRay -> ForceFieldBare::castRay
    //AssertFatal(squared != 0.0, "Error, zero length vector normalized!");
@@ -135,6 +156,7 @@ static void m_point3F_normalize_C(F32 *p)
       p[1] = 0.0f;
       p[2] = 1.0f;
    }
+#endif
 }
 
 //--------------------------------------

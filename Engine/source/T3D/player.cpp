@@ -60,6 +60,7 @@
 #include "materials/materialPropertyMap.h"
 #include "T3D/gameBase/gravityT2.h"   // HH: Added for Tribes 2 compatibility.
 #include "T3D/gameBase/forceFieldBareT2.h"   // HH: Added for Tribes 2 compatibility.
+#include "T3D/gameBase/retailMathT2.h"   // HH: Added for Tribes 2 compatibility.
 
 // Amount of time if takes to transition to a new action sequence.
 static F32 sAnimationTransitionTime = 0.25f;
@@ -83,7 +84,6 @@ static F32 sMinFaceDistance = 0.01f;
 static F32 sTractionDistance = 0.04f;
 static F32 sNormalElasticity = 0.01f;
 static U32 sMoveRetryCount = 5;
-static F32 sMaxImpulseVelocity = 200.0f;
 
 // Move triggers
 static S32 sJumpTrigger = 2;
@@ -6230,21 +6230,18 @@ void Player::applyImpulse(const Point3F&,const VectorF& vec)
 {
 	AssertFatal( !mIsNaN( vec ), "Player::applyImpulse() - The vector is NaN!" );
 
-   // Players ignore angular velocity
-   VectorF vel;
-   vel.x = vec.x / getMass();
-   vel.y = vec.y / getMass();
-   vel.z = vec.z / getMass();
-
-   // Make sure the impulse isn't too big
-   F32 len = vel.magnitudeSafe();
-   if (len > sMaxImpulseVelocity)
-   {
-      Point3F excess = vel * ( 1.0f - (sMaxImpulseVelocity / len ) );
-      vel -= excess;
-   }
-
-   setVelocity(mVelocity + vel);
+   // HH: Modified for Tribes 2 compatibility. Retail's (0x005da190) adds the
+   // impulse over the mass to the velocity and sets no limit on it; with
+   // OT_RETAIL_X87_PHYSICS in one step on the x87, each part rounded once.
+   const F32 mass = getMass();
+#ifdef OT_RETAIL_X87_PHYSICS
+   typedef long double Real;
+   setVelocity(VectorF(F32(Real(vec.x) / mass + mVelocity.x),
+                       F32(Real(vec.y) / mass + mVelocity.y),
+                       F32(Real(vec.z) / mass + mVelocity.z)));
+#else
+   setVelocity(mVelocity + vec / mass);
+#endif
 }
 
 
@@ -6948,10 +6945,6 @@ void Player::consoleInit()
 	   "@ingroup GameObjects\n");
    Con::addVariable("$player::maxPredictionTicks",TypeS32,&sMaxPredictionTicks, 
       "@brief Maximum number of ticks to predict on the client from the last known move obtained from the server.\n\n"
-	   "@ingroup GameObjects\n");
-
-   Con::addVariable("$player::maxImpulseVelocity", TypeF32, &sMaxImpulseVelocity, 
-      "@brief The maximum velocity allowed due to a single impulse.\n\n"
 	   "@ingroup GameObjects\n");
 
    // Move triggers
