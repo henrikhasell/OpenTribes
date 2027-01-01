@@ -219,7 +219,8 @@ ConsoleDocClass( StaticShape,
 
 StaticShape::StaticShape()
 {
-   mTypeMask |= StaticShapeObjectType | StaticObjectType;
+   // HH: Modified for Tribes 2 compatibility: and Tribes 2's own.
+   mTypeMask |= StaticShapeObjectType | StaticObjectType | T2StaticShapeObjectType;
    mDataBlock = 0;
 }
 

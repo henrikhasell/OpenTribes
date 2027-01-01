@@ -1061,6 +1061,10 @@ DefineEngineMethod( ShapeBaseData, shouldApplyImpulse, bool, ( S32 objId ),,
    return true;
 }
 
+// HH: Modified for Tribes 2 compatibility. ShapeBaseData::checkDeployPos as
+// Tribes 2 has it (0x005e5050): the shape's bounds shrunk to 0.8 about their
+// centre, at the transform, against interiors and Tribes 2's StaticShapes.
+// (Torque shrank them to 0.9 and took everything static, the ground too.)
 DefineEngineMethod( ShapeBaseData, checkDeployPos, bool, ( TransformF txfm ),,
    "@brief Check if there is the space at the given transform is free to spawn into.\n\n"
 
@@ -1078,10 +1082,14 @@ DefineEngineMethod( ShapeBaseData, checkDeployPos, bool, ( TransformF txfm ),,
 
    MatrixF mat = txfm.getMatrix();
 
-   Box3F objBox = object->mShape->bounds;
-   Point3F boxCenter = (objBox.minExtents + objBox.maxExtents) * 0.5f;
-   objBox.minExtents = boxCenter + (objBox.minExtents - boxCenter) * 0.9f;
-   objBox.maxExtents = boxCenter + (objBox.maxExtents - boxCenter) * 0.9f;
+   const Box3F &bounds = object->mShape->bounds;
+   Box3F objBox;
+   for (U32 i = 0; i < 3; i++)
+   {
+      const F64 centre = (F64(bounds.minExtents[i]) + bounds.maxExtents[i]) * 0.5f;
+      objBox.minExtents[i] = F32((bounds.minExtents[i] - centre) * 0.8f + centre);
+      objBox.maxExtents[i] = F32((bounds.maxExtents[i] - centre) * 0.8f + centre);
+   }
 
    Box3F wBox = objBox;
    mat.mul(wBox);
@@ -1104,8 +1112,59 @@ DefineEngineMethod( ShapeBaseData, checkDeployPos, bool, ( TransformF txfm ),,
       polyList.mPlaneList[i] = temp;
    }
 
-   if (gServerContainer.buildPolyList(PLC_Collision, wBox, InteriorObjectType | StaticShapeObjectType, &polyList))
+   if (gServerContainer.buildPolyList(PLC_Collision, wBox, InteriorObjectType | T2StaticShapeObjectType, &polyList))
       return false;
+   return true;
+}
+
+// HH: Added for Tribes 2 compatibility. ShapeBaseData::checkDeployPurchase
+// (0x005e5550): whether a shape deployed at the transform has something to
+// clamp to all round. Eight rays run through the footprint's rim, every
+// eighth of a turn at `radius` from its centre, from 0.2 m above the surface
+// to 0.2 m below; each must hit `mask` (interiors by default), where the
+// surface is, within 0.13 radius of its plane. A radius under 0.01 always
+// has purchase.
+DefineEngineMethod( ShapeBaseData, checkDeployPurchase, bool,
+                    ( TransformF txfm, F32 radius, S32 mask ), ( InteriorObjectType ),
+   "@internal" )
+{
+   if (radius < 0.01)
+      return true;
+
+   MatrixF mat = txfm.getMatrix();
+   const F32 *m = mat;
+   const Point3F pos = mat.getPosition();
+   const Point3F up(m[2], m[6], m[10]);
+
+   for (U32 i = 0; i < 8; i++)
+   {
+      const F32 angle = F32(F64(i) * 6.283185307179586 * 0.125);
+      const F32 s = F32(mSin(angle));
+      const F32 c = F32(mCos(angle));
+      const Point3F local(F32(radius * c), F32(radius * s), 0.0f);
+
+      Point3F top, bottom;
+      for (S32 end = 0; end < 2; end++)
+      {
+         const F32 z = end == 0 ? 0.2f : -0.2f;
+         Point3F &out = end == 0 ? top : bottom;
+         out.x = F32(F64(m[1]) * local.y + F64(m[0]) * local.x + F64(m[2]) * z + m[3]);
+         out.y = F32(F64(m[5]) * local.y + F64(m[4]) * local.x + F64(m[6]) * z + m[7]);
+         out.z = F32(F64(m[9]) * local.y + F64(m[8]) * local.x + F64(m[10]) * z + m[11]);
+      }
+
+      RayInfo ray;
+      if (!gServerContainer.castRay(top, bottom, U32(mask), &ray))
+         return false;
+
+      const F64 inv = 1.0f / F64(radius);
+      const Point3F off(F32(F32(ray.point.x - pos.x) * inv),
+                        F32(F32(ray.point.y - pos.y) * inv),
+                        F32(F32(ray.point.z - pos.z) * inv));
+      const F32 away = F32(mFabs(F64(off.y) * up.y + F64(off.x) * up.x + F64(off.z) * up.z));
+      if (away > 0.13)
+         return false;
+   }
    return true;
 }
 

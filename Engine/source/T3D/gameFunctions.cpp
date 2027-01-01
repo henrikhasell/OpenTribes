@@ -565,7 +565,10 @@ static void RegisterGameFunctions()
    Con::setIntVariable("$TypeMasks::GameBaseObjectType",       GameBaseObjectType);
    Con::setIntVariable("$TypeMasks::ShapeBaseObjectType",      ShapeBaseObjectType);
    Con::setIntVariable("$TypeMasks::CameraObjectType",         CameraObjectType);
-   Con::setIntVariable("$TypeMasks::StaticShapeObjectType",    StaticShapeObjectType);
+   // HH: Modified for Tribes 2 compatibility. The scripts mean Tribes 2's
+   // StaticShapes alone: with Torque's, a search for them at a deploy point
+   // found the ground it sat on.
+   Con::setIntVariable("$TypeMasks::StaticShapeObjectType",    T2StaticShapeObjectType);
    Con::setIntVariable("$TypeMasks::DynamicShapeObjectType",   DynamicShapeObjectType);
    Con::setIntVariable("$TypeMasks::PlayerObjectType",         PlayerObjectType);
    Con::setIntVariable("$TypeMasks::ItemObjectType",           ItemObjectType);

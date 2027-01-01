@@ -97,6 +97,13 @@ enum SceneObjectTypes
 
    /// @}
 
+   // HH: Added for Tribes 2 compatibility. Tribes 2's StaticShapeObjectType
+   // (0x2000): StaticShapes and what derives from them (stations, sensors,
+   // generators, turrets), nothing else. Torque's StaticShapeObjectType above
+   // also marks the terrain, interiors and TSStatics, so the scripts' masks
+   // and the ports of retail's searches use this one.
+   T2StaticShapeObjectType = BIT( 12 ),
+
    /// @name Game Types
    /// @{
 
