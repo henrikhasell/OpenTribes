@@ -2777,13 +2777,15 @@ void Player::updateMove(const Move* move)
    if ( jumpSurface )
       mJumpSurfaceNormal = contactNormal;
    
-   // If we don't have a runSurface but we do have a contactNormal,
-   // then we are standing on something that is too steep.
-   // Deflect the force of gravity by the normal so we slide.
-   // We could also try aligning it to the runSurface instead,
-   // but this seems to work well.
-   if ( !runSurface && !contactNormal.isZero() )  
-      acc = ( acc - 2 * contactNormal * mDot( acc, contactNormal ) );   
+   // HH: Modified for Tribes 2 compatibility. Retail leaves gravity as it
+   // is on a surface too steep to run on (0x005d34ce).
+
+   // With OT_RETAIL_X87_PHYSICS the run surface's sums stay on the x87.
+#ifdef OT_RETAIL_X87_PHYSICS
+   typedef long double RunReal;
+#else
+   typedef F32 RunReal;
+#endif
 
    // Acceleration on run surface
    if (runSurface && !mSwimming) {
@@ -2796,11 +2798,27 @@ void Player::updateMove(const Move* move)
       // It will take care of itself.
       if (!mPhysicsRep)
       {
-         F32 vd = -mDot(acc,contactNormal);
+         // HH: Modified for Tribes 2 compatibility. Retail's margin and
+         // floor are doubles, the margin rounded once (0x005d34e2).
+#ifdef OT_RETAIL_X87_PHYSICS
+         const RunReal vd = -(RunReal(acc.y) * contactNormal.y + RunReal(acc.x) * contactNormal.x +
+                              RunReal(acc.z) * contactNormal.z);
+#else
+         const F32 vd = -mDot(acc,contactNormal);
+#endif
          if (vd > 0.0f) {
-            VectorF dv = contactNormal * (vd + 0.002f);
-            acc += dv;
-            if (acc.len() < 0.0001f)
+            const F32 k = F32(vd + 0.002);
+#ifdef OT_RETAIL_X87_PHYSICS
+            acc.x = F32(RunReal(k) * contactNormal.x + acc.x);
+            acc.y = F32(RunReal(k) * contactNormal.y + acc.y);
+            acc.z = F32(acc.z + RunReal(k) * contactNormal.z);
+            const F32 accLen = F32(F64(sqrtl(RunReal(acc.y) * acc.y + RunReal(acc.x) * acc.x +
+                                             RunReal(acc.z) * acc.z)));
+#else
+            acc += contactNormal * k;
+            const F32 accLen = acc.len();
+#endif
+            if (accLen < 0.0001)
                acc.set(0.0f, 0.0f, 0.0f);
          }
       }
@@ -2876,17 +2894,39 @@ void Player::updateMove(const Move* move)
             runAcc.set(0.0f, 0.0f, 0.0f);
       }
       else
+#ifdef OT_RETAIL_X87_PHYSICS
+         // Each part rounded once (0x005d3ab0).
+         runAcc.set(F32(pv.x - (RunReal(mVelocity.x) + acc.x)),
+                    F32(pv.y - (RunReal(mVelocity.y) + acc.y)),
+                    F32(pv.z - (RunReal(mVelocity.z) + acc.z)));
+#else
          runAcc = pv - (mVelocity + acc);
-
-      F32 runSpeed = runAcc.len();
+#endif
 
       // Clamp acceleration, player also accelerates faster when
       // in his hard landing recover state.
+#ifdef OT_RETAIL_X87_PHYSICS
+      // The speed a float from a double root; the limit and the factor kept
+      // on the x87 (0x005d3af8).
+      const F32 runSpeed = F32(F64(sqrtl(RunReal(runAcc.y) * runAcc.y +
+                                         RunReal(runAcc.x) * runAcc.x +
+                                         RunReal(runAcc.z) * runAcc.z)));
+      RunReal maxAcc = RunReal(mDataBlock->runForce) / getMass() * TickSec;
+      if (mState == RecoverState)
+         maxAcc *= mDataBlock->recoverRunForceScale;
+      if (runSpeed > maxAcc)
+      {
+         const RunReal f = maxAcc / runSpeed;
+         runAcc.set(F32(runAcc.x * f), F32(runAcc.y * f), F32(runAcc.z * f));
+      }
+#else
+      F32 runSpeed = runAcc.len();
       F32 maxAcc = (mDataBlock->runForce / getMass()) * TickSec;
       if (mState == RecoverState)
          maxAcc *= mDataBlock->recoverRunForceScale;
       if (runSpeed > maxAcc)
          runAcc *= maxAcc / runSpeed;
+#endif
       acc += runAcc;
 
       // If we are running on the ground, then we're not jumping
