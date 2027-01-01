@@ -425,8 +425,15 @@ F32 GjkCollisionState::distance(const MatrixF& a2w, const MatrixF& b2w,
    if (_w2a == NULL || _w2b == NULL) {
       w2a = a2w;
       w2b = b2w;
+#ifdef OT_RETAIL_X87_PHYSICS
+      // HH: Added for Tribes 2 compatibility (troubleshooting build only).
+      // Retail's inverse (0x54dad0, from 0x41763d).
+      retailX87::matInverse(w2a);
+      retailX87::matInverse(w2b);
+#else
       w2a.inverse();
       w2b.inverse();
+#endif
    }
    else {
       w2a = *_w2a;

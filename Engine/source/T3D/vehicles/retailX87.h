@@ -184,6 +184,78 @@ inline D x87Pi()
    return r;
 }
 
+/// m_matF_determinant (0x54df00): an extended result the caller stores.
+inline D matDeterminant(const F32* m)
+{
+   return (D(m[2]) * m[9] - D(m[1]) * m[10]) * m[4] + (D(m[5]) * m[10] - D(m[6]) * m[9]) * m[0] +
+          (D(m[1]) * m[6] - D(m[2]) * m[5]) * m[8];
+}
+
+/// m_matF_inverse (0x54dad0), in place: Cramer's rule with each cofactor
+/// times the reciprocal of the float determinant rounded once, then the
+/// translation through the new rotation.
+inline void matInverse(MatrixF& mat)
+{
+   F32* m = mat;
+   const F32 det = F32(matDeterminant(m));
+   const F32 invDet = F32(D(1.0f) / det);
+   const F32 m0 = m[0], m1 = m[1], m2 = m[2], m4 = m[4], m5 = m[5], m6 = m[6];
+   const F32 m8 = m[8], m9 = m[9], m10 = m[10];
+   const F32 r0 = F32((D(m5) * m10 - D(m6) * m9) * invDet);
+   const F32 r1 = F32((D(m9) * m2 - D(m10) * m1) * invDet);
+   const F32 r2 = F32((D(m1) * m6 - D(m2) * m5) * invDet);
+   const F32 r4 = F32((D(m6) * m8 - D(m4) * m10) * invDet);
+   const F32 r5 = F32((D(m10) * m0 - D(m8) * m2) * invDet);
+   const F32 r6 = F32((D(m2) * m4 - D(m0) * m6) * invDet);
+   const F32 r8 = F32((D(m4) * m9 - D(m5) * m8) * invDet);
+   const F32 r9 = F32((D(m8) * m1 - D(m9) * m0) * invDet);
+   const F32 r10 = F32((D(m0) * m5 - D(m1) * m4) * invDet);
+   const F32 tx = -m[3], ty = -m[7], tz = -m[11];
+   m[0] = r0; m[1] = r1; m[2] = r2;
+   m[4] = r4; m[5] = r5; m[6] = r6;
+   m[8] = r8; m[9] = r9; m[10] = r10;
+   m[7] = F32(D(r5) * ty + D(r4) * tx + D(r6) * tz);
+   m[11] = F32(D(r9) * ty + D(r8) * tx + D(r10) * tz);
+   m[3] = F32(D(r1) * ty + D(r0) * tx + D(r2) * tz);
+}
+
+/// The support vertex as the convexes take it (0x5f0610, 0x5f0762,
+/// 0x5950c0): each dot product kept in extended precision, the first of
+/// equals kept.
+inline U32 supportIndex(const Point3F* verts, U32 count, const Point3F& v)
+{
+   D best = D(verts[0].y) * v.y + D(verts[0].x) * v.x + D(verts[0].z) * v.z;
+   U32 index = 0;
+   for (U32 i = 1; i < count; i++)
+   {
+      const D dp = D(verts[i].y) * v.y + D(verts[i].x) * v.x + D(verts[i].z) * v.z;
+      if (dp > best)
+      {
+         best = dp;
+         index = i;
+      }
+   }
+   return index;
+}
+
+/// The normal of PlaneF::set(k, j, l) (0x51f3f0): the edges from j in
+/// extended precision, all but k's z difference, which is a float; the
+/// length through a double, and a multiply by its reciprocal.
+inline Point3F planeNormal(const Point3F& k, const Point3F& j, const Point3F& l)
+{
+   const D ax = D(k.x) - j.x, ay = D(k.y) - j.y;
+   const F32 az = F32(D(k.z) - j.z);
+   const D bx = D(l.x) - j.x, by = D(l.y) - j.y, bz = D(l.z) - j.z;
+   Point3F n(F32(ay * bz - D(az) * by), F32(D(az) * bx - ax * bz), F32(ax * by - ay * bx));
+   const D sq = D(n.y) * n.y + D(n.x) * n.x + D(n.z) * n.z;
+   if (sq == 0.0)
+      return Point3F(0.0f, 0.0f, 1.0f);
+   const F32 len = F32(F64(std::sqrt(sq)));
+   const D inv = D(1.0f) / len;
+   n.set(F32(n.x * inv), F32(n.y * inv), F32(n.z * inv));
+   return n;
+}
+
 /// QuatF::set(const AngAxisF&) (0x54f150): the sine and cosine of half the
 /// angle, each a float.
 inline void quatFromAngAxis(const Point3F& axis, F32 angle, QuatF& q)

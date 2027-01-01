@@ -659,7 +659,9 @@ bool Convex::getCollisionInfo(const MatrixF& mat, const Point3F& scale, Collisio
       if (state->mLista != itr)
          state->swap();
 
-      if (state->dist <= tol) 
+      // HH: Modified for Tribes 2 compatibility.
+      // Retail (0x4193b4) takes a pair strictly closer than the tolerance.
+      if (state->dist < tol) 
       {
          fa.reset();
          fb.reset();
@@ -673,8 +675,16 @@ bool Convex::getCollisionInfo(const MatrixF& mat, const Point3F& scale, Collisio
          omat.scale(scale);
 
          MatrixF imat = omat;
+#ifdef OT_RETAIL_X87_PHYSICS
+         // HH: Added for Tribes 2 compatibility (troubleshooting build only).
+         // The support directions through retail's inverse (0x54dad0) and
+         // its matrix-vector order (0x419472, 0x419536).
+         retailX87::matInverse(imat);
+         retailX87::mulV(imat, -state->v, &v);
+#else
          imat.inverse();
          imat.mulV(-state->v,&v);
+#endif
 
          getFeatures(omat,v,&fa);
 
@@ -682,8 +692,13 @@ bool Convex::getCollisionInfo(const MatrixF& mat, const Point3F& scale, Collisio
          imat.scale(state->b->getScale());
 
          MatrixF bxform = imat;
+#ifdef OT_RETAIL_X87_PHYSICS
+         retailX87::matInverse(imat);
+         retailX87::mulV(imat, state->v, &v);
+#else
          imat.inverse();
          imat.mulV(state->v,&v);
+#endif
 
          state->b->getFeatures(bxform,v,&fb);
 

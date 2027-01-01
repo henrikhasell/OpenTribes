@@ -4560,6 +4560,11 @@ Point3F ShapeBaseConvex::support(const VectorF& v) const
       pShapeBase->mShapeInstance->getShape()->getAccelerator(pShapeBase->mDataBlock->collisionDetails[hullId]);
    AssertFatal(pAccel != NULL, "Error, no accel!");
 
+#ifdef OT_RETAIL_X87_PHYSICS
+   // HH: Added for Tribes 2 compatibility (troubleshooting build only).
+   // Retail's (0x5f0610) compares the dot products in extended precision.
+   return pAccel->vertexList[retailX87::supportIndex(pAccel->vertexList, pAccel->numVerts, v)];
+#endif
    F32 currMaxDP = mDot(pAccel->vertexList[0], v);
    U32 index = 0;
    for (U32 i = 1; i < pAccel->numVerts; i++) {
@@ -4583,9 +4588,14 @@ void ShapeBaseConvex::getFeatures(const MatrixF& mat, const VectorF& n, ConvexFe
       pShapeBase->mShapeInstance->getShape()->getAccelerator(pShapeBase->mDataBlock->collisionDetails[hullId]);
    AssertFatal(pAccel != NULL, "Error, no accel!");
 
-   F32 currMaxDP = mDot(pAccel->vertexList[0], n);
    U32 index = 0;
    U32 i;
+#ifdef OT_RETAIL_X87_PHYSICS
+   // HH: Added for Tribes 2 compatibility (troubleshooting build only).
+   // Retail's (0x5f0762) compares the dot products in extended precision.
+   index = retailX87::supportIndex(pAccel->vertexList, pAccel->numVerts, n);
+#else
+   F32 currMaxDP = mDot(pAccel->vertexList[0], n);
    for (i = 1; i < pAccel->numVerts; i++) {
       F32 dp = mDot(pAccel->vertexList[i], n);
       if (dp > currMaxDP) {
@@ -4593,6 +4603,7 @@ void ShapeBaseConvex::getFeatures(const MatrixF& mat, const VectorF& n, ConvexFe
          index = i;
       }
    }
+#endif
 
    const U8* emitString = pAccel->emitStrings[index];
    U32 currPos = 0;

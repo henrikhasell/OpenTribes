@@ -174,6 +174,23 @@ Point3F TerrainConvex::support(const VectorF& v) const
 
    S32 *ve = vp + vp[0] + 1;
    const Point3F *bp = &point[vp[1]];
+#ifdef OT_RETAIL_X87_PHYSICS
+   {
+      // HH: Added for Tribes 2 compatibility (troubleshooting build only).
+      // Retail's (0x5950c0) compares the dot products in extended precision.
+      typedef retailX87::D D;
+      D bd = D(bp->y) * v.y + D(bp->x) * v.x + D(bp->z) * v.z;
+      for (vp += 2; vp < ve; vp++) {
+         const Point3F* cp = &point[*vp];
+         const D dd = D(cp->y) * v.y + D(cp->x) * v.x + D(cp->z) * v.z;
+         if (dd > bd) {
+            bd = dd;
+            bp = cp;
+         }
+      }
+      return *bp;
+   }
+#endif
    F32 bd = mDot(*bp,v);
    for (vp += 2; vp < ve; vp++) {
       const Point3F* cp = &point[*vp];
