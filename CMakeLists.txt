@@ -26,6 +26,10 @@ option(TRIBESNEXT      "Build the TribesNext login" ON)
 # where retail stores them), so a comparison with a retail server shows logic
 # differences rather than rounding. x86 only.
 option(OT_RETAIL_X87_PHYSICS "Reproduce retail's x87 rounding in vehicle physics (troubleshooting)" OFF)
+# Retail puts both of a hover vehicle's stabilisers on its box's left edge
+# (it averages the minimum x with itself, 0x6178d5). Off puts them on stock
+# Torque's centre line.
+option(OT_RETAIL_HOVER_STABILIZERS "Put hover vehicle stabilisers on the box's left edge, as retail does" ON)
 include(CMakeDependentOption)
 cmake_dependent_option(TRIBESNEXT_QOL
     "Build the natives the TribesNext QoL patch adds (Physics/Math, Commands)" ON
@@ -81,7 +85,8 @@ target_compile_definitions(${TORQUE_APP_NAME} PRIVATE
     $<$<NOT:$<BOOL:${TORQUE_TOOLS}>>:TORQUE_PLAYER>
     $<$<BOOL:${TORQUE_COLLADA}>:TORQUE_COLLADA>
     $<$<BOOL:${TRIBESNEXT}>:TRIBESNEXT>
-    $<$<BOOL:${TRIBESNEXT_QOL}>:TRIBESNEXT_QOL>)
+    $<$<BOOL:${TRIBESNEXT_QOL}>:TRIBESNEXT_QOL>
+    $<$<BOOL:${OT_RETAIL_HOVER_STABILIZERS}>:OT_RETAIL_HOVER_STABILIZERS>)
 
 target_compile_options(${TORQUE_APP_NAME} PRIVATE
     -Wno-multichar

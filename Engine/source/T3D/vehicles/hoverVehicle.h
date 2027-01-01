@@ -215,14 +215,7 @@ class HoverVehicle : public Vehicle
    void advanceTime(F32 dt);
 
    DECLARE_CONOBJECT(HoverVehicle);
-   static void consoleInit();
 //   static void initPersistFields();
-
-   // HH: Added for Tribes 2 compatibility.
-   // $HoverVehicle::retailStabilizers. True (the default) puts both
-   // stabilisers on the box's left edge, as retail does; false puts them on
-   // the centre line, as stock Torque does.
-   static bool smRetailStabilizers;
 
 };
 
