@@ -1125,6 +1125,11 @@ bool SceneContainer::_castRay( U32 type, const Point3F& start, const Point3F& en
    // Bump the normal into worldspace if appropriate.
    if(currentT != 2)
    {
+      // HH: Modified for Tribes 2 compatibility. A player's castRay turns
+      // its normal itself, and leaves a short one unnormalized (0x005da50f).
+      if(info->object->castRayNormalInWorld())
+         return true;
+
       PlaneF fakePlane;
       fakePlane.x = info->normal.x;
       fakePlane.y = info->normal.y;
