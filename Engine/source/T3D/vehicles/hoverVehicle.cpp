@@ -468,6 +468,19 @@ void HoverVehicleData::publishT2Data()
 
 
 //--------------------------------------------------------------------------
+// HH: Added for Tribes 2 compatibility.
+bool HoverVehicle::smRetailStabilizers = true;
+
+void HoverVehicle::consoleInit()
+{
+   Con::addVariable("$HoverVehicle::retailStabilizers", TypeBool, &smRetailStabilizers,
+      "True (the default) puts a hover vehicle's two stabilisers on its box's left edge, "
+      "front and back, as retail Tribes 2 does. False puts them on the centre line, as "
+      "stock Torque does. The stabilisers are where the hover rays are cast from.\n"
+      "@ingroup GameObjects");
+}
+
+//--------------------------------------------------------------------------
 //--------------------------------------
 //
 HoverVehicle::HoverVehicle()
@@ -745,11 +758,13 @@ void HoverVehicle::updateForces(F32 /*dt*/)
    // HH: Modified for Tribes 2 compatibility.
    // Retail (0x6178d5) puts both stabilisers on the box's left edge: it
    // averages the box's minimum x with itself, not with the maximum.
+   // $HoverVehicle::retailStabilizers false restores Torque's centre line.
+   const F32 stabOtherX = smRetailStabilizers ? mObjBox.minExtents.x : mObjBox.maxExtents.x;
    StabPoint stabPoints[2];
-   stabPoints[0].osPoint = Point3F((mObjBox.minExtents.x + mObjBox.minExtents.x) * 0.5,
+   stabPoints[0].osPoint = Point3F((mObjBox.minExtents.x + stabOtherX) * 0.5,
                                    mObjBox.maxExtents.y,
                                    (mObjBox.minExtents.z + mObjBox.maxExtents.z) * 0.5);
-   stabPoints[1].osPoint = Point3F((mObjBox.minExtents.x + mObjBox.minExtents.x) * 0.5,
+   stabPoints[1].osPoint = Point3F((mObjBox.minExtents.x + stabOtherX) * 0.5,
                                    mObjBox.minExtents.y,
                                    (mObjBox.minExtents.z + mObjBox.maxExtents.z) * 0.5);
    U32 j, i;
@@ -985,12 +1000,14 @@ void HoverVehicle::updateForcesRetailX87()
                       F32(D(thrustForce.y) * db->turboFactor),
                       F32(D(thrustForce.z) * db->turboFactor));
 
-   // Stabilisers (0x6177a1): both on the box's left edge.
+   // Stabilisers (0x6177a1): both on the box's left edge, unless
+   // $HoverVehicle::retailStabilizers is false.
    const F32 baseStabLen = getBaseStabilizerLengthRetailX87();
    Point3F stabExtend(0.0f, 0.0f, -baseStabLen);
    mulV(mat, stabExtend, &stabExtend);
 
-   const F32 xs = F32((D(mObjBox.minExtents.x) + mObjBox.minExtents.x) * 0.5);
+   const F32 stabOtherX = smRetailStabilizers ? mObjBox.minExtents.x : mObjBox.maxExtents.x;
+   const F32 xs = F32((D(mObjBox.minExtents.x) + stabOtherX) * 0.5);
    const F32 zc = F32((D(mObjBox.minExtents.z) + mObjBox.maxExtents.z) * 0.5);
    StabPoint stabPoints[2];
    stabPoints[0].osPoint.set(xs, mObjBox.maxExtents.y, zc);
