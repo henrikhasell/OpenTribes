@@ -5,6 +5,9 @@
 #ifndef _STATICSHAPE_H_
 #include "T3D/staticShape.h"
 #endif
+#ifndef _T2_RETAILMATHT2_H_
+#include "T3D/gameBase/retailMathT2.h"
+#endif
 
 class TSThread;
 
@@ -40,6 +43,7 @@ struct TurretData : public StaticShapeData
    static void initPersistFields();
    bool preload(bool server, String &errorStr);
    bool unpackData(BitStream *stream, U32 classId);
+   void publishT2Data();
 
    DECLARE_CONOBJECT(TurretData);
 };
@@ -70,6 +74,7 @@ struct TurretImageData : public ShapeBaseImageData
    static void initPersistFields();
    bool onAdd();
    bool unpackData(BitStream *stream, U32 classId);
+   void publishT2Data();
 
    DECLARE_CONOBJECT(TurretImageData);
 };
@@ -130,9 +135,9 @@ class Turret : public StaticShape
    void snapToLastUpdate();
 
    F32 getRestingPitch() const;
-   F32 getHeadingStep();
-   F32 getPitchStep();
-   F32 getActivationStep();
+   retailMathT2::Real getHeadingStep();
+   retailMathT2::Real getPitchStep();
+   retailMathT2::Real getActivationStep();
 
    void updateState(bool controlled);
    void activate();
@@ -147,6 +152,14 @@ class Turret : public StaticShape
    void replaceBarrel();
 
 public:
+   enum TurretMasks {
+      AimMask      = Parent::NextFreeMask,
+      NextFreeMask = Parent::NextFreeMask << 1
+   };
+
+   void getMuzzleVector(U32 imageSlot, VectorF *vec);
+   void getT2Body(T2Layout::Body *body, bool isInitial, U32 mask,
+                  NetConnection *conn) const;
    Turret();
 
    static void initPersistFields();

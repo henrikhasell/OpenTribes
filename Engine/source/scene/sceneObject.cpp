@@ -1327,7 +1327,16 @@ DefineEngineMethod( SceneObject, setTransform, void, ( TransformF txfm ),,
    "@param txfm object transform to set" )
 {
    if ( !txfm.hasRotation() )
-      object->setPosition( txfm.getPosition() );
+   {
+      // A string that names only some position components (a bare "-1", or "")
+      // moves the object along those components alone, as retail does.
+      Point3F pos = object->getPosition();
+      const Point3F& given = txfm.getPosition();
+      if ( txfm.hasPosition( 0 ) ) pos.x = given.x;
+      if ( txfm.hasPosition( 1 ) ) pos.y = given.y;
+      if ( txfm.hasPosition( 2 ) ) pos.z = given.z;
+      object->setPosition( pos );
+   }
    else
       object->setTransform( txfm.getMatrix() );
 }

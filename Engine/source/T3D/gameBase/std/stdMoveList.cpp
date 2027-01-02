@@ -125,15 +125,6 @@ void StdMoveList::serverReadMovePacket(BitStream *bstream)
       {
          prevMoveHolder.unpack(bstream,prevMove);
          prevMove = &prevMoveHolder;
-         S32 idx = mMoveVec.size()-skip+i;
-         if (idx>=0)
-         {
-#ifdef TORQUE_DEBUG_NET_MOVES
-            if (mMoveVec[idx].checksum != prevMoveHolder.checksum)
-               Con::printf("updated checksum on move %i from %i to %i",mMoveVec[idx].id,mMoveVec[idx].checksum,prevMoveHolder.checksum);
-#endif
-            mMoveVec[idx].checksum = prevMoveHolder.checksum;
-         }
       }
       start += skip;
       count = count - skip;

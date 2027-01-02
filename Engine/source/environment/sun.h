@@ -56,6 +56,20 @@ protected:
    VectorF mDirection;
    bool mHasDirection;
 
+   // HH: Added for Tribes 2 compatibility.
+   // The lens flare a Tribes 2 sun states and sends: its scale, intensity,
+   // front and back sizes, colour and five textures.
+   enum { T2FlareTextures = 5 };
+   F32 mT2FlareScale;
+   F32 mT2FlareIntensity;
+   F32 mT2FrontFlareSize;
+   F32 mT2BackFlareSize;
+   ColorF mT2FlareColor;
+   StringTableEntry mT2FlareTexture[T2FlareTextures];
+   /// Retail's flag at 0x28c: set when the sun is made, cleared by the first
+   /// body that carries the textures.
+   mutable bool mT2TexturesPending;
+
    ColorF mLightColor;
 
    ColorF mLightAmbient;
@@ -121,6 +135,8 @@ public:
 
    // NetObject
    bool unpackUpdate(BitStream *stream, bool isInitial);
+   void getT2Body(T2Layout::Body *body, bool isInitial, U32 mask,
+                  NetConnection *conn) const;
 
    // ISceneLight
    virtual void submitLights( LightManager *lm, bool staticLighting );

@@ -29,9 +29,6 @@
 #ifndef _PROCESSLIST_H_
 #include "T3D/gameBase/processList.h"
 #endif
-#ifndef _TICKCACHE_H_
-#include "T3D/gameBase/tickCache.h"
-#endif
 #ifndef _DYNAMIC_CONSOLETYPES_H_
 #include "console/dynamicTypes.h"
 #endif
@@ -95,6 +92,8 @@ public:
    DECLARE_CONOBJECT(GameBaseData);
    GameBaseData();
    static void initPersistFields();
+   static bool setClassNameField( void *object, const char *index, const char *data );
+   static const char *getClassNameField( void *object, const char *data );
    bool preload(bool server, String &errorStr);
 
    /// @name Callbacks
@@ -189,8 +188,6 @@ class GameBase : public SceneObject
 
    /// @}
 
-   TickCache mTickCache;
-   
    // Control interface
    GameConnection* mControllingClient;
 
@@ -224,19 +221,19 @@ public:
    enum GameBaseMasks {      
       DataBlockMask     = Parent::NextFreeMask << 0,
       ExtendedInfoMask  = Parent::NextFreeMask << 1,
-      NextFreeMask      = Parent::NextFreeMask << 2
+      // HH: Added for Tribes 2 compatibility. The target changed: retail's
+      // setTarget (0x5e2fa0) raises its 0x4 bit, and GameBase::packUpdate
+      // (0x5e32d0) sends the target's block only under it.
+      TargetMask        = Parent::NextFreeMask << 2,
+      NextFreeMask      = Parent::NextFreeMask << 3
    };
 
    // net flags added by game base
    enum
    {
       NetOrdered        = BIT(Parent::MaxNetFlagBit+1), /// Process in same order on client and server.
-      NetNearbyAdded    = BIT(Parent::MaxNetFlagBit+2), /// Is set during client catchup when neighbors have been checked.
-      GhostUpdated      = BIT(Parent::MaxNetFlagBit+3), /// Is set whenever ghost updated (and reset) on the client, for hifi objects.
-      TickLast          = BIT(Parent::MaxNetFlagBit+4), /// Tick this object after all others.
-      NewGhost          = BIT(Parent::MaxNetFlagBit+5), /// This ghost was just added during the last update.
-      HiFiPassive       = BIT(Parent::MaxNetFlagBit+6), /// Do not interact with other hifi passive objects.
-      MaxNetFlagBit     = Parent::MaxNetFlagBit+6
+      TickLast          = BIT(Parent::MaxNetFlagBit+2), /// Tick this object after all others.
+      MaxNetFlagBit     = Parent::MaxNetFlagBit+2
    };
 
    /// @name Inherited Functionality.
@@ -298,36 +295,8 @@ public:
    // ProcessObject override
    void processTick( const Move *move ); 
 
-   /// @name GameBase NetFlags & Hifi-Net Interface   
+   /// @name GameBase NetFlags
    /// @{
-   
-   /// Set or clear the GhostUpdated bit in our NetFlags.
-   /// @see GhostUpdated
-   void setGhostUpdated( bool b ) { if (b) mNetFlags.set(GhostUpdated); else mNetFlags.clear(GhostUpdated); }
-
-   /// Returns true if the GhostUpdated bit in our NetFlags is set.
-   /// @see GhostUpdated
-   bool isGhostUpdated() const { return mNetFlags.test(GhostUpdated); }
-
-   /// Set or clear the NewGhost bit in our NetFlags.
-   /// @see NewGhost
-   void setNewGhost( bool n ) { if (n) mNetFlags.set(NewGhost); else mNetFlags.clear(NewGhost); }
-
-   /// Returns true if the NewGhost bit in out NetFlags is set.
-   /// @see NewGhost
-   bool isNewGhost() const { return mNetFlags.test(NewGhost); }
-
-   /// Set or clear the NetNearbyAdded bit in our NetFlags.
-   /// @see NetNearbyAdded
-   void setNetNearbyAdded( bool b ) { if (b) mNetFlags.set(NetNearbyAdded); else mNetFlags.clear(NetNearbyAdded); }
-
-   /// Returns true if the NetNearby bit in our NetFlags is set.
-   /// @see NetNearbyAdded
-   bool isNetNearbyAdded() const { return mNetFlags.test(NetNearbyAdded); }
-
-   /// Returns true if the HiFiPassive bit in our NetFlags is set.
-   /// @see HiFiPassive
-   bool isHifiPassive() const { return mNetFlags.test(HiFiPassive); }
 
    /// Returns true if the TickLast bit in our NetFlags is set.
    /// @see TickLast
@@ -336,12 +305,6 @@ public:
    /// Returns true if the NetOrdered bit in our NetFlags is set.
    /// @see NetOrdered
    bool isNetOrdered() const { return mNetFlags.test(NetOrdered); }
-   
-   /// Called during client catchup under the hifi-net model.
-   virtual void computeNetSmooth( F32 backDelta ) {}
-
-   /// Returns TickCache used under the hifi-net model.
-   TickCache& getTickCache() { return mTickCache; }
    /// @}
 
    /// @name Network
@@ -429,6 +392,9 @@ public:
 
    // HH: Added for Tribes 2 compatibility.
    void onT2BodyHeadRead(const T2Layout::Body &body) override;
+   void getT2Body(T2Layout::Body *body, bool isInitial, U32 mask,
+                  NetConnection *conn) const;
+
    void getT2Subject(T2Layout::Subject *subject,
                      NetConnection *conn) const override;
 

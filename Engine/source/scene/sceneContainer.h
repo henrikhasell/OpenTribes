@@ -308,6 +308,9 @@ class SceneContainer
       /// Base cast ray code
       bool _castRay( U32 type, const Point3F &start, const Point3F &end, U32 mask, RayInfo* info, CastRayCallback callback );
 
+      // HH: Added for Tribes 2 compatibility.
+      static void rayToObject( const SceneObject *obj, const Point3F &p, Point3F *out );
+
       void _findSpecialObjects( const Vector< SceneObject* >& vector, U32 mask, FindCallback, void *key = NULL );
       void _findSpecialObjects( const Vector< SceneObject* >& vector, const Box3F &box, U32 mask, FindCallback callback, void *key = NULL );   
 

@@ -25,8 +25,10 @@
 #include "sfx/sfxSystem.h"
 #include "sfx/sfxSource.h"
 #include "sfx/sfxTrack.h"
+#include "sfx/sfxTypes.h"
 #include "T3D/debris.h"
 #include "T3D/decal/decalData.h"
+#include "T3D/debris.h"
 #include "T3D/gameBase/dataBlocksT2.h"
 #include "T3D/gameBase/decalsT2.h"
 #include "T3D/gameBase/processList.h"
@@ -39,8 +41,11 @@
 #include "T3D/gameBase/gravityT2.h"
 #include "T3D/shapeBase.h"
 #include "environment/waterBlock.h"
+#include "T3D/gameBase/forceFieldBareT2.h"
 #include "sim/netConnection.h"
 #include "ts/tsShapeInstance.h"
+#include "T3D/gameBase/retailMathT2.h"
+#include "terrain/terrData.h"
 
 class ProjectileDataT2 : public DataBlockT2
 {
@@ -64,10 +69,53 @@ public:
    U32    baseEmitterId;   ///< the ParticleEmitterData it trails in flight
    U32    bubbleEmitterId; ///< and the one it trails under water instead
    U32    soundId;         ///< the AudioProfile it flies to
+   U32    splashId;        ///< the SplashData it goes into water as
+
+      /// HH: What a server's scripts name for those four. A client is handed
+      /// the ids above instead and resolves them in preload, so a datablock
+      /// holds one or the other and sends whichever it has.
+   ExplosionData       *explosion;
+   ExplosionData       *underwaterExplosion;
+   ParticleEmitterData *baseEmitter;
+   ParticleEmitterData *bubbleEmitter;
+   ParticleEmitterData *delayEmitter;
+   SFXTrack            *sound;
+   SFXTrack            *fireSound;
+   SFXTrack            *wetFireSound;
+   SplashData          *splash;
+   F32                  velInheritFactor; ///< how much of the firer's speed
+   S32                  emitterDelay;     ///< ms before its trail lights
+
+      /// The rest of the run every projectile datablock opens with.
+   F32  bubbleEmitTime;       ///< seconds it trails bubbles under water
+   F32  depthTolerance;       ///< how deep water has to be to drown it
+   bool explodeOnWaterImpact; ///< it goes off where it goes in
+
+      /// What a bolt or a bullet carries where a grenade carries its flight.
+   F32  dryVelocity;          ///< metres a second in air
+   F32  wetVelocity;          ///< and under water
+   S32  fizzleTimeMS;         ///< when it goes out rather than off
+   S32  fizzleUnderwaterMS;
+   S32  activateDelayMS;      ///< before it can hit anything
+   bool explodeOnDeath;
+   bool doDynamicClientHits;
+   F32  reflectOnWaterImpactAngle; ///< degrees it skips off water at
+   F32  deflectionOnWaterImpact;   ///< and how far it is turned
+
+      /// A vehicle's bomb turns as it falls, and a flare burns at a size.
+   Point3F minRotSpeed;
+   Point3F maxRotSpeed;
+   bool    useLensFlare;
+
+      /// What a bullet's streak is drawn with.
+   F32    tracerMinPixels;
+   F32    tracerAlpha;
+   ColorF tracerColor;
+   bool   renderCross;
    F32    blurLifetime;    ///< seconds a length of the trail lasts
    F32    blurWidth;
    ColorF blurColor;
-   String texture[2];      ///< the bolt's and the cross's
+   String boltTexture[4];  ///< the bolt's and the cross's, and a lance's four
    U32    numFlares;       ///< the petals a plasma bolt is seen as
    F32    flareSize[3];    ///< how far out they start and end
    ColorF flareColor;
@@ -83,19 +131,132 @@ public:
       /// are the only DecalData its body names.
    Vector<U32> decalIds;
    DecalData  *decal;
+      /// What a server's scripts name instead, six slots of them.
+   DecalData  *decalData[6];
 
    ProjectileDataT2();
+
+      // HH: Added for Tribes 2 compatibility. What a server raises where one
+      // goes off: `ProjectileData::onExplode(%data, %proj, %pos, %mod)` is
+      // where a mission's damage comes from -- it calls RadiusExplosion with
+      // the datablock's radius, its indirect damage and its kick.
+   DECLARE_CALLBACK(void, onExplode, (GameBase *proj, const char *pos, const char *mod));
+
+      // HH: Added for Tribes 2 compatibility. `ProjectileData::onCollision` is
+      // where a direct hit's damage comes from: the target takes the
+      // datablock's direct damage, and the explosion follows it.
+   DECLARE_CALLBACK(void, onCollision, (GameBase *proj, GameBase *target,
+                                        F32 mod, const char *pos,
+                                        const char *normal));
+
+      // HH: Added for Tribes 2 compatibility. Retail writes a point these
+      // callbacks get as "%f %f %f" and onExplode's share as "%f"
+      // (0x0062dd2e, 0x006327e4), where a Point3F argument says "%g".
+   void explodeCallback(GameBase *proj, const Point3F &pos, F32 mod);
+   void collisionCallback(GameBase *proj, GameBase *target, F32 mod,
+                          const Point3F &pos, const Point3F &normal);
 
       /// A bullet is seen as the streak it leaves, which is what retail draws
       /// of one, so the shape its datablock also names is never wanted.
    bool namesGameBaseShape() const { return streakLength <= 0.0f; }
+
+      /// The strings its own middle carries, read back. A bolt and a bullet
+      /// are drawn with theirs.
+   virtual void readT2Strings()
+   {
+      for(U32 i = 0; i < 2; i++)
+      {
+         const char *at = T2Layout::lastDataBlockString(
+                             T2Layout::T2DbProjectileString + i);
+         if(at)
+            boltTexture[i] = at;
+      }
+   }
+
+      /// The strings its own middle carries. A bolt and a bullet put what
+      /// they are drawn with there; a seeker puts a node name and a shape.
+   virtual void publishT2Strings()
+   {
+      T2Layout::publishDataBlockString(T2Layout::T2DbProjectileString + 0,
+                                       boltTexture[0].c_str());
+      T2Layout::publishDataBlockString(T2Layout::T2DbProjectileString + 1,
+                                       boltTexture[1].c_str());
+   }
+
+      /// What its lifetime goes over as. A grenade's is the milliseconds it
+      /// was given; a bolt's and a bullet's are whole ticks, rounded up,
+      /// between one tick and 510 of them, which retail's onAdd says in as
+      /// many words.
+   virtual U32 lifetimeWord() const { return U32(lifetimeMS); }
+
+      /// A bolt and a bullet fly at one speed in air and another under water;
+      /// every other class flies at the one velocity.
+   virtual F32 launchSpeed(bool inWater) const { return velocity; }
+
+      /// HH: Added for Tribes 2 compatibility. The way to fire from sourcePos,
+      /// moving at sourceVel, to meet a target at targetPos moving at
+      /// targetVel, and when it would (ProjectileData::calculateAim, the
+      /// datablock's vtable slot 0x50). A turret aims with it and fires only
+      /// when it finds a way. Retail's own is a warning and no way
+      /// (0x00630ff0); each kind of projectile has its own.
+   virtual bool calculateAim(const Point3F &targetPos, const Point3F &targetVel,
+                             const Point3F &sourcePos, const Point3F &sourceVel,
+                             Point3F *outMin, F32 *outMinTime,
+                             Point3F *outMax, F32 *outMaxTime)
+   {
+      Con::warnf("Projectile::calculateAim: this function is (essentially) "
+                 "pure virtual.  Should never be called");
+      return false;
+   }
    bool unpackData(BitStream *stream, U32 classId);
+
+      // HH: Added for Tribes 2 compatibility.
+   void publishT2Data() override;
+   static void initPersistFields();
    bool preload(bool server, String &errorStr);
 
    DECLARE_CONOBJECT(ProjectileDataT2);
 };
 
-IMPLEMENT_CONOBJECT(ProjectileDataT2);
+// The console name is Tribes 2's own: every projectile datablock in the game
+// descends from it, and the scripts' ProjectileData methods are found through
+// it.
+IMPLEMENT_CO_DATABLOCK_V1_NAMED(ProjectileDataT2, "ProjectileData");
+
+IMPLEMENT_CALLBACK( ProjectileDataT2, onExplode, void,
+   ( GameBase *proj, const char *pos, const char *mod ), ( proj, pos, mod ),
+   "@brief Called on the server where a projectile goes off.\n\n"
+   "@param proj The projectile\n"
+   "@param pos Where it went off\n"
+   "@param mod How much of its damage it carries\n" );
+
+IMPLEMENT_CALLBACK( ProjectileDataT2, onCollision, void,
+   ( GameBase *proj, GameBase *target, F32 mod, const char *pos, const char *normal ),
+   ( proj, target, mod, pos, normal ),
+   "@brief Called on the server where a projectile hits something it can "
+   "damage, before it goes off.\n\n"
+   "@param proj The projectile\n"
+   "@param target What it hit\n"
+   "@param mod How much of its direct damage it carries\n"
+   "@param pos Where it hit\n"
+   "@param normal The surface it hit\n" );
+
+void ProjectileDataT2::explodeCallback(GameBase *proj, const Point3F &pos, F32 mod)
+{
+   char where[96], share[32];
+   dSprintf(where, sizeof(where), "%f %f %f", pos.x, pos.y, pos.z);
+   dSprintf(share, sizeof(share), "%f", mod);
+   onExplode_callback(proj, where, share);
+}
+
+void ProjectileDataT2::collisionCallback(GameBase *proj, GameBase *target, F32 mod,
+                                         const Point3F &pos, const Point3F &normal)
+{
+   char where[96], facing[96];
+   dSprintf(where, sizeof(where), "%f %f %f", pos.x, pos.y, pos.z);
+   dSprintf(facing, sizeof(facing), "%f %f %f", normal.x, normal.y, normal.z);
+   onCollision_callback(proj, target, mod, where, facing);
+}
 
 ConsoleDocClass( ProjectileDataT2,
    "@brief What a Tribes 2 projectile's datablock says about its flight.\n\n"
@@ -103,7 +264,7 @@ ConsoleDocClass( ProjectileDataT2,
 
 ProjectileDataT2::ProjectileDataT2()
    : velocity(0.0f),
-     lifetimeMS(0),
+     lifetimeMS(20000),
      streakLength(0.0f),
      streakWidth(0.0f),
      crossSize(0.0f),
@@ -111,7 +272,7 @@ ProjectileDataT2::ProjectileDataT2()
      scale(1.0f, 1.0f, 1.0f),
      elasticity(0.0f),
      friction(0.0f),
-     gravityMod(0.0f),
+     gravityMod(1.0f),
      drag(0.0f),
      density(1.0f),
      armingDelayMS(0),
@@ -119,6 +280,37 @@ ProjectileDataT2::ProjectileDataT2()
      baseEmitterId(0),
      bubbleEmitterId(0),
      soundId(0),
+     splashId(0),
+     explosion(NULL),
+     underwaterExplosion(NULL),
+     delayEmitter(NULL),
+     fireSound(NULL),
+     wetFireSound(NULL),
+     splash(NULL),
+     velInheritFactor(0.0f),
+     emitterDelay(-1),
+     bubbleEmitTime(0.5f),
+     depthTolerance(5.0f),
+     explodeOnWaterImpact(false),
+     dryVelocity(0.1f),
+     wetVelocity(0.1f),
+     fizzleTimeMS(0),
+     fizzleUnderwaterMS(-1),
+     activateDelayMS(-1),
+     explodeOnDeath(false),
+     doDynamicClientHits(false),
+     reflectOnWaterImpactAngle(0.0f),
+     deflectionOnWaterImpact(0.0f),
+     minRotSpeed(0.0f, 0.0f, 0.0f),
+     maxRotSpeed(0.0f, 0.0f, 0.0f),
+     useLensFlare(false),
+     tracerMinPixels(0.0f),
+     tracerAlpha(0.0f),
+     tracerColor(1.0f, 1.0f, 1.0f, 1.0f),
+     renderCross(false),
+     baseEmitter(NULL),
+     bubbleEmitter(NULL),
+     sound(NULL),
      blurLifetime(0.0f),
      blurWidth(0.0f),
      blurColor(1.0f, 1.0f, 1.0f, 1.0f),
@@ -132,7 +324,11 @@ ProjectileDataT2::ProjectileDataT2()
      waterLightColor(1.0f, 1.0f, 1.0f, 1.0f),
      decal(NULL)
 {
-   flareSize[0] = flareSize[1] = flareSize[2] = 0.0f;
+   flareSize[0] = 0.2f;
+   flareSize[1] = 0.25f;
+   flareSize[2] = 3.0f;
+   for(U32 i = 0; i < 6; i++)
+      decalData[i] = NULL;
 }
 
 /// The decals are the only DecalData among the datablocks a projectile's
@@ -153,6 +349,354 @@ bool ProjectileDataT2::preload(bool server, String &errorStr)
 
    return true;
 }
+
+// HH: Added for Tribes 2 compatibility.
+// The fields the game's own scripts set on a projectile datablock, under the
+// names they use -- every one of them a name the retail exe carries too, so
+// these are fields retail's engine reads rather than values its scripts keep
+// to themselves. Without them a server held none of this: the values landed
+// in dynamic fields and the members they belong to stayed at nought, so a
+// body went out empty however well it was written.
+//
+// `dryVelocity` and `wetVelocity` are not here: a linear projectile carries
+// two speeds where this holds one, and which node the second travels on is
+// not settled yet.
+void ProjectileDataT2::initPersistFields()
+{
+   Parent::initPersistFields();
+
+   addField("projectileShapeName", TypeShapeFilename, Offset(shapeName, ProjectileDataT2),
+      "The shape it flies as, where it is seen as one.");
+   addField("muzzleVelocity",   TYPEID< F32 >(),     Offset(velocity, ProjectileDataT2),
+      "Metres a second along the way it was fired.");
+   addField("lifetimeMS",       TYPEID< S32 >(),     Offset(lifetimeMS, ProjectileDataT2),
+      "How long it lives for.");
+   addField("tracerLength",     TYPEID< F32 >(),     Offset(streakLength, ProjectileDataT2),
+      "The streak a bullet is seen as, where it is seen as one.");
+   addField("tracerWidth",      TYPEID< F32 >(),     Offset(streakWidth, ProjectileDataT2),
+      "How wide that streak is.");
+   addField("crossSize",        TYPEID< F32 >(),     Offset(crossSize, ProjectileDataT2),
+      "The quad a bolt is seen as end on.");
+   addField("crossViewAng",     TYPEID< F32 >(),     Offset(crossViewAng, ProjectileDataT2),
+      "How square to the view that has to be.");
+   addField("scale",            TYPEID< Point3F >(), Offset(scale, ProjectileDataT2),
+      "A bolt's width, and its length in widths.");
+   addField("grenadeElasticity",TYPEID< F32 >(),     Offset(elasticity, ProjectileDataT2),
+      "What a bounce keeps of its speed.");
+   addField("grenadeFriction",  TYPEID< F32 >(),     Offset(friction, ProjectileDataT2),
+      "What a bounce takes off along the surface.");
+   addField("gravityMod",       TYPEID< F32 >(),     Offset(gravityMod, ProjectileDataT2),
+      "A share of gravity, and nought for a bolt.");
+   addField("drag",             TYPEID< F32 >(),     Offset(drag, ProjectileDataT2),
+      "Drag through the air.");
+   addField("density",          TYPEID< F32 >(),     Offset(density, ProjectileDataT2),
+      "Density, which is what it floats or sinks by.");
+   addField("armingDelayMS",    TYPEID< S32 >(),     Offset(armingDelayMS, ProjectileDataT2),
+      "It bounces until this and goes off after it.");
+   addField("blurLifetime",     TYPEID< F32 >(),     Offset(blurLifetime, ProjectileDataT2),
+      "Seconds a length of the trail lasts.");
+   addField("blurWidth",        TYPEID< F32 >(),     Offset(blurWidth, ProjectileDataT2),
+      "How wide the trail is.");
+   addField("blurColor",        TYPEID< ColorF >(),  Offset(blurColor, ProjectileDataT2),
+      "What colour the trail is.");
+   addField("numFlares",        TYPEID< S32 >(),     Offset(numFlares, ProjectileDataT2),
+      "The petals a plasma bolt is seen as.");
+   addField("flareColor",       TYPEID< ColorF >(),  Offset(flareColor, ProjectileDataT2),
+      "What colour those petals are.");
+   addField("flareSize",        TYPEID< F32 >(),     Offset(flareSize, ProjectileDataT2), 3,
+      "How far out they start and end.");
+   addField("faceViewer",       TYPEID< bool >(),    Offset(faceViewer, ProjectileDataT2),
+      "Its shape is turned to the camera.");
+   addField("hasLight",         TYPEID< bool >(),    Offset(hasLight, ProjectileDataT2),
+      "It lights what it flies past.");
+   addField("lightRadius",      TYPEID< F32 >(),     Offset(lightRadius, ProjectileDataT2),
+      "How far that light reaches.");
+   addField("lightColor",       TYPEID< ColorF >(),  Offset(lightColor, ProjectileDataT2),
+      "What colour it is.");
+   addField("hasLightUnderwaterColor", TYPEID< bool >(),
+      Offset(hasWaterLight, ProjectileDataT2),
+      "Whether its light is another colour under water.");
+   addField("hasWaterLight",    TYPEID< bool >(),    Offset(hasWaterLight, ProjectileDataT2),
+      "It lights differently under water.");
+
+   addField("explosion",    TYPEID< ExplosionData >(),       Offset(explosion, ProjectileDataT2),
+      "The explosion it ends as.");
+   addField("bubbleEmitTime", TYPEID< F32 >(), Offset(bubbleEmitTime, ProjectileDataT2),
+      "Seconds it trails bubbles under water.");
+   addField("depthTolerance", TYPEID< F32 >(), Offset(depthTolerance, ProjectileDataT2),
+      "How deep water has to be to drown it.");
+   addField("explodeOnWaterImpact", TYPEID< bool >(),
+      Offset(explodeOnWaterImpact, ProjectileDataT2),
+      "It goes off where it goes in.");
+   addField("dryVelocity", TYPEID< F32 >(), Offset(dryVelocity, ProjectileDataT2),
+      "Metres a second in air, for one that flies at a fixed speed.");
+   addField("wetVelocity", TYPEID< F32 >(), Offset(wetVelocity, ProjectileDataT2),
+      "And under water.");
+   addField("fizzleTimeMS", TYPEID< S32 >(), Offset(fizzleTimeMS, ProjectileDataT2),
+      "When it goes out rather than off.");
+   addField("fizzleUnderwaterMS", TYPEID< S32 >(),
+      Offset(fizzleUnderwaterMS, ProjectileDataT2),
+      "And how long it lasts under water.");
+   addField("activateDelayMS", TYPEID< S32 >(), Offset(activateDelayMS, ProjectileDataT2),
+      "Before it can hit anything.");
+   addField("explodeOnDeath", TYPEID< bool >(), Offset(explodeOnDeath, ProjectileDataT2),
+      "Whether running out of life sets it off.");
+   addField("doDynamicClientHits", TYPEID< bool >(),
+      Offset(doDynamicClientHits, ProjectileDataT2),
+      "Whether a client tests it against moving things.");
+   addField("reflectOnWaterImpactAngle", TYPEID< F32 >(),
+      Offset(reflectOnWaterImpactAngle, ProjectileDataT2),
+      "Degrees it skips off water at.");
+   addField("deflectionOnWaterImpact", TYPEID< F32 >(),
+      Offset(deflectionOnWaterImpact, ProjectileDataT2),
+      "And how far going in turns it.");
+   addField("tracerMinPixels", TYPEID< F32 >(), Offset(tracerMinPixels, ProjectileDataT2),
+      "The least a streak is drawn as.");
+   addField("tracerAlpha", TYPEID< F32 >(), Offset(tracerAlpha, ProjectileDataT2),
+      "How solid that streak is.");
+   addField("tracerColor", TYPEID< ColorF >(), Offset(tracerColor, ProjectileDataT2),
+      "And its colour.");
+   addField("minRotSpeed", TYPEID< Point3F >(), Offset(minRotSpeed, ProjectileDataT2),
+      "How slowly a falling bomb turns.");
+   addField("maxRotSpeed", TYPEID< Point3F >(), Offset(maxRotSpeed, ProjectileDataT2),
+      "And how fast.");
+   addField("useLensFlare", TYPEID< bool >(), Offset(useLensFlare, ProjectileDataT2),
+      "Whether a flare is drawn as one.");
+   addField("tracerTex", TypeRealString, Offset(boltTexture, ProjectileDataT2), 2,
+      "What its streak is drawn with, and what its cross is.");
+   addField("texture",   TypeRealString, Offset(boltTexture, ProjectileDataT2), 4,
+      "What a bolt is drawn with along its flight and end on, and the four a "
+      "lance's zap is drawn with.");
+   // A flare bolt names the same two slots its own way, and the one it is
+   // modulated by comes first on the wire.
+   addField("flareModTexture", TypeRealString, Offset(boltTexture, ProjectileDataT2),
+      "What a flare bolt's petals are modulated by.");
+   addField("flareBaseTexture", TypeRealString,
+      Offset(boltTexture, ProjectileDataT2) + sizeof(String),
+      "And what they are drawn from.");
+   addField("size", TYPEID< F32 >(), Offset(flareSize, ProjectileDataT2), 3,
+      "How far a flare bolt's petals start and end out, and how big a flare "
+      "grenade burns -- a flare bolt keeps three and a grenade the first.");
+   addField("renderCross", TYPEID< bool >(), Offset(renderCross, ProjectileDataT2),
+      "Whether it is drawn end on as a cross.");
+   addField("delayEmitter", TYPEID< ParticleEmitterData >(),
+      Offset(delayEmitter, ProjectileDataT2),
+      "What it trails once its delay is up.");
+   addField("fireSound", TYPEID< SFXTrack >(), Offset(fireSound, ProjectileDataT2),
+      "What is heard where it was fired.");
+   addField("wetFireSound", TYPEID< SFXTrack >(), Offset(wetFireSound, ProjectileDataT2),
+      "And what is heard under water instead.");
+   addField("decalData", TYPEID< DecalData >(), Offset(decalData, ProjectileDataT2), 6,
+      "The marks it leaves where it goes off.");
+   addField("underwaterExplosion", TYPEID< ExplosionData >(),
+      Offset(underwaterExplosion, ProjectileDataT2),
+      "The one it ends as under water instead.");
+   addField("splash",       TYPEID< SplashData >(),          Offset(splash, ProjectileDataT2),
+      "The splash it makes going in.");
+   addField("velInheritFactor", TYPEID< F32 >(), Offset(velInheritFactor, ProjectileDataT2),
+      "How much of the firer's speed it keeps.");
+   addField("emitterDelay", TYPEID< S32 >(), Offset(emitterDelay, ProjectileDataT2),
+      "Ticks before its trail lights, and -1 for none.");
+   addField("baseEmitter",  TYPEID< ParticleEmitterData >(), Offset(baseEmitter, ProjectileDataT2),
+      "The emitter it trails in flight.");
+   addField("bubbleEmitter",TYPEID< ParticleEmitterData >(), Offset(bubbleEmitter, ProjectileDataT2),
+      "The one it trails under water instead.");
+   addField("sound",        TypeSFXTrackName,                Offset(sound, ProjectileDataT2),
+      "The sound it flies to.");
+   addField("underWaterLightColor", TYPEID< ColorF >(),
+      Offset(waterLightColor, ProjectileDataT2),
+      "And what colour that is.");
+   addField("waterLightColor",  TYPEID< ColorF >(),  Offset(waterLightColor, ProjectileDataT2),
+      "What colour it is there.");
+}
+
+
+// HH: Added for Tribes 2 compatibility. unpackData's fields the other way
+// round, which every projectile datablock in the game shares. Its shape and
+// its two textures are strings the layout does not name yet, and so are the
+// decals it leaves, and those still go out as defaults.
+void ProjectileDataT2::publishT2Data()
+{
+   Parent::publishT2Data();
+
+   // The run every projectile datablock opens with.
+   T2Layout::publishDataBlockString(T2Layout::T2DbProjectileShapeName,
+                                    shapeName ? shapeName : "");
+   T2Layout::publishDataBlockWord(T2Layout::T2DbProjectileEmitterDelay,
+                                  U32(emitterDelay));
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbProjectileBubbleEmitTime,
+                                   bubbleEmitTime);
+   T2Layout::publishDataBlockWord(T2Layout::T2DbProjectileExplodeOnWaterImpact,
+                                  explodeOnWaterImpact ? 1 : 0);
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbProjectileDepthTolerance,
+                                   depthTolerance);
+
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbProjectileVelocity, velocity);
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbTracerLength, streakLength);
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbTracerWidth, streakWidth);
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbCrossSize, crossSize);
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbCrossViewAng, crossViewAng);
+
+   // A grenade's arming delay is whole ticks and never under 250ms, which
+   // retail's onAdd says in as many words: 650 goes out as 672.
+   T2Layout::publishDataBlockWord(T2Layout::T2DbArmingDelay,
+                                  T2Layout::t2TickMs(armingDelayMS, 250));
+
+   // A bolt's and a bullet's own flight. Each of its three times is whole
+   // ticks too, between one tick and 510 of them.
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbProjectileDryVelocity,
+                                   dryVelocity);
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbProjectileWetVelocity,
+                                   wetVelocity);
+   // A grenade's lifetime goes over as it stands; a bolt's is whole ticks,
+   // between one and 510 of them.
+   T2Layout::publishDataBlockWord(T2Layout::T2DbProjectileLifetime,
+                                  lifetimeWord());
+
+   T2Layout::publishDataBlockWord(T2Layout::T2DbProjectileFizzleTime,
+      T2Layout::t2TickMs(fizzleTimeMS <= 0 || fizzleTimeMS > lifetimeMS
+                            ? lifetimeMS : fizzleTimeMS, 32, 510));
+   // A time it cannot live to see is no time at all: retail sends -1 for a
+   // fizzleUnderwaterMS past the lifetime, as it does for one no script set.
+   // ChaingunBullet's 3000 goes out as 3008 against a lifetime of 3000, and
+   // ScoutChaingunBullet's same 3000 as -1 against a lifetime of 1000.
+   const U32 underwater = T2Layout::t2TickMs(fizzleUnderwaterMS, 32, 510);
+   T2Layout::publishDataBlockWord(T2Layout::T2DbProjectileFizzleUnderwater,
+      fizzleUnderwaterMS > 0 && underwater <= lifetimeWord()
+         ? underwater : U32(-1));
+   T2Layout::publishDataBlockWord(T2Layout::T2DbProjectileActivateDelay,
+                                  U32(activateDelayMS));
+   T2Layout::publishDataBlockFlag(T2Layout::T2DbProjectileExplodeOnDeath,
+                                  explodeOnDeath);
+   T2Layout::publishDataBlockFlag(T2Layout::T2DbProjectileDoDynamicClientHits,
+                                  doDynamicClientHits);
+   T2Layout::publishDataBlockWord(T2Layout::T2DbProjectileReflectOnWaterImpactAngle,
+      U32(mClampF(reflectOnWaterImpactAngle, 0.0f, 90.0f)));
+   T2Layout::publishDataBlockWord(T2Layout::T2DbProjectileDeflectionOnWaterImpact,
+      U32(mClampF(deflectionOnWaterImpact, 0.0f, 90.0f)));
+
+   // A bullet's streak, and the cross it is drawn as end on.
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbTracerMinPixels, tracerMinPixels);
+   T2Layout::publishDataBlockWord(T2Layout::T2DbTracerAlpha, U32(tracerAlpha));
+   T2Layout::publishDataBlockWord(T2Layout::T2DbTracerColor,
+                                  T2Layout::t2ColorWord(tracerColor));
+   T2Layout::publishDataBlockWord(T2Layout::T2DbRenderCross, renderCross ? 1 : 0);
+
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbProjectileMinRotSpeedX,
+                                   minRotSpeed.x);
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbProjectileMinRotSpeedY,
+                                   minRotSpeed.y);
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbProjectileMinRotSpeedZ,
+                                   minRotSpeed.z);
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbProjectileMaxRotSpeedX,
+                                   maxRotSpeed.x);
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbProjectileMaxRotSpeedY,
+                                   maxRotSpeed.y);
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbProjectileMaxRotSpeedZ,
+                                   maxRotSpeed.z);
+   // A flare grenade's size is the first of the three a flare bolt keeps.
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbProjectileSize, flareSize[0]);
+   T2Layout::publishDataBlockWord(T2Layout::T2DbProjectileUseLensFlare,
+                                  useLensFlare ? 1 : 0);
+
+   publishT2Strings();
+
+   // Each is an id the body only carries where there is one, named here by a
+   // server's scripts and handed to a client as a number.
+   const SimObject *named[] =
+   {
+      explosion, underwaterExplosion, splash, sound, fireSound, wetFireSound,
+      baseEmitter, delayEmitter, bubbleEmitter,
+      decalData[0], decalData[1], decalData[2],
+      decalData[3], decalData[4], decalData[5],
+   };
+   static const U32 sIdFields[] =
+   {
+      T2Layout::T2DbExplosion,
+      T2Layout::T2DbProjectileUnderwaterExplosion,
+      T2Layout::T2DbProjectileSplash,
+      T2Layout::T2DbProjectileSound,
+      T2Layout::T2DbProjectileFireSound,
+      T2Layout::T2DbProjectileWetFireSound,
+      T2Layout::T2DbProjectileBaseEmitter,
+      T2Layout::T2DbProjectileDelayEmitter,
+      T2Layout::T2DbProjectileBubbleEmitter,
+      T2Layout::T2DbProjectileDecal + 0,
+      T2Layout::T2DbProjectileDecal + 1,
+      T2Layout::T2DbProjectileDecal + 2,
+      T2Layout::T2DbProjectileDecal + 3,
+      T2Layout::T2DbProjectileDecal + 4,
+      T2Layout::T2DbProjectileDecal + 5,
+   };
+   const U32 sIdWords[] =
+   {
+      explosionId, 0, 0, soundId, 0, 0,
+      baseEmitterId, 0, bubbleEmitterId,
+      0, 0, 0, 0, 0, 0,
+   };
+
+   for(U32 i = 0; i < sizeof(sIdFields) / sizeof(sIdFields[0]); i++)
+   {
+      const U32 id = named[i] ? named[i]->getId() - DataBlockObjectIdFirst
+                              : sIdWords[i];
+      if(id)
+         T2Layout::publishDataBlockWord(sIdFields[i], id);
+   }
+
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbBlurLifetime, blurLifetime);
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbBlurWidth, blurWidth);
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbBlurColorR, blurColor.red);
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbBlurColorG, blurColor.green);
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbBlurColorB, blurColor.blue);
+
+   // A scale of one is the default the flag before it says is not there, and
+   // a retail server sends nothing for one.
+   if(scale.x != 1.0f || scale.y != 1.0f || scale.z != 1.0f)
+   {
+      T2Layout::publishDataBlockWhole(T2Layout::T2DbScaleX, scale.x);
+      T2Layout::publishDataBlockWhole(T2Layout::T2DbScaleY, scale.y);
+      T2Layout::publishDataBlockWhole(T2Layout::T2DbScaleZ, scale.z);
+   }
+
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbElasticity, elasticity);
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbFriction, friction);
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbGravityMod, gravityMod);
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbProjectileDrag, drag);
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbProjectileDensity, density);
+
+   T2Layout::publishDataBlockWord(T2Layout::T2DbNumFlares, numFlares);
+   T2Layout::publishDataBlockWord(T2Layout::T2DbFlareColor,
+                                  T2Layout::t2ColorWord(flareColor));
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbFlareSize0, flareSize[0]);
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbFlareSize1, flareSize[1]);
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbFlareSize2, flareSize[2]);
+
+   T2Layout::publishDataBlockFlag(T2Layout::T2DbFaceViewer, faceViewer);
+
+   // The light goes over as a share of twenty, and only behind its flag.
+   if(hasLight)
+   {
+      T2Layout::publishDataBlockFloat(T2Layout::T2DbProjectileLightRadius,
+                                      lightRadius / 20.0f, 8);
+      T2Layout::publishDataBlockFloat(T2Layout::T2DbProjectileLightColorR,
+                                      lightColor.red, 7);
+      T2Layout::publishDataBlockFloat(T2Layout::T2DbProjectileLightColorG,
+                                      lightColor.green, 7);
+      T2Layout::publishDataBlockFloat(T2Layout::T2DbProjectileLightColorB,
+                                      lightColor.blue, 7);
+   }
+
+   if(hasWaterLight)
+   {
+      T2Layout::publishDataBlockFloat(T2Layout::T2DbProjectileWaterLightColorR,
+                                      waterLightColor.red, 7);
+      T2Layout::publishDataBlockFloat(T2Layout::T2DbProjectileWaterLightColorG,
+                                      waterLightColor.green, 7);
+      T2Layout::publishDataBlockFloat(T2Layout::T2DbProjectileWaterLightColorB,
+                                      waterLightColor.blue, 7);
+   }
+}
+
 
 bool ProjectileDataT2::unpackData(BitStream *stream, U32 classId)
 {
@@ -176,13 +720,15 @@ bool ProjectileDataT2::unpackData(BitStream *stream, U32 classId)
    if(T2Layout::lastDataBlockWord(T2Layout::T2DbArmingDelay, &word))
       armingDelayMS = word;
    if(T2Layout::lastDataBlockWord(T2Layout::T2DbExplosion, &word))
-      explosionId = word;
+      explosionId = word + DataBlockObjectIdFirst;
    if(T2Layout::lastDataBlockWord(T2Layout::T2DbProjectileBaseEmitter, &word))
-      baseEmitterId = word;
+      baseEmitterId = word + DataBlockObjectIdFirst;
    if(T2Layout::lastDataBlockWord(T2Layout::T2DbProjectileBubbleEmitter, &word))
-      bubbleEmitterId = word;
+      bubbleEmitterId = word + DataBlockObjectIdFirst;
    if(T2Layout::lastDataBlockWord(T2Layout::T2DbProjectileSound, &word))
-      soundId = word;
+      soundId = word + DataBlockObjectIdFirst;
+   if(T2Layout::lastDataBlockWord(T2Layout::T2DbProjectileSplash, &word))
+      splashId = word + DataBlockObjectIdFirst;
    if(T2Layout::lastDataBlockField(T2Layout::T2DbBlurLifetime, &value))
       blurLifetime = value;
    if(T2Layout::lastDataBlockField(T2Layout::T2DbBlurWidth, &value))
@@ -244,36 +790,308 @@ bool ProjectileDataT2::unpackData(BitStream *stream, U32 classId)
    if(T2Layout::lastDataBlockWord(T2Layout::T2DbProjectileWaterLightColorB, &word))
       waterLightColor.blue = T2Layout::t2Float(word, 7);
 
+   // What the run every projectile opens with carries, and what a bolt or a
+   // bullet puts in the middle.
+   if(T2Layout::lastDataBlockField(T2Layout::T2DbProjectileBubbleEmitTime, &value))
+      bubbleEmitTime = value;
+   if(T2Layout::lastDataBlockField(T2Layout::T2DbProjectileDepthTolerance, &value))
+      depthTolerance = value;
+   if(T2Layout::lastDataBlockWord(T2Layout::T2DbProjectileExplodeOnWaterImpact, &word))
+      explodeOnWaterImpact = word != 0;
+   if(T2Layout::lastDataBlockField(T2Layout::T2DbProjectileDryVelocity, &value))
+      dryVelocity = value;
+   if(T2Layout::lastDataBlockField(T2Layout::T2DbProjectileWetVelocity, &value))
+      wetVelocity = value;
+   if(T2Layout::lastDataBlockWord(T2Layout::T2DbProjectileFizzleTime, &word))
+      fizzleTimeMS = S32(word);
+   if(T2Layout::lastDataBlockWord(T2Layout::T2DbProjectileFizzleUnderwater, &word))
+      fizzleUnderwaterMS = S32(word);
+   if(T2Layout::lastDataBlockWord(T2Layout::T2DbProjectileActivateDelay, &word))
+      activateDelayMS = S32(word);
+   if(T2Layout::lastDataBlockWord(T2Layout::T2DbProjectileExplodeOnDeath, &word))
+      explodeOnDeath = word != 0;
+   if(T2Layout::lastDataBlockWord(T2Layout::T2DbProjectileDoDynamicClientHits, &word))
+      doDynamicClientHits = word != 0;
+   if(T2Layout::lastDataBlockWord(
+         T2Layout::T2DbProjectileReflectOnWaterImpactAngle, &word))
+      reflectOnWaterImpactAngle = F32(word);
+   if(T2Layout::lastDataBlockWord(
+         T2Layout::T2DbProjectileDeflectionOnWaterImpact, &word))
+      deflectionOnWaterImpact = F32(word);
+   if(T2Layout::lastDataBlockField(T2Layout::T2DbTracerMinPixels, &value))
+      tracerMinPixels = value;
+   if(T2Layout::lastDataBlockWord(T2Layout::T2DbTracerAlpha, &word))
+      tracerAlpha = F32(word);
+   if(T2Layout::lastDataBlockWord(T2Layout::T2DbTracerColor, &word))
+      tracerColor.set(F32(word & 0xff) / 255.0f, F32((word >> 8) & 0xff) / 255.0f,
+                      F32((word >> 16) & 0xff) / 255.0f,
+                      F32((word >> 24) & 0xff) / 255.0f);
+   if(T2Layout::lastDataBlockWord(T2Layout::T2DbRenderCross, &word))
+      renderCross = word != 0;
+
    decalIds = T2Layout::lastDataBlockIds();
 
-      // Every one of these layouts names its shape first and its two
-      // textures after it, which for a bolt are what it is drawn with along
-      // its flight and what it is drawn with end on.
-   const Vector<String> &strings = T2Layout::lastStrings();
-   if(strings.size() > 1)
-      texture[0] = strings[1];
-   if(strings.size() > 2)
-      texture[1] = strings[2];
+   // The shape it flies as, which its layout names first of all.
+   if(T2Layout::lastDataBlockString(T2Layout::T2DbProjectileShapeName))
+      shapeName = StringTable->insert(
+         T2Layout::lastDataBlockString(T2Layout::T2DbProjectileShapeName));
+
+   readT2Strings();
 
    return true;
 }
 
-#define IMPLEMENT_PROJECTILE_DATA_T2( className )                            \
+namespace
+{
+
+typedef retailMathT2::Real AimReal;
+
+/// What every calculateAim gives back when it finds no way.
+bool noAim(Point3F *outMin, F32 *outMinTime, Point3F *outMax, F32 *outMaxTime)
+{
+   outMin->set(0.0f, 0.0f, 1.0f);
+   outMax->set(0.0f, 0.0f, 1.0f);
+   *outMinTime = -1.0f;
+   *outMaxTime = -1.0f;
+   return false;
+}
+
+/// A straight flier's way to its target: the time it takes to close the
+/// distance at its speed, from the quadratic in it, the smaller positive
+/// root; then the way it must start to be where the target will be
+/// (LinearProjectileData::calculateAim, 0x0062b4d0, and the energy
+/// projectile's copy of it, 0x00694e50). It finds one only if it gets there
+/// within its lifetime.
+bool linearCalculateAim(const ProjectileDataT2 &data, F32 speed,
+                        const Point3F &targetPos, const Point3F &targetVel,
+                        const Point3F &sourcePos, const Point3F &sourceVel,
+                        Point3F *outMin, F32 *outMinTime,
+                        Point3F *outMax, F32 *outMaxTime)
+{
+   using namespace retailMathT2;
+
+   const Point3F pos(F32(Real(targetPos.x) - sourcePos.x),
+                     F32(Real(targetPos.y) - sourcePos.y),
+                     F32(Real(targetPos.z) - sourcePos.z));
+   const Real inherit = data.velInheritFactor;
+   const Point3F vel(F32(targetVel.x - sourceVel.x * inherit),
+                     F32(targetVel.y - sourceVel.y * inherit),
+                     F32(targetVel.z - sourceVel.z * inherit));
+
+   Point3F normPos = pos;
+   if(!isZero(normPos))
+      normalize(normPos);
+   Point3F normVel = vel;
+   if(!isZero(normVel))
+      normalize(normVel);
+
+   const F32 velSq = lenSquared(vel);
+   const F32 a = F32(velSq - Real(speed) * speed);
+   const F32 dot = F32(Real(normPos.y) * normVel.y + Real(normPos.x) * normVel.x +
+                       Real(normPos.z) * normVel.z);
+   const F32 posSq = lenSquared(pos);
+   const F32 posLen = sqrtF(posSq);
+   const F32 velLen = sqrtF(velSq);
+   const F32 b = F32(Real(2.0f) * posLen * velLen * dot);
+   const F32 det = F32(Real(b) * b - Real(4.0f) * a * posSq);
+   if(det < 0.0f)
+      return noAim(outMin, outMinTime, outMax, outMaxTime);
+
+   const F32 negB = -b;
+   const F32 twoA = F32(Real(2.0f) * a);
+   const F32 sol1 = F32((Real(sqrtF(det)) + negB) / twoA);
+   // The other root stays in a register.
+   const Real sol2 = (Real(negB) - sqrtF(det)) / twoA;
+   const F32 time = sol2 > 0.0 ? F32(sol2) : sol1;
+   if(time < 0.0f)
+      return noAim(outMin, outMinTime, outMax, outMaxTime);
+
+   const Real overSpeed = Real(1.0f) / speed;
+   const Real overDist = Real(1.0f) / (Real(speed) * time);
+   Point3F aim(F32(vel.x * overSpeed + pos.x * overDist),
+               F32(vel.y * overSpeed + pos.y * overDist),
+               F32(vel.z * overSpeed + pos.z * overDist));
+   normalize(aim);
+   *outMin = aim;
+   *outMax = aim;
+   *outMinTime = time;
+   *outMaxTime = time;
+   return Real(data.lifetimeMS) >= time * 1000.0;
+}
+
+/// Where a falling projectile fired along `aim` would be aimed to be at the
+/// target at time t: (target + its velocity t + half gravity t^2 - source)
+/// / t, less the inherited velocity, over the muzzle velocity; each step a
+/// float (0x00633708).
+void ballisticAimAt(const ProjectileDataT2 &data, F32 g, F32 t,
+                    const Point3F &targetPos, const Point3F &targetVel,
+                    const Point3F &sourcePos, const Point3F &sourceVel,
+                    Point3F *out)
+{
+   using namespace retailMathT2;
+
+   Point3F v = targetPos;
+   v.x = F32(Real(targetVel.x) * t + v.x);
+   v.y = F32(Real(v.y) + Real(targetVel.y) * t);
+   v.z = F32(Real(v.z) + Real(targetVel.z) * t);
+   const F32 negG = -g;
+   v.x = F32(Real(v.x) - Real(0.0f) * t * t);
+   v.y = F32(Real(v.y) - Real(0.0f) * t * t);
+   v.z = F32(Real(v.z) - Real(negG) * 0.5f * t * t);
+   v.x = F32(Real(v.x) - sourcePos.x);
+   v.y = F32(Real(v.y) - sourcePos.y);
+   v.z = F32(Real(v.z) - sourcePos.z);
+   const Real overT = Real(1.0f) / t;
+   v.x = F32(v.x * overT);
+   v.y = F32(v.y * overT);
+   v.z = F32(v.z * overT);
+   const Real inherit = data.velInheritFactor;
+   v.x = F32(Real(v.x) - sourceVel.x * inherit);
+   v.y = F32(Real(v.y) - sourceVel.y * inherit);
+   v.z = F32(Real(v.z) - sourceVel.z * inherit);
+   const Real overSpeed = Real(1.0f) / data.velocity;
+   v.x = F32(v.x * overSpeed);
+   v.y = F32(v.y * overSpeed);
+   v.z = F32(v.z * overSpeed);
+   normalize(v);
+   *out = v;
+}
+
+/// A falling projectile's way to its target (GrenadeProjectileData's,
+/// 0x006334a0, which the bomb and the flare share): the times it could meet
+/// the target are the quartic's positive roots, the soonest and the latest
+/// (the latest is the soonest when there is one); it finds a way only if it
+/// gets there within its lifetime.
+bool ballisticCalculateAim(const ProjectileDataT2 &data,
+                           const Point3F &targetPos, const Point3F &targetVel,
+                           const Point3F &sourcePos, const Point3F &sourceVel,
+                           Point3F *outMin, F32 *outMinTime,
+                           Point3F *outMax, F32 *outMaxTime)
+{
+   using namespace retailMathT2;
+
+   // The difference is kept in registers; of the velocity only y is stored.
+   const Real px = Real(targetPos.x) - sourcePos.x;
+   const Real py = Real(targetPos.y) - sourcePos.y;
+   const Real pz = Real(targetPos.z) - sourcePos.z;
+   const Real inherit = data.velInheritFactor;
+   const Real vx = targetVel.x - sourceVel.x * inherit;
+   const F32 vy = F32(targetVel.y - sourceVel.y * inherit);
+   const Real vz = targetVel.z - sourceVel.z * inherit;
+   // The world's gravity as the mission sets it (0x007a1a20, -20 unless the
+   // mission says otherwise), by retail's own 0.4905 (0x007acf44), a float a
+   // step above 0.4905f.
+   const F32 scale = 0x1.f645a4p-2f;
+   const F32 g = F32(-(Real(scale) * gWorldGravity) * data.gravityMod);
+
+   const F32 e = F32(py * py + px * px + pz * pz);
+   const F32 d = F32((py * vy + px * vx + pz * vz) * 2.0f);
+   const F32 c = F32(Real(vy) * vy + vx * vx + vz * vz + pz * g -
+                     Real(data.velocity) * data.velocity);
+   const F32 b = F32(vz * g);
+   const F32 a = F32(Real(g) * g * 0.25);
+
+   F32 roots[4];
+   const U32 count = mSolveQuartic(a, b, c, d, e, roots);
+   if(count == 0)
+      return noAim(outMin, outMinTime, outMax, outMaxTime);
+
+   F32 minTime = 1.0e8f;
+   F32 maxTime = 1.0e8f;
+   for(U32 i = 0; i < count; i++)
+   {
+      const F32 t = roots[i];
+      if(!(t > 0.0f))
+         continue;
+      if(t < minTime)
+      {
+         maxTime = minTime;
+         minTime = t;
+      }
+      else if(t < maxTime)
+         maxTime = t;
+   }
+   if(minTime == 1.0e8f)
+      return noAim(outMin, outMinTime, outMax, outMaxTime);
+   if(maxTime == 1.0e8f)
+      maxTime = minTime;
+
+   ballisticAimAt(data, g, minTime, targetPos, targetVel, sourcePos, sourceVel, outMin);
+   ballisticAimAt(data, g, maxTime, targetPos, targetVel, sourcePos, sourceVel, outMax);
+   *outMinTime = minTime;
+   *outMaxTime = maxTime;
+   return minTime * 1000.0 < Real(data.lifetimeMS);
+}
+
+}
+
+#define IMPLEMENT_PROJECTILE_DATA_T2( className, linear )                    \
    class className : public ProjectileDataT2                                 \
    {                                                                         \
       typedef ProjectileDataT2 Parent;                                       \
    public:                                                                   \
       DECLARE_CONOBJECT(className);                                          \
+      className()                                                            \
+      {                                                                      \
+         if(linear)                                                          \
+            gravityMod = 0.0f;                                               \
+      }                                                                      \
+      F32 launchSpeed(bool inWater) const                                    \
+      {                                                                      \
+         return linear ? (inWater ? wetVelocity : dryVelocity)               \
+                       : Parent::launchSpeed(inWater);                       \
+      }                                                                      \
+      U32 lifetimeWord() const                                               \
+      {                                                                      \
+         return linear ? T2Layout::t2TickMs(lifetimeMS, 32, 510)             \
+                       : Parent::lifetimeWord();                             \
+      }                                                                      \
+      bool calculateAim(const Point3F &targetPos, const Point3F &targetVel,  \
+                        const Point3F &sourcePos, const Point3F &sourceVel,  \
+                        Point3F *outMin, F32 *outMinTime,                    \
+                        Point3F *outMax, F32 *outMaxTime)                    \
+      {                                                                      \
+         return aimOf##className(*this, targetPos, targetVel, sourcePos,     \
+                                 sourceVel, outMin, outMinTime, outMax,      \
+                                 outMaxTime);                                \
+      }                                                                      \
    };                                                                        \
    IMPLEMENT_CO_DATABLOCK_V1(className);                                     \
    ConsoleDocClass( className, "@brief A Tribes 2 projectile's datablock."    \
                                "\n\n@internal" )
 
-IMPLEMENT_PROJECTILE_DATA_T2( EnergyProjectileData );
-IMPLEMENT_PROJECTILE_DATA_T2( GrenadeProjectileData );
-IMPLEMENT_PROJECTILE_DATA_T2( LinearFlareProjectileData );
-IMPLEMENT_PROJECTILE_DATA_T2( LinearProjectileData );
-IMPLEMENT_PROJECTILE_DATA_T2( TracerProjectileData );
+//----------------------------------------------------------------------------
+
+//----------------------------------------------------------------------------
+
+// Which calculateAim each one has (the datablocks' vtable slot 0x50).
+#define AIM_LINEAR(className, speedField)                                    \
+   static bool aimOf##className(ProjectileDataT2 &data,                      \
+      const Point3F &tp, const Point3F &tv, const Point3F &sp,               \
+      const Point3F &sv, Point3F *o1, F32 *t1, Point3F *o2, F32 *t2)          \
+   { return linearCalculateAim(data, data.speedField, tp, tv, sp, sv,        \
+                               o1, t1, o2, t2); }
+#define AIM_BALLISTIC(className)                                             \
+   static bool aimOf##className(ProjectileDataT2 &data,                      \
+      const Point3F &tp, const Point3F &tv, const Point3F &sp,               \
+      const Point3F &sv, Point3F *o1, F32 *t1, Point3F *o2, F32 *t2)          \
+   { return ballisticCalculateAim(data, tp, tv, sp, sv, o1, t1, o2, t2); }
+
+AIM_BALLISTIC( BombProjectileData )                  // 0x006334a0
+AIM_LINEAR( EnergyProjectileData, velocity )          // 0x00694e50
+AIM_BALLISTIC( FlareProjectileData )                 // 0x006334a0
+AIM_BALLISTIC( GrenadeProjectileData )               // 0x006334a0
+AIM_LINEAR( LinearFlareProjectileData, dryVelocity )  // 0x0062b4d0
+AIM_LINEAR( LinearProjectileData, dryVelocity )       // 0x0062b4d0
+AIM_LINEAR( TracerProjectileData, dryVelocity )       // 0x0062b4d0
+
+IMPLEMENT_PROJECTILE_DATA_T2( BombProjectileData,        false );
+IMPLEMENT_PROJECTILE_DATA_T2( EnergyProjectileData,      false );
+IMPLEMENT_PROJECTILE_DATA_T2( FlareProjectileData,       false );
+IMPLEMENT_PROJECTILE_DATA_T2( GrenadeProjectileData,     false );
+IMPLEMENT_PROJECTILE_DATA_T2( LinearFlareProjectileData, true  );
+IMPLEMENT_PROJECTILE_DATA_T2( LinearProjectileData,      true  );
+IMPLEMENT_PROJECTILE_DATA_T2( TracerProjectileData,      true  );
 
 //----------------------------------------------------------------------------
 
@@ -303,6 +1121,20 @@ static void headingMatrixT2(MatrixF *mat, const VectorF &along)
    mat->setColumn(0, right);
    mat->setColumn(1, forward);
    mat->setColumn(2, up);
+}
+
+static bool isInWaterT2(SceneContainer *container, const Point3F &point);
+
+/// The ghost index a connection has for the object that fired a projectile or
+/// beam, or -1 when there is none. A body names its source by that index, and
+/// leaves the source out where the connection has not ghosted it yet.
+static S32 launchSourceGhost(SimObjectId source, NetConnection *conn)
+{
+   if(!conn || !source)
+      return -1;
+
+   NetObject *obj = dynamic_cast<NetObject *>(Sim::findObject(source));
+   return obj ? conn->getGhostIndex(obj) : -1;
 }
 
 class ProjectileT2 : public GameBase, public ISceneLight
@@ -346,15 +1178,30 @@ class ProjectileT2 : public GameBase, public ISceneLight
    Point3F mStart;            ///< where the body put it
    Point3F mPosition;         ///< where it has got to since
    VectorF mVelocity;         ///< metres a second, which is all the flight is
+   VectorF mLaunchVelocity;   ///< what a server's body says it was fired at
    bool    mNeedsSpeed;       ///< the body gave a direction and the datablock
                               ///< the speed, and it arrives after the body
    bool    mBounces;          ///< a grenade's family does; a disc goes off
+   U32     mLineTicks;        ///< ticks a server's linear one has flown: it
+                              ///< is where its line puts it after that long
+   bool    mSegHit;           ///< a server's linear one meets the world...
+   U32     mSegEndMs;         ///< ...this long into its flight (its whole
+                              ///< lifetime when it meets nothing)...
+   Point3F mSegEnd;           ///< ...here...
+   VectorF mSegNormal;
+   SimObjectId mSegObject;    ///< ...on this
+   U32     mSegObjectMask;
    F32     mAge;
    F32     mCatchUp;
    bool    mFlying;
    bool    mExploded;         ///< it only goes off once
    bool    mMarks;            ///< what it hit takes a decal
    VectorF mImpactNormal;
+   Point3F mExplodeAt;        ///< where it went off, which a server puts a
+                              ///< centimetre out of what it hit
+   bool    mPendingHit;       ///< a server's flight reached what ends it and
+                              ///< goes off on the next tick
+   SimObjectId mPendingTarget;///< what that was, if it takes a direct hit
    SFXSource *mSound;         ///< what it is heard as on the way
    SimObjectPtr<ParticleEmitter> mEmitter;  ///< the smoke it trails
    SimObjectPtr<ParticleEmitter> mBubbleEmitter;
@@ -371,7 +1218,13 @@ class ProjectileT2 : public GameBase, public ISceneLight
    TSThread *startThread(const char *name);
    ParticleEmitter *createEmitter(U32 dataId);
    void step(F32 dt);
+   void stepGrenade();
+   void setupLine();
+   void stepLine();
+   Point3F lineAt(U32 ticks) const;
    void explode();
+   void explodeAt(const Point3F &at);
+   void endFlight();
    void ageTrail(F32 dt);
    void renderBolt(ObjectRenderInst *ri, SceneRenderState *state,
                    BaseMatInstance *overrideMat);
@@ -386,6 +1239,28 @@ class ProjectileT2 : public GameBase, public ISceneLight
 protected:
    bool    mStopsOnDamageable;///< an energy bolt goes off on anything it can
                               ///< damage; a grenade bounces off it
+   bool    mGrenadeFamily;    ///< a grenade, flare, bomb or energy bolt: its
+                              ///< body carries a velocity and it bounces
+   bool    mGrenadeFlight;    ///< a grenade, whose server flies it as
+                              ///< GrenadeProjectile::processTick does
+   U32     mTicks;            ///< ticks a server's grenade has flown...
+   U32     mArmTick;          ///< ...the last one it still bounces on...
+   U32     mEndTick;          ///< ...and the one it is deleted on (~0: none)
+   bool    mInWater;          ///< a grenade's drag test found it in water
+   bool    mQuickSplash;      ///< a grenade crossed water before its first
+                              ///< update went out, which then says so
+   mutable bool mInitialSent; ///< a grenade's first update has gone out
+   bool crossesWater(const Point3F &a, const Point3F &b);
+public:
+   bool    mFlare;            ///< a flare, which a seeker may take for its
+                              ///< target
+   S32     mSeekers;          ///< seekers chasing it (GameBase 0x280)
+   static Vector<ProjectileT2 *> smFlares;  ///< a server's flares (0x009e89fc)
+protected:
+   S32     mRetireTicks;      ///< ticks a server keeps what went off before
+                              ///< deleting it, so the explosion gets out; -1
+                              ///< while it is still flying
+   void retire();
 
 public:
    ProjectileT2();
@@ -395,23 +1270,152 @@ public:
    void onRemove();
    bool onNewDataBlock(GameBaseData *dptr, bool reload);
    void onT2BodyRead(const T2Layout::Body &body);
+   void processTick(const Move *move);
    void advanceTime(F32 dt);
    void prepRenderImage(SceneRenderState *state);
 
    void submitLights(LightManager *lm, bool staticLighting);
    LightInfo *getLight() { return mLight; }
 
+      // HH: Added for Tribes 2 compatibility. What a server's scripts state
+      // when they fire one, and what its body says when it is ghosted.
+   static void initPersistFields();
+   enum { ExplodeMask = Parent::NextFreeMask, BounceMask = ExplodeMask << 1 };
+   void getT2Body(T2Layout::Body *body, bool isInitial, U32 mask,
+                  NetConnection *conn) const;
+
+      /// Where a script put it and which way it was aimed, held until onAdd
+      /// so the two arrive together however the fields were written.
+   Point3F mInitialPosition;
+   VectorF mInitialDirection;
+   S32     mSourceSlotField;
+
    DECLARE_CONOBJECT(ProjectileT2);
 };
 
 IMPLEMENT_CONOBJECT(ProjectileT2);
+
+// HH: Added for Tribes 2 compatibility. A weapon's script fires one by making
+// it and stating these: `new (%data.projectileType)() { dataBlock = ...;
+// initialDirection = %obj.getMuzzleVector(%slot); initialPosition =
+// %obj.getMuzzlePoint(%slot); sourceObject = %obj; sourceSlot = %slot; }`.
+// Without them a fired projectile sat at the origin with no flight.
+void ProjectileT2::initPersistFields()
+{
+   Parent::initPersistFields();
+
+   addField("initialPosition",  TYPEID< Point3F >(),
+      Offset(mInitialPosition, ProjectileT2),
+      "Where it starts, which is the muzzle point of what fired it.");
+   addField("initialDirection", TYPEID< Point3F >(),
+      Offset(mInitialDirection, ProjectileT2),
+      "And the way it was aimed.");
+   addField("sourceObject",     TYPEID< S32 >(),
+      Offset(mSourceObject, ProjectileT2),
+      "What fired it, which it does not hit on the way out.");
+   addField("sourceSlot",       TYPEID< S32 >(),
+      Offset(mSourceSlotField, ProjectileT2),
+      "The image slot it was fired from.");
+}
+
+// HH: Added for Tribes 2 compatibility. A projectile's body says where it
+// started and which way, and a client works the speed out of the datablock.
+void ProjectileT2::getT2Body(T2Layout::Body *body, bool isInitial, U32 mask,
+                             NetConnection *conn) const
+{
+   Parent::getT2Body(body, isInitial, mask, conn);
+
+   body->hasRotation = false;
+   body->hasScale = false;
+   body->flightWords = true;
+
+   // What went off is the impact arm. A linear projectile's reader takes its
+   // position for the end and explodes it there; an initial body of a linear
+   // one that went off first says the same, so the client never flies it.
+   // HH: Modified for Tribes 2 compatibility. A grenade's family names the
+   // detonation as its explode words: the grenade's own position, which an
+   // armed hit moved to the hit point, and the surface it hit
+   // (GrenadeProjectile::packUpdate 0x00635fb0).
+   if(mExploded)
+   {
+      body->hasImpactNormal = true;
+      body->impactNormal = mImpactNormal;
+      if(!mGrenadeFamily)
+      {
+         body->hasPosition = true;
+         body->position = mExplodeAt;
+         return;
+      }
+      body->hasExplodePoint = true;
+      body->explodePoint = mPosition;
+   }
+
+   if(isInitial)
+   {
+      // HH: Modified for Tribes 2 compatibility. A grenade's first body
+      // opens with where it is, how fast it goes and the ticks it has flown,
+      // as they are when the body goes out, even once it has gone off, with
+      // the detonation inside it (0x00635c93, 0x00635d1c, 0x00635d50). Only
+      // a grenade counts its ticks; the rest of its family says its launch.
+      const bool now = mGrenadeFlight || mExploded;
+      body->hasPosition = true;
+      body->position = now ? mPosition : mStart;
+      if(mGrenadeFlight)
+      {
+         body->hasCurrTick = true;
+         body->currTick = mTicks;
+      }
+
+      // A grenade's family says its launch as a velocity, which the reader
+      // flies as a bouncing body; a linear one says its direction and the
+      // client takes the speed from the datablock.
+      if(mGrenadeFamily)
+      {
+         body->hasVelocity = true;
+         body->velocity = now ? mVelocity : mLaunchVelocity;
+
+         // HH: Added for Tribes 2 compatibility. Whether it crossed water
+         // before this went out (GrenadeProjectile::packUpdate 0x00635ecf).
+         body->quickSplash = mQuickSplash;
+         mInitialSent = true;
+      }
+      else
+      {
+         body->hasDirection = !mInitialDirection.isZero();
+         body->direction = mInitialDirection;
+      }
+
+      // The shooter is left out of its own shot until the connection has
+      // ghosted it, which is what the reader's source covers.
+      const S32 ghost = launchSourceGhost(mSourceObject, conn);
+      if(ghost >= 0)
+      {
+         body->hasSourceObject = true;
+         body->sourceObject = U32(ghost);
+         body->sourceSlot = U32(mSourceSlotField);
+      }
+   }
+   else if(mGrenadeFamily && (mask & BounceMask))
+   {
+      // HH: Added for Tribes 2 compatibility. After it comes off a shape, a
+      // grenade's flight as it is now, which goes out ahead of a detonation
+      // in the same update (GrenadeProjectile::packUpdate 0x00635ee7).
+      body->hasPosition = true;
+      body->position = mPosition;
+      body->hasVelocity = true;
+      body->velocity = mVelocity;
+   }
+}
 
 ConsoleDocClass( ProjectileT2,
    "@brief A Tribes 2 projectile, flown by the client that was told of it.\n\n"
    "@internal" );
 
 ProjectileT2::ProjectileT2()
-   : mData(NULL),
+   : mInitialPosition(0.0f, 0.0f, 0.0f),
+     mInitialDirection(0.0f, 0.0f, 0.0f),
+     mSourceSlotField(0),
+     mData(NULL),
      mSound(NULL),
      mShapeInstance(NULL),
      mAmbientThread(NULL),
@@ -420,7 +1424,15 @@ ProjectileT2::ProjectileT2()
      mStart(0.0f, 0.0f, 0.0f),
      mPosition(0.0f, 0.0f, 0.0f),
      mVelocity(0.0f, 0.0f, 0.0f),
+     mLaunchVelocity(0.0f, 0.0f, 0.0f),
      mNeedsSpeed(false),
+     mLineTicks(0),
+     mSegHit(false),
+     mSegEndMs(0),
+     mSegEnd(0.0f, 0.0f, 0.0f),
+     mSegNormal(0.0f, 0.0f, 1.0f),
+     mSegObject(0),
+     mSegObjectMask(0),
      mBounces(false),
      mTrail(__FILE__, __LINE__),
      mTrailAt(0.0f, 0.0f, 0.0f),
@@ -433,6 +1445,9 @@ ProjectileT2::ProjectileT2()
      mExploded(false),
      mMarks(false),
      mImpactNormal(0.0f, 0.0f, 1.0f),
+     mExplodeAt(0.0f, 0.0f, 0.0f),
+     mPendingHit(false),
+     mPendingTarget(0),
      mEmitAt(0.0f, 0.0f, 0.0f),
      mEmitMS(0.0f),
      mSourceObject(0),
@@ -441,6 +1456,17 @@ ProjectileT2::ProjectileT2()
      mLight(NULL)
 {
    mStopsOnDamageable = false;
+   mGrenadeFamily = false;
+   mGrenadeFlight = false;
+   mFlare = false;
+   mSeekers = 0;
+   mTicks = 0;
+   mArmTick = 0;
+   mEndTick = ~U32(0);
+   mInWater = false;
+   mQuickSplash = false;
+   mInitialSent = false;
+   mRetireTicks = -1;
    mTypeMask |= ProjectileObjectType;
 }
 
@@ -450,6 +1476,34 @@ ProjectileT2::~ProjectileT2()
    SAFE_DELETE(mLight);
 }
 
+Vector<ProjectileT2 *> ProjectileT2::smFlares;
+
+/// HH: Added for Tribes 2 compatibility. What a projectile inherits from
+/// what fired it (Projectile::onAdd 0x00631d38): the firer's velocity (its
+/// vehicle's, if it rides one) times velInheritFactor, kept as a way and a
+/// whole number of metres a second, rounded.
+static U32 inheritT2(SceneObject *source, SceneObject *vehicle, F32 factor,
+                     VectorF *way)
+{
+   typedef retailMathT2::Real Real;
+   way->set(0.0f, 0.0f, 0.0f);
+   ShapeBase *shape = dynamic_cast<ShapeBase *>(vehicle ? vehicle : source);
+   if(!shape)
+      return 0;
+   const Point3F v = shape->getVelocity();
+   const VectorF iv(F32(Real(v.x) * factor), F32(Real(v.y) * factor),
+                    F32(Real(v.z) * factor));
+   const F32 speed = retailMathT2::sqrtF(Real(iv.y) * iv.y + Real(iv.x) * iv.x +
+                                         Real(iv.z) * iv.z);
+   const U32 whole = U32(S64(Real(0.5f) + speed));
+   if(whole)
+   {
+      const Real f = Real(1.0f) / speed;
+      way->set(F32(iv.x * f), F32(iv.y * f), F32(iv.z * f));
+   }
+   return whole;
+}
+
 bool ProjectileT2::onAdd()
 {
    if(!Parent::onAdd())
@@ -457,12 +1511,129 @@ bool ProjectileT2::onAdd()
 
    mObjBox.minExtents.set(-0.5f, -0.5f, -0.5f);
    mObjBox.maxExtents.set( 0.5f,  0.5f,  0.5f);
+
+   // HH: Added for Tribes 2 compatibility. A server's scripts make one and
+   // state where it starts and which way it was aimed; a client is told the
+   // same two in the body. Either way the flight starts from them.
+   if(isServerObject() && !mInitialDirection.isZero())
+   {
+      mStart = mPosition = mInitialPosition;
+
+      // HH: Added for Tribes 2 compatibility.
+      // A grenade's family starts 15 cm back along the line it was aimed
+      // (0x006343a0), so its first tick reaches 15 cm short of a linear
+      // projectile's.
+      if(mGrenadeFamily && mInitialDirection.len() > 0.0001f)
+      {
+         VectorF back = mInitialDirection;
+         back.normalize();
+         mStart = mPosition = mInitialPosition - back * 0.15f;
+      }
+
+      mTrailAt = mEmitAt = mStart;
+      mVelocity = mInitialDirection;
+      mNeedsSpeed = true;
+      mBounces = mGrenadeFamily;
+      mFlying = true;
+
+      // The shooter is left out of its own shot for the first seven ticks, as
+      // a client has it from the body. The muzzle can sit inside the shooter.
+      mNoSourceHit = 7.0f * TickSec;
+
+      // HH: Added for Tribes 2 compatibility. A grenade is armed once past
+      // its arming delay in whole ticks, and deleted on the tick its
+      // lifetime runs out (GrenadeProjectile::onAdd 0x00634186).
+      if(mGrenadeFlight && mData)
+      {
+         mArmTick = T2Layout::t2TickMs(mData->armingDelayMS, 250) / 32;
+         mEndTick = U32(mData->lifetimeMS) >> 5;
+      }
+
+      MatrixF mat(true);
+      mat.setPosition(mPosition);
+      setTransform(mat);
+   }
+
    resetWorldBox();
    addToScene();
 
-      // Nothing else moves it: the flight happens here.
-   if(isClientObject())
-      setProcessTick(true);
+   // HH: Added for Tribes 2 compatibility. A server's flares are kept in a
+   // set, where seekers look for them.
+   if(isServerObject() && mFlare)
+      smFlares.push_back(this);
+
+   // The launch processTick makes is worked out here, once the object has the
+   // container the water test needs, so a body can say it before the first tick.
+   if(isServerObject() && mNeedsSpeed && mData)
+   {
+      SceneContainer *container = getContainer();
+      const F32 speed =
+         mData->launchSpeed(container && isInWaterT2(container, mPosition));
+      if(mGrenadeFlight)
+      {
+         // HH: Added for Tribes 2 compatibility. A grenade leaves at its aim
+         // as given times its muzzle velocity, with what it inherits on top,
+         // and starts 15 cm back along that (GrenadeProjectile::onAdd
+         // 0x006341ed..0x006343d9).
+         typedef retailMathT2::Real Real;
+         SceneObject *source = NULL;
+         SceneObject *vehicle = NULL;
+         if(mSourceObject)
+            Sim::findObject(mSourceObject, source);
+         if(mVehicleObject)
+            Sim::findObject(mVehicleObject, vehicle);
+         VectorF way;
+         const Real whole = inheritT2(source, vehicle, mData->velInheritFactor, &way);
+         VectorF v(F32(Real(mInitialDirection.x) * speed),
+                   F32(Real(mInitialDirection.y) * speed),
+                   F32(Real(mInitialDirection.z) * speed));
+         v.set(F32(way.x * whole + v.x), F32(way.y * whole + v.y),
+               F32(way.z * whole + v.z));
+         mVelocity = mLaunchVelocity = v;
+         mNeedsSpeed = false;
+
+         VectorF n = v;
+         F32 len = 0.0f;
+         if(!retailMathT2::isZero(n))
+            len = retailMathT2::sqrtF(Real(n.y) * n.y + Real(n.x) * n.x + Real(n.z) * n.z);
+         if(len > 0.0001)
+         {
+            const F32 f = F32(1.0 / Real(len));
+            n.set(n.x * f, n.y * f, n.z * f);
+         }
+         mPosition.set(F32(mInitialPosition.x - Real(n.x) * 0.15f),
+                       F32(mInitialPosition.y - Real(n.y) * 0.15f),
+                       F32(mInitialPosition.z - Real(n.z) * 0.15f));
+         mStart = mPosition;
+         mTrailAt = mEmitAt = mStart;
+         MatrixF mat(true);
+         mat.setPosition(mPosition);
+         setTransform(mat);
+      }
+      else if(mGrenadeFamily)
+         mLaunchVelocity = mInitialDirection * speed;
+      else
+      {
+         // HH: Added for Tribes 2 compatibility. A server flies a linear one
+         // along its direction as a 14-bit normal, the one its clients read,
+         // at the datablock's speed (LinearProjectile 0x0062c5f1).
+#ifdef OT_RETAIL_X87_PHYSICS
+         const Point3F dir = retailMathT2::dumbDownNormal(mInitialDirection, 14);
+#else
+         const Point3F dir = BitStream::dumbDownNormal(mInitialDirection, 14);
+#endif
+         mLaunchVelocity.set(F32(dir.x * speed), F32(dir.y * speed),
+                             F32(dir.z * speed));
+         mVelocity = mLaunchVelocity;
+         mNeedsSpeed = false;
+         setupLine();
+      }
+   }
+
+      // Nothing else moves it: the flight happens here, on a server as well
+      // as on a client, because a server's own copy is what goes off and
+      // damages what it reaches.
+   setProcessTick(true);
 
    return true;
 }
@@ -470,6 +1641,10 @@ bool ProjectileT2::onAdd()
 void ProjectileT2::onRemove()
 {
    SFX_DELETE(mSound);
+
+   for(S32 i = smFlares.size() - 1; i >= 0; i--)
+      if(smFlares[i] == this)
+         smFlares.erase(i);
 
       // What it has already trailed is left to clear on its own.
    if(bool(mEmitter))
@@ -519,9 +1694,9 @@ bool ProjectileT2::onNewDataBlock(GameBaseData *dptr, bool reload)
 
    mFlares.clear();
    mFlareTexture = NULL;
-   if(isClientObject() && mData->numFlares && mData->texture[0].isNotEmpty())
+   if(isClientObject() && mData->numFlares && mData->boltTexture[0].isNotEmpty())
    {
-      mFlareTexture.set(String("textures/") + mData->texture[0],
+      mFlareTexture.set(String("textures/") + mData->boltTexture[0],
                         &GFXDefaultStaticDiffuseProfile, "ProjectileT2");
       mFlares.setSize(mData->numFlares);
       for(U32 i = 0; i < mFlares.size(); i++)
@@ -547,15 +1722,17 @@ bool ProjectileT2::onNewDataBlock(GameBaseData *dptr, bool reload)
    else
    {
       for(U32 i = 0; i < 2; i++)
-         if(mData->texture[i].isNotEmpty())
-            mTexture[i].set(String("textures/") + mData->texture[i],
+         if(mData->boltTexture[i].isNotEmpty())
+            mTexture[i].set(String("textures/") + mData->boltTexture[i],
                             &GFXDefaultStaticDiffuseProfile, "ProjectileT2");
 
          // A bolt is drawn five metres long and trails a fifth of a second
          // behind itself, and none of that is inside a box the size of the
          // point it is at -- which would have the scene cull the lot.
       mBoxReach = getMax(mData->scale.x * mData->scale.y * 0.5f,
-                         mData->blurLifetime * mData->velocity) + 1.0f;
+                         mData->blurLifetime *
+                         getMax(mData->launchSpeed(false),
+                                mData->launchSpeed(true))) + 1.0f;
       mObjBox.minExtents.set(-mBoxReach, -mBoxReach, -mBoxReach);
       mObjBox.maxExtents.set( mBoxReach,  mBoxReach,  mBoxReach);
       resetWorldBox();
@@ -688,15 +1865,47 @@ void ProjectileT2::onT2BodyRead(const T2Layout::Body &body)
 /// Projectile::explode).
 void ProjectileT2::explode()
 {
+   explodeAt(mPosition);
+}
+
+void ProjectileT2::explodeAt(const Point3F &at)
+{
    if(mExploded)
       return;
 
    mExploded = true;
 
+   // The explosion goes to the ghosts in a body of its own. Without it a
+   // client flies on with its own copy past the point the server stopped it.
+   // A server's goes off a centimetre out of what stopped it (0x0062dc9f), so
+   // the splash's sight lines do not start inside that surface. That point
+   // is the explosion's own: the object stays where its flight left it.
+   mExplodeAt = at;
+   if(isServerObject())
+   {
+#ifdef OT_RETAIL_X87_PHYSICS
+      // Each part rounded once, the normal's share left on the x87
+      // (0x0062dca2).
+      typedef long double Real;
+      mExplodeAt.set(F32(Real(mImpactNormal.x) * 0.01f + at.x),
+                     F32(Real(mImpactNormal.y) * 0.01f + at.y),
+                     F32(Real(mImpactNormal.z) * 0.01f + at.z));
+#else
+      mExplodeAt += mImpactNormal * 0.01f;
+#endif
+      setMaskBits(ExplodeMask);
+   }
+
+   // HH: Added for Tribes 2 compatibility. The damage is the script's, and a
+   // server is the only end that deals it: ProjectileData::onExplode calls
+   // RadiusExplosion, which searches for what is near and damages it.
+   if(isServerObject() && mData)
+      mData->explodeCallback(this, mExplodeAt, 1.0f);
+
       // The mark it leaves goes down where it went off (0x0062d9dc), facing
       // out of the surface it hit.
    if(mMarks && mData && mData->decal && gDecalManagerT2)
-      gDecalManagerT2->addDecal(mPosition, mImpactNormal, mData->decal);
+      gDecalManagerT2->addDecal(mExplodeAt, mImpactNormal, mData->decal);
 
    ExplosionData *data = NULL;
    if(!mData || !mData->explosionId ||
@@ -707,9 +1916,9 @@ void ProjectileT2::explode()
    blast->onNewDataBlock(data, false);
 
    MatrixF mat(true);
-   mat.setPosition(mPosition);
+   mat.setPosition(mExplodeAt);
    blast->setTransform(mat);
-   blast->setInitialState(mPosition, mImpactNormal);
+   blast->setInitialState(mExplodeAt, mImpactNormal);
 
    if(!blast->registerObject())
    {
@@ -717,6 +1926,101 @@ void ProjectileT2::explode()
                  mData->getName());
       delete blast;
    }
+}
+
+// HH: Added for Tribes 2 compatibility. A server flies its own copy a tick at
+// a time, which is what goes off and damages what it reaches -- a client's
+// copy is the one that is seen, and that flies in advanceTime a frame at a
+// time. The flight itself is the same step().
+void ProjectileT2::processTick(const Move *move)
+{
+   Parent::processTick(move);
+
+   if(!isServerObject() || !mData)
+      return;
+
+   // What has gone off stays a few ticks, so its explosion is packed into an
+   // update before the object is deleted and the ghost with it.
+   if(!mFlying)
+   {
+      if(mRetireTicks >= 0 && --mRetireTicks < 0)
+         safeDeleteObject();
+      return;
+   }
+
+   if(mPendingHit)
+   {
+      endFlight();
+      retire();
+      return;
+   }
+
+   if(mNeedsSpeed)
+   {
+      mVelocity *= mData->launchSpeed(isInWaterT2(getContainer(), mPosition));
+      mNeedsSpeed = false;
+   }
+
+   // HH: Added for Tribes 2 compatibility. A linear one follows its line
+   // to where it first meets the world (LinearProjectile::processTick
+   // 0x0062e010).
+   if(!mGrenadeFamily)
+   {
+      stepLine();
+      MatrixF mat(true);
+      headingMatrixT2(&mat, mVelocity);
+      mat.setPosition(mPosition);
+      setTransform(mat);
+      if(!mFlying)
+         retire();
+      return;
+   }
+
+   // HH: Added for Tribes 2 compatibility. A grenade's own flight.
+   if(mGrenadeFlight)
+   {
+      stepGrenade();
+      return;
+   }
+
+   // HH: Modified for Tribes 2 compatibility.
+   // Retail flies a projectile 32 ms a tick, the tick's own length, where the
+   // engine's TickSec is 1/32 s (0x00634419 and 0x006367a3 multiply by 32 ms
+   // and 0.032 s).
+   const F32 tickSec = F32(TickMs) * 0.001f;
+
+   mAge += tickSec;
+
+   // One that runs out of life goes off where it is if its datablock says so,
+   // and otherwise simply stops being.
+   if(mData->lifetimeMS && mAge * 1000.0f > F32(mData->lifetimeMS))
+   {
+      mFlying = false;
+      if(mData->explodeOnDeath)
+         explode();
+      retire();
+      return;
+   }
+
+   step(tickSec);
+
+   MatrixF mat(true);
+   headingMatrixT2(&mat, mVelocity);
+   mat.setPosition(mPosition);
+   setTransform(mat);
+
+   // step() ends the flight where it hit something, and the explosion with it;
+   // the object is kept for the ticks it takes that to reach the ghosts.
+   if(!mFlying)
+      retire();
+}
+
+/// Ticks a server keeps what has gone off, which covers an update's send.
+static const S32 sRetireTicks = 16;
+
+void ProjectileT2::retire()
+{
+   mRetireTicks = sRetireTicks;
 }
 
 void ProjectileT2::advanceTime(F32 dt)
@@ -750,7 +2054,7 @@ void ProjectileT2::advanceTime(F32 dt)
 
    if(mNeedsSpeed)
    {
-      mVelocity *= mData->velocity;
+      mVelocity *= mData->launchSpeed(isInWaterT2(getContainer(), mPosition));
       mNeedsSpeed = false;
 
       if(mCatchUp > 0.0f)
@@ -887,35 +2191,128 @@ void ProjectileT2::ageTrail(F32 dt)
 /// rubbed off by friction and the elasticity at 0x00635001, and the test at
 /// 0x00634e0f that bounces only while the projectile is younger than its
 /// arming delay and goes off on the first thing it touches after that.
-void ProjectileT2::step(F32 dt)
+/// What a server's linear one damages it finds with a ray of its own each
+/// tick (0x0062dac0, mask 0x78214000).
+static const U32 sLineDamageableMask =
+   PlayerObjectType | VehicleObjectType | TurretObjectType |
+   DamagableItemObjectType | SensorObjectType | StationObjectType |
+   GeneratorObjectType;
+
+/// HH: Added for Tribes 2 compatibility. Where a server's linear one first
+/// meets the world is worked out once as it starts, along its whole
+/// lifetime's line, against the static world (0x0062c856, mask 0x10d): the
+/// time in whole milliseconds, the point, the normal and what it met. With
+/// nothing met it ends where its lifetime does, facing back along its line.
+void ProjectileT2::setupLine()
 {
-      // no gravity of its own holds its line.
-   mVelocity.z += gWorldGravity * WorldGravityScale * mData->gravityMod * dt;
+   mStart = mPosition;
+   const F32 life = F32(F64(mData->lifetimeMS) * 0.001);
+   Point3F end;
+#ifdef OT_RETAIL_X87_PHYSICS
+   typedef long double Real;
+   end.set(F32(Real(mVelocity.x) * life + mStart.x),
+           F32(Real(mVelocity.y) * life + mStart.y),
+           F32(Real(mVelocity.z) * life + mStart.z));
+#else
+   end = mStart + mVelocity * life;
+#endif
+
+   RayInfo info;
+   SceneContainer *container = getContainer();
+   disableCollision();
+   const bool hit = container && container->castRay(mStart, end, sProjectileStaticMask, &info);
+   enableCollision();
+
+   mSegHit = hit;
+   if(hit)
+   {
+#ifdef OT_RETAIL_X87_PHYSICS
+      mSegEndMs = U32(S64(Real(mData->lifetimeMS) * info.t));
+#else
+      mSegEndMs = U32(S64(F64(mData->lifetimeMS) * info.t));
+#endif
+      mSegEnd = info.point;
+      mSegNormal = info.normal;
+      mSegObject = info.object ? info.object->getId() : 0;
+      mSegObjectMask = info.object ? info.object->getTypeMask() : 0;
+   }
+   else
+   {
+      mSegEndMs = mData->lifetimeMS;
+      mSegEnd = end;
+      mSegNormal = mVelocity;
+      mSegNormal.normalize();
+      mSegNormal = -mSegNormal;
+      mSegObject = 0;
+      mSegObjectMask = 0;
+   }
+}
+
+/// 0x0062f790: 32 ms a tick along the line, worked out afresh from where it
+/// started, and held at the world once past it.
+Point3F ProjectileT2::lineAt(U32 ticks) const
+{
+   const U32 ms = ticks * 32;
+   if(ms > mSegEndMs)
+      return mSegEnd;
+#ifdef OT_RETAIL_X87_PHYSICS
+   typedef long double Real;
+   const Real t = Real(U64(ms)) * 0.001f;
+   return Point3F(F32(Real(mStart.x) + mVelocity.x * t),
+                  F32(Real(mStart.y) + mVelocity.y * t),
+                  F32(Real(mStart.z) + mVelocity.z * t));
+#else
+   return mStart + mVelocity * (F32(ms) * 0.001f);
+#endif
+}
+
+/// LinearProjectile::processTick (0x0062e010): once the tick before has
+/// passed the time it meets the world, it goes off there (or, meeting
+/// nothing, where its lifetime ends if its datablock says so); until then
+/// each tick's ray looks for something it can damage on the way to where
+/// its line puts it, and it goes off on what it finds.
+void ProjectileT2::stepLine()
+{
+   mLineTicks++;
+
+   if((mLineTicks - 1) * 32 >= mSegEndMs)
+   {
+      mFlying = false;
+      if(mSegHit && (mSegObjectMask & sProjectileWorldMask))
+         mMarks = true;
+      if(mSegHit || mData->explodeOnDeath)
+      {
+         mPosition = mSegEnd;
+         mImpactNormal = mSegNormal;
+         ShapeBase *shape = NULL;
+         if(mSegHit && mSegObject && Sim::findObject(mSegObject, shape))
+            mData->collisionCallback(this, shape, 1.0f, mSegEnd, mSegNormal);
+         explodeAt(mSegEnd);
+      }
+      return;
+   }
 
    const Point3F from = mPosition;
-   const Point3F to = from + mVelocity * dt;
+   const Point3F to = lineAt(mLineTicks);
 
    SceneObject *source = NULL;
    SceneObject *vehicle = NULL;
    if(mNoSourceHit > 0.0f)
    {
-      mNoSourceHit -= dt;
+      mNoSourceHit -= F32(TickMs) * 0.001f;
       if(mSourceObject)
          Sim::findObject(mSourceObject, source);
       if(mVehicleObject)
          Sim::findObject(mVehicleObject, vehicle);
-      if(source)
-         source->disableCollision();
-      if(vehicle)
-         vehicle->disableCollision();
    }
-
+   if(source)
+      source->disableCollision();
+   if(vehicle)
+      vehicle->disableCollision();
    RayInfo info;
    disableCollision();
-   const bool hit = getContainer()->castRay(from, to,
-                                            sProjectileCollisionMask, &info);
+   const bool hit = getContainer()->castRay(from, to, sLineDamageableMask, &info);
    enableCollision();
-
    if(source)
       source->enableCollision();
    if(vehicle)
@@ -927,40 +2324,360 @@ void ProjectileT2::step(F32 dt)
       return;
    }
 
+   // It goes to what it hit before the scripts hear of it (0x0062e2b6).
    mPosition = info.point;
    mImpactNormal = info.normal;
+   mFlying = false;
+   MatrixF mat(true);
+   mat.setPosition(info.point);
+   setTransform(mat);
+   ShapeBase *shape = dynamic_cast<ShapeBase *>(info.object);
+   if(shape)
+      mData->collisionCallback(this, shape, 1.0f, info.point, info.normal);
+   explodeAt(info.point);
+}
 
-   const U32 hitMask = info.object ? info.object->getTypeMask() : 0;
+/// HH: Added for Tribes 2 compatibility. Whether a grenade's way from a to b
+/// crosses a water surface (0x00636840): one end in water and the other out,
+/// and a cast a metre past both ends meets the water.
+bool ProjectileT2::crossesWater(const Point3F &a, const Point3F &b)
+{
+   SceneContainer *container = getContainer();
+   if(!container || isInWaterT2(container, a) == isInWaterT2(container, b))
+      return false;
+   VectorF d(b.x - a.x, b.y - a.y, b.z - a.z);
+   if(retailMathT2::isZero(d))
+      return false;
+   d.normalize();
+   RayInfo info;
+   return container->castRay(Point3F(a.x - d.x, a.y - d.y, a.z - d.z),
+                             Point3F(b.x + d.x, b.y + d.y, b.z + d.z),
+                             WaterObjectType, &info);
+}
 
-      // Only the ground and a building are marked (0x0062e09b, where the
-      // mask is Tribes 2's Terrain and Interior); a shot that hits a player,
-      // a vehicle or a deployable leaves nothing behind.
-   mMarks = (hitMask & sProjectileWorldMask) != 0;
-
-   const bool damageable = (hitMask & sProjectileDamageableMask) != 0 &&
-                           (hitMask & sProjectileWorldMask) == 0;
-
-      // A disc goes off on the first thing it touches; a grenade bounces
-      // until its arming delay has run and goes off on the first thing after
-      // that (0x00634e0f); an energy bolt also goes off on anything it can
-      // damage, however young it is (0x0069588e).
-   if(!mBounces || mAge * 1000.0f > F32(mData->armingDelayMS) ||
-      (mStopsOnDamageable && damageable))
+/// HH: Added for Tribes 2 compatibility.
+/// A server's grenade for a tick, as GrenadeProjectile::processTick flies it
+/// (0x00634910): gravity (and water's drag) into the velocity, then 32 ms of
+/// it; lava on the way sets it off; up to five legs, each bounce flying the
+/// rest of the tick from 5 cm off the surface, until what it hits once armed
+/// sets it off there. Five bounces in a tick leave it where it started.
+/// With OT_RETAIL_X87_PHYSICS the rounding is retail's too.
+void ProjectileT2::stepGrenade()
+{
+#ifdef OT_RETAIL_X87_PHYSICS
+   typedef long double GReal;
+#else
+   typedef F64 GReal;
+#endif
+   // The tick is counted first (Projectile::processTick 0x006324af); the
+   // shooter is left out while seven less the ticks flown is not yet none.
+   mTicks++;
+   mAge += F32(TickMs) * 0.001f;
+   if(mEndTick != ~U32(0) && mTicks >= mEndTick)
    {
       mFlying = false;
-      explode();
+      safeDeleteObject();
       return;
    }
 
-   const Point3F bounced =
-      mVelocity - info.normal * (mDot(mVelocity, info.normal) * 2.0f);
-   const Point3F tangent =
-      bounced - info.normal * mDot(bounced, info.normal);
+   // The next state (0x00636670): the acceleration a float, gravity's share
+   // at 0.4905 of the world's in a double; in water a drag of 15 times the
+   // datablock's against the velocity. The velocity moves first, then the
+   // position by it, 0.032 s each.
+   F32 accel[3] = { 0.0f, 0.0f,
+                    F32(mData->gravityMod * (GReal(gWorldGravity) * 0.4905)) };
+   if(mData->drag != 0.0f || mData->density != 1.0f)
+   {
+      mInWater = isInWaterT2(getContainer(), mPosition);
+      if(mInWater && mData->drag != 0.0f)
+      {
+         const GReal k = GReal(15.0f) * mData->drag;
+         accel[0] = F32(-mVelocity.x * k + accel[0]);
+         accel[1] = F32(-mVelocity.y * k + accel[1]);
+         accel[2] = F32(-mVelocity.z * k + accel[2]);
+      }
+   }
+   mVelocity.x = F32(GReal(accel[0]) * 0.032f + mVelocity.x);
+   mVelocity.y = F32(GReal(accel[1]) * 0.032f + mVelocity.y);
+   mVelocity.z = F32(GReal(accel[2]) * 0.032f + mVelocity.z);
+   Point3F start = mPosition;
+   Point3F end(F32(GReal(mVelocity.x) * 0.032f + mPosition.x),
+               F32(GReal(mVelocity.y) * 0.032f + mPosition.y),
+               F32(GReal(mVelocity.z) * 0.032f + mPosition.z));
 
-   mVelocity = (bounced - tangent * mData->friction) * mData->elasticity;
+   SceneObject *source = NULL;
+   SceneObject *vehicle = NULL;
+   if(mTicks < 7)
+   {
+      if(mSourceObject)
+         Sim::findObject(mSourceObject, source);
+      if(mVehicleObject)
+         Sim::findObject(mVehicleObject, vehicle);
+   }
+   if(source)
+      source->disableCollision();
+   if(vehicle)
+      vehicle->disableCollision();
+   disableCollision();
 
-      // Off the surface, so the next step does not start inside it.
-   mPosition = info.point + info.normal * 0.05f;
+   bool armedHit = false;
+   RayInfo info;
+
+   // Lava it passes into sets it off where it meets it (0x00634a17).
+   bool lava = false;
+   if(getContainer()->castRay(start, end, WaterObjectType, &info))
+   {
+      WaterObject *water = dynamic_cast<WaterObject *>(info.object);
+      if(water && WaterBlock::isLava(dAtoi(water->getLiquidType())))
+         armedHit = lava = true;
+   }
+
+   if(!armedHit)
+   {
+      F32 rest = 1.0f;
+      for(U32 leg = 0; leg < 5; leg++)
+      {
+         if(F32(mFabs(start.x - end.x)) < 0.0001 &&
+            F32(mFabs(start.y - end.y)) < 0.0001 &&
+            F32(mFabs(start.z - end.z)) < 0.0001)
+         {
+            mPosition = end;
+            break;
+         }
+
+         if(!getContainer()->castRay(start, end,
+                                     sProjectileStaticMask | sLineDamageableMask,
+                                     &info))
+         {
+            mPosition = end;
+            break;
+         }
+
+         // What it hits that is not the world sends its flight again, so
+         // its clients see it come off (0x00634e01).
+         if(!info.object || !(info.object->getTypeMask() & sProjectileStaticMask))
+            setMaskBits(BounceMask);
+
+         if(mTicks > mArmTick)
+         {
+            armedHit = true;
+            break;
+         }
+
+         // The bounce (0x00635001): reflected, less friction along the
+         // surface, times the elasticity.
+         const VectorF n = info.normal;
+         const F32 d2 = F32((GReal(mVelocity.y) * n.y + GReal(mVelocity.x) * n.x +
+                             GReal(mVelocity.z) * n.z) * 2.0);
+         const F32 bz = F32(mVelocity.z - GReal(n.z) * d2);
+         const F32 by = F32(mVelocity.y - GReal(n.y) * d2);
+         const GReal bx = mVelocity.x - GReal(n.x) * d2;
+         const GReal td = GReal(by) * n.y + bx * n.x + GReal(bz) * n.z;
+         const F32 friction = mData->friction;
+         mVelocity.x = F32(F32(bx) - (bx - n.x * td) * friction);
+         mVelocity.y = F32(by - (by - n.y * td) * friction);
+         mVelocity.z = F32(bz - (bz - n.z * td) * friction);
+         mVelocity *= mData->elasticity;
+
+         // The rest of the tick, from 5 cm off the surface.
+         rest = F32((1.0 - GReal(info.t)) * rest);
+         start.set(F32(GReal(n.x) * 0.05f + info.point.x),
+                   F32(GReal(n.y) * 0.05f + info.point.y),
+                   F32(GReal(n.z) * 0.05f + info.point.z));
+         const F32 dtRest = F32(GReal(rest) * 0.001 * 32.0);
+         end.set(F32(GReal(dtRest) * mVelocity.x + start.x),
+                 F32(GReal(dtRest) * mVelocity.y + start.y),
+                 F32(start.z + GReal(dtRest) * mVelocity.z));
+      }
+   }
+
+   // Until its first update has gone out, a crossing of a water surface on
+   // the tick's last leg is noted for it (0x0063536d).
+   if(!lava && !mInitialSent && crossesWater(start, end))
+      mQuickSplash = true;
+
+   enableCollision();
+   if(source)
+      source->enableCollision();
+   if(vehicle)
+      vehicle->enableCollision();
+
+   if(armedHit)
+   {
+      // It goes off where it hit, still, and is deleted 13 ticks on
+      // (0x00634e2d, 0x00634fed).
+      mPosition = info.point;
+      mImpactNormal = info.normal;
+      mVelocity.set(0.0f, 0.0f, 0.0f);
+      const U32 hitMask = info.object ? info.object->getTypeMask() : 0;
+      mMarks = (hitMask & sProjectileWorldMask) != 0;
+      mFlying = false;
+      MatrixF mat(true);
+      mat.setPosition(mPosition);
+      setTransform(mat);
+      explode();
+      mRetireTicks = 12;
+      return;
+   }
+
+   MatrixF mat(true);
+   mat.setPosition(mPosition);
+   setTransform(mat);
+}
+
+void ProjectileT2::step(F32 dt)
+{
+      // no gravity of its own holds its line.
+   mVelocity.z += gWorldGravity * WorldGravityScale * mData->gravityMod * dt;
+
+   SceneObject *source = NULL;
+   SceneObject *vehicle = NULL;
+   if(mNoSourceHit > 0.0f)
+   {
+      mNoSourceHit -= dt;
+      if(mSourceObject)
+         Sim::findObject(mSourceObject, source);
+      if(mVehicleObject)
+         Sim::findObject(mVehicleObject, vehicle);
+   }
+
+   // HH: Modified for Tribes 2 compatibility.
+   // A bounce spends only the part of the tick it took to get there: retail
+   // flies the rest from just off the surface, up to five legs a tick
+   // (0x00634c0a, the rest of the tick at 0x00635175).
+   Point3F from = mPosition;
+   F32 rest = 1.0f;
+   for(U32 leg = 0; leg < 5; leg++)
+   {
+      const Point3F to = from + mVelocity * (dt * rest);
+      if(mFabs(to.x - from.x) < 0.0001f && mFabs(to.y - from.y) < 0.0001f &&
+         mFabs(to.z - from.z) < 0.0001f)
+      {
+         mPosition = to;
+         return;
+      }
+
+      if(source)
+         source->disableCollision();
+      if(vehicle)
+         vehicle->disableCollision();
+
+      RayInfo info;
+      disableCollision();
+      const bool hit = getContainer()->castRay(from, to,
+                                               sProjectileCollisionMask, &info);
+      enableCollision();
+
+      if(source)
+         source->enableCollision();
+      if(vehicle)
+         vehicle->enableCollision();
+
+      if(!hit)
+      {
+         mPosition = to;
+         return;
+      }
+
+      mPosition = info.point;
+      mImpactNormal = info.normal;
+
+      const U32 hitMask = info.object ? info.object->getTypeMask() : 0;
+
+         // Only the ground and a building are marked (0x0062e09b, where the
+         // mask is Tribes 2's Terrain and Interior); a shot that hits a
+         // player, a vehicle or a deployable leaves nothing behind.
+      mMarks = (hitMask & sProjectileWorldMask) != 0;
+
+      const bool damageable = (hitMask & sProjectileDamageableMask) != 0 &&
+                              (hitMask & sProjectileWorldMask) == 0;
+
+         // A disc goes off on the first thing it touches; a grenade bounces
+         // until its arming delay has run and goes off on the first thing
+         // after that (0x00634e0f); an energy bolt also goes off on anything
+         // it can damage, however young it is (0x0069588e).
+      if(!mBounces || mAge * 1000.0f > F32(mData->armingDelayMS) ||
+         (mStopsOnDamageable && damageable))
+      {
+         mPendingTarget = 0;
+         if(damageable && info.object)
+            mPendingTarget = info.object->getId();
+
+         // HH: Modified for Tribes 2 compatibility.
+         // A disc works out when its flight meets what ends it, in whole
+         // milliseconds rounded down, and goes off on the first tick whose
+         // start is at or past that time (0x0062e07d). The flight stops at
+         // what it hit and goes off a tick later; one that meets it within
+         // the first millisecond of a tick goes off on that tick, from where
+         // the tick began, without moving. A grenade's family goes off where
+         // it hit, on the tick it hit (0x00634e2d).
+         if(!mBounces && (info.point - from).len() < mVelocity.len() * 0.001f)
+         {
+            mPosition = from;
+            mFlying = false;
+            const Point3F at = info.point;
+            SimObjectId target = mPendingTarget;
+            mPendingTarget = 0;
+            ShapeBase *shape = NULL;
+            if(isServerObject() && target && Sim::findObject(target, shape))
+               mData->collisionCallback(this, shape, 1.0f, at,
+                                           mImpactNormal);
+            explodeAt(at);
+            return;
+         }
+
+         if(mBounces || !isServerObject())
+         {
+            endFlight();
+            return;
+         }
+
+         mPendingHit = true;
+         return;
+      }
+
+      // HH: Added for Tribes 2 compatibility.
+      // A grenade launched from a muzzle clamped onto a field starts its
+      // flight on the field's face, where the box test names no normal and
+      // the container makes one up (straight up). Retail's box test leaves
+      // that normal unset (see ForceFieldBare::entryFaceNormal) and its
+      // grenade came back off the field, so the face the leg starts on
+      // stands in.
+      if(info.t == 0.0f)
+         if(ForceFieldBare *field = dynamic_cast<ForceFieldBare *>(info.object))
+            field->entryFaceNormal(from, to, &info.normal);
+
+      const Point3F bounced =
+         mVelocity - info.normal * (mDot(mVelocity, info.normal) * 2.0f);
+      const Point3F tangent =
+         bounced - info.normal * mDot(bounced, info.normal);
+
+      mVelocity = (bounced - tangent * mData->friction) * mData->elasticity;
+
+         // Off the surface, so the next leg does not start inside it.
+      rest *= 1.0f - info.t;
+      from = info.point + info.normal * 0.05f;
+      mPosition = from;
+   }
+}
+
+/// The tick after a server's flight reached what ends it: the direct hit, if
+/// it takes one, and the explosion where the flight stopped.
+void ProjectileT2::endFlight()
+{
+   mPendingHit = false;
+   mFlying = false;
+
+      // A direct hit is the target's damage before the explosion, which is
+      // the datablock's onCollision.
+   ShapeBase *target = NULL;
+   if(isServerObject() && mPendingTarget &&
+      Sim::findObject(mPendingTarget, target))
+      mData->collisionCallback(this, target, 1.0f, mPosition,
+                                  mImpactNormal);
+   mPendingTarget = 0;
+
+   explode();
 }
 
 void ProjectileT2::prepRenderImage(SceneRenderState *state)
@@ -1454,30 +3171,41 @@ void ProjectileT2::drawGlow(const SceneRenderState *state, F32 clear)
    }
 }
 
-#define IMPLEMENT_PROJECTILE_T2( className, stopsOnDamageable )              \
+// HH: The grenade family is the classes whose layout names a velocity, and
+// which bounce; the linear family flies its direction at the datablock's speed.
+#define IMPLEMENT_PROJECTILE_T2( className, stopsOnDamageable, grenade,      \
+                                 grenadeFlight )                             \
    class className : public ProjectileT2                                     \
    {                                                                         \
       typedef ProjectileT2 Parent;                                           \
    public:                                                                   \
-      className() { mStopsOnDamageable = stopsOnDamageable; }                \
+      className()                                                            \
+      {                                                                      \
+         mStopsOnDamageable = stopsOnDamageable;                             \
+         mGrenadeFamily = grenade;                                           \
+         mGrenadeFlight = grenadeFlight;                                     \
+         mFlare = !dStrcmp(#className, "FlareProjectile");                   \
+      }                                                                      \
       DECLARE_CONOBJECT(className);                                          \
    };                                                                        \
    IMPLEMENT_CO_NETOBJECT_V1(className);                                     \
    ConsoleDocClass( className, "@brief A Tribes 2 projectile.\n\n@internal" )
 
-IMPLEMENT_PROJECTILE_T2( EnergyProjectile, true );
-IMPLEMENT_PROJECTILE_T2( GrenadeProjectile, false );
-IMPLEMENT_PROJECTILE_T2( LinearFlareProjectile, false );
-IMPLEMENT_PROJECTILE_T2( LinearProjectile, false );
-IMPLEMENT_PROJECTILE_T2( TracerProjectile, false );
+IMPLEMENT_PROJECTILE_T2( EnergyProjectile, true, true, false );
+IMPLEMENT_PROJECTILE_T2( GrenadeProjectile, false, true, true );
+IMPLEMENT_PROJECTILE_T2( FlareProjectile, false, true, false );
+IMPLEMENT_PROJECTILE_T2( BombProjectile, false, true, false );
+IMPLEMENT_PROJECTILE_T2( LinearFlareProjectile, false, false, false );
+IMPLEMENT_PROJECTILE_T2( LinearProjectile, false, false, false );
+IMPLEMENT_PROJECTILE_T2( TracerProjectile, false, false, false );
 
 //----------------------------------------------------------------------------
 
 /// What both of Tribes 2's beams are drawn with. A sniper shot names twelve
 /// textures and a targeting beam four, each in its own order.
-class BeamProjectileDataT2 : public DataBlockT2
+class BeamProjectileDataT2 : public ProjectileDataT2
 {
-   typedef DataBlockT2 Parent;
+   typedef ProjectileDataT2 Parent;
 
 public:
    enum { MaxTextures = 12 };
@@ -1493,14 +3221,19 @@ public:
    F32    maxFlareSize;    ///< pixels
    F32    pulseSpeed;
    F32    pulseLength;
-   U32    explosionId;
-   U32    splashId;
+   F32    headMultiplier;  ///< what a sniper shot does to a head
    String textureName[MaxTextures];
    GFXTexHandle texture[MaxTextures];
 
    BeamProjectileDataT2();
    bool unpackData(BitStream *stream, U32 classId);
    bool preload(bool server, String &errorStr);
+
+      // HH: Added for Tribes 2 compatibility.
+   static void initPersistFields();
+   void publishT2Data() override;
+   void publishT2Strings() override;
+   void readT2Strings() override;
 
    DECLARE_CONOBJECT(BeamProjectileDataT2);
 };
@@ -1523,8 +3256,7 @@ BeamProjectileDataT2::BeamProjectileDataT2()
      maxFlareSize(400.0f),
      pulseSpeed(6.0f),
      pulseLength(0.15f),
-     explosionId(0),
-     splashId(0)
+     headMultiplier(1.0f)
 {
 }
 
@@ -1559,16 +3291,8 @@ bool BeamProjectileDataT2::unpackData(BitStream *stream, U32 classId)
       pulseSpeed = value;
    if(T2Layout::lastDataBlockField(T2Layout::T2DbBeamPulseLength, &value))
       pulseLength = value;
-   if(T2Layout::lastDataBlockWord(T2Layout::T2DbExplosion, &word))
-      explosionId = word;
-   if(T2Layout::lastDataBlockWord(T2Layout::T2DbProjectileSplash, &word))
-      splashId = word;
-
-      // The shape ProjectileData names comes first; the textures are every
-      // string after it.
-   const Vector<String> &strings = T2Layout::lastStrings();
-   for(U32 i = 0; i < MaxTextures && i + 1 < strings.size(); i++)
-      textureName[i] = strings[i + 1];
+   if(T2Layout::lastDataBlockField(T2Layout::T2DbBeamHeadMultiplier, &value))
+      headMultiplier = value;
 
    return true;
 }
@@ -1587,19 +3311,117 @@ bool BeamProjectileDataT2::preload(bool server, String &errorStr)
    return true;
 }
 
-#define IMPLEMENT_BEAM_DATA_T2( className )                                  \
+// HH: What a beam's scripts name, and what its body carries. Nothing sets its
+// textures: every body a retail server sends has the twelve its engine was
+// built with, so those are the defaults here.
+void BeamProjectileDataT2::initPersistFields()
+{
+   Parent::initPersistFields();
+
+   addField("maxRifleRange",      TYPEID< F32 >(),
+      Offset(range, BeamProjectileDataT2), "How far it reaches.");
+   addField("rifleHeadMultiplier", TYPEID< F32 >(),
+      Offset(headMultiplier, BeamProjectileDataT2),
+      "What a hit on the head is worth.");
+   addField("beamColor",          TYPEID< ColorF >(),
+      Offset(color, BeamProjectileDataT2), "The colour it is drawn in.");
+   addField("fadeTime",           TYPEID< F32 >(),
+      Offset(fadeTime, BeamProjectileDataT2), "Seconds it takes to go.");
+   addField("startBeamWidth",     TYPEID< F32 >(),
+      Offset(startWidth, BeamProjectileDataT2), "How wide it leaves at.");
+   addField("endBeamWidth",       TYPEID< F32 >(),
+      Offset(endWidth, BeamProjectileDataT2), "And how wide it arrives.");
+   addField("pulseBeamWidth",     TYPEID< F32 >(),
+      Offset(pulseWidth, BeamProjectileDataT2), "The pulse that runs along it.");
+   addField("beamFlareAngle",     TYPEID< F32 >(),
+      Offset(flareAngle, BeamProjectileDataT2),
+      "Degrees off the beam its flare shows within.");
+   addField("minFlareSize",       TYPEID< F32 >(),
+      Offset(minFlareSize, BeamProjectileDataT2), "The least that flare is.");
+   addField("maxFlareSize",       TYPEID< F32 >(),
+      Offset(maxFlareSize, BeamProjectileDataT2), "And the most, in pixels.");
+   addField("pulseSpeed",         TYPEID< F32 >(),
+      Offset(pulseSpeed, BeamProjectileDataT2), "How fast the pulse runs.");
+   addField("pulseLength",        TYPEID< F32 >(),
+      Offset(pulseLength, BeamProjectileDataT2), "And how long it is.");
+   addField("textureName",        TypeRealString,
+      Offset(textureName, BeamProjectileDataT2), MaxTextures,
+      "The textures it is drawn with.");
+}
+
+void BeamProjectileDataT2::publishT2Data()
+{
+   Parent::publishT2Data();
+
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbBeamRange, range);
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbBeamHeadMultiplier,
+                                   headMultiplier);
+   T2Layout::publishDataBlockWord(T2Layout::T2DbBeamColor,
+                                  T2Layout::t2ColorWord(color));
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbBeamFadeTime, fadeTime);
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbBeamStartWidth, startWidth);
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbBeamEndWidth, endWidth);
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbBeamPulseWidth, pulseWidth);
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbBeamFlareAngle, flareAngle);
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbBeamMinFlareSize, minFlareSize);
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbBeamMaxFlareSize, maxFlareSize);
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbBeamPulseSpeed, pulseSpeed);
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbBeamPulseLength, pulseLength);
+
+   // Two more a sniper's body carries that no script sets: a colour of
+   // 0xffe60000 and a one.
+   T2Layout::publishDataBlockWord(T2Layout::T2DbBeamHitColor, 0xff000066);
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbBeamHitScale, 1.0f);
+}
+
+void BeamProjectileDataT2::publishT2Strings()
+{
+   for(U32 i = 0; i < MaxTextures; i++)
+      T2Layout::publishDataBlockString(T2Layout::T2DbProjectileString + i,
+                                       textureName[i].c_str());
+}
+
+void BeamProjectileDataT2::readT2Strings()
+{
+   for(U32 i = 0; i < MaxTextures; i++)
+   {
+      const char *at = T2Layout::lastDataBlockString(
+                          T2Layout::T2DbProjectileString + i);
+      if(at)
+         textureName[i] = at;
+   }
+}
+
+// The textures each of them is built with, which its scripts never name.
+static const char *const sT2SniperTextures[] =
+{
+   "special/flare", "special/nonlingradient",
+   "special/laserrip01", "special/laserrip02", "special/laserrip03",
+   "special/laserrip04", "special/laserrip05", "special/laserrip06",
+   "special/laserrip07", "special/laserrip08", "special/laserrip09",
+   "special/sniper00", NULL
+};
+
+static const char *const sT2TargetTextures[] = { NULL };
+
+#define IMPLEMENT_BEAM_DATA_T2( className, defaults )                        \
    class className : public BeamProjectileDataT2                             \
    {                                                                         \
       typedef BeamProjectileDataT2 Parent;                                   \
    public:                                                                   \
+      className()                                                            \
+      {                                                                      \
+         for(U32 i = 0; i < MaxTextures && defaults[i]; i++)                 \
+            textureName[i] = defaults[i];                                    \
+      }                                                                      \
       DECLARE_CONOBJECT(className);                                          \
    };                                                                        \
    IMPLEMENT_CO_DATABLOCK_V1(className);                                     \
    ConsoleDocClass( className, "@brief A Tribes 2 beam's datablock."         \
                                "\n\n@internal" )
 
-IMPLEMENT_BEAM_DATA_T2( SniperProjectileData );
-IMPLEMENT_BEAM_DATA_T2( TargetProjectileData );
+IMPLEMENT_BEAM_DATA_T2( SniperProjectileData, sT2SniperTextures );
+IMPLEMENT_BEAM_DATA_T2( TargetProjectileData, sT2TargetTextures );
 
 //----------------------------------------------------------------------------
 
@@ -1627,6 +3449,12 @@ protected:
    bool    mFollow;
    SimObjectId mSourceObject;
    U32     mSourceSlot;
+      /// Where a server's scripts fired it from and the way it was aimed, and
+      /// the source and slot they named, which its body says.
+   Point3F mInitialPosition;
+   VectorF mInitialDirection;
+   S32     mLaunchSource;
+   S32     mLaunchSlot;
    GFXStateBlockRef mBeamSB;
    GFXStateBlockRef mFlareSB;
    GFXStateBlockRef mGlowSB;
@@ -1641,13 +3469,27 @@ protected:
 
 public:
    BeamProjectileT2();
+   static void initPersistFields();
 
    bool onAdd();
    void onRemove();
    bool onNewDataBlock(GameBaseData *dptr, bool reload);
    void onT2BodyRead(const T2Layout::Body &body);
+   void getT2Body(T2Layout::Body *body, bool isInitial, U32 mask,
+                  NetConnection *conn) const;
+   void processTick(const Move *move);
    void advanceTime(F32 dt);
    void prepRenderImage(SceneRenderState *state);
+
+   /// Where a targeting beam is on something, as the scripts' getTargetPoint
+   /// has it; false while it reaches nothing.
+   bool getTargetPoint(Point3F *point) const
+   {
+      if(!mHit)
+         return false;
+      *point = mEnd;
+      return true;
+   }
 
    DECLARE_CONOBJECT(BeamProjectileT2);
 };
@@ -1673,9 +3515,34 @@ BeamProjectileT2::BeamProjectileT2()
      mWet(false),
      mFollow(false),
      mSourceObject(0),
-     mSourceSlot(0)
+     mSourceSlot(0),
+     mInitialPosition(0.0f, 0.0f, 0.0f),
+     mInitialDirection(0.0f, 0.0f, 0.0f),
+     mLaunchSource(0),
+     mLaunchSlot(0)
 {
    mTypeMask |= ProjectileObjectType;
+}
+
+// HH: Added for Tribes 2 compatibility. A server's scripts fire a beam from
+// its muzzle and state where, and which way it was aimed, the same as a
+// projectile is fired.
+void BeamProjectileT2::initPersistFields()
+{
+   Parent::initPersistFields();
+
+   addField("initialPosition",  TYPEID< Point3F >(),
+      Offset(mInitialPosition, BeamProjectileT2),
+      "Where it starts, which is the muzzle point of what fired it.");
+   addField("initialDirection", TYPEID< Point3F >(),
+      Offset(mInitialDirection, BeamProjectileT2),
+      "And the way it was aimed.");
+   addField("sourceObject",     TYPEID< S32 >(),
+      Offset(mLaunchSource, BeamProjectileT2),
+      "What fired it, which its body names so a client can follow it.");
+   addField("sourceSlot",       TYPEID< S32 >(),
+      Offset(mLaunchSlot, BeamProjectileT2),
+      "The image slot it was fired from.");
 }
 
 bool BeamProjectileT2::onAdd()
@@ -1688,6 +3555,37 @@ bool BeamProjectileT2::onAdd()
    setGlobalBounds();
    resetWorldBox();
    addToScene();
+
+   // A server has no source to follow, so it works out where a fixed beam
+   // ends with the same cast a client makes, and says so in its body.
+   if(isServerObject() && mData && !mInitialDirection.isZero())
+   {
+      VectorF aim = mInitialDirection;
+      aim.normalizeSafe();
+
+      mStart = mInitialPosition;
+      mEnd = mStart + aim * mData->range;
+
+      SceneContainer *container = getContainer();
+      ShapeBase *src = dynamic_cast<ShapeBase *>(
+         Sim::findObject(SimObjectId(mLaunchSource)));
+      RayInfo info;
+      if(container)
+      {
+         if(src)
+            src->disableCollision();
+         mHit = container->castRay(mStart, mEnd,
+                                   sProjectileCollisionMask | WaterObjectType,
+                                   &info);
+         if(src)
+            src->enableCollision();
+      }
+      if(mHit)
+      {
+         mEnd = info.point;
+         mWet = info.object && (info.object->getTypeMask() & WaterObjectType);
+      }
+   }
 
    if(isClientObject() && mData && mFades)
    {
@@ -1792,6 +3690,75 @@ void BeamProjectileT2::onT2BodyRead(const T2Layout::Body &body)
       mEndFrom = mEnd;
       mEndTo = body.explodePoint;
       mEase = 0.0f;
+   }
+}
+
+// HH: Added for Tribes 2 compatibility. The first body is the whole beam: where
+// it starts and ends, whether it hit and whether that was water, and the source
+// and slot a targeting beam follows the aim of. A client works the follow out
+// for itself, so the body only has to name the source.
+void BeamProjectileT2::getT2Body(T2Layout::Body *body, bool isInitial, U32 mask,
+                                 NetConnection *conn) const
+{
+   Parent::getT2Body(body, isInitial, mask, conn);
+
+   body->hasRotation = false;
+   body->hasScale = false;
+   body->flightWords = true;
+
+   if(!isInitial)
+      return;
+
+   const S32 ghost = launchSourceGhost(SimObjectId(mLaunchSource), conn);
+
+   body->beamInitial = true;
+   body->hasPosition = true;
+   body->position = mStart;
+   body->hasExplodePoint = true;
+   body->explodePoint = mEnd;
+   body->beamHit = mHit;
+   body->beamWet = mWet;
+   body->beamFollow = !mFades && ghost >= 0;
+   body->hasBeamEnergy = true;
+   body->beamEnergy = 1.0f;
+
+   if(ghost >= 0)
+   {
+      body->hasSourceObject = true;
+      body->sourceObject = U32(ghost);
+      body->sourceSlot = U32(mLaunchSlot);
+   }
+}
+
+void BeamProjectileT2::processTick(const Move *move)
+{
+   Parent::processTick(move);
+
+   // A targeting beam's end follows where its source aims on the server
+   // too (0x006493d0), so getTargetPoint gives what it is on when it is let
+   // go: the bomber's beacon goes there (BomberTargetingImage::deconstruct).
+   if(!isServerObject() || mFades || !mData)
+      return;
+
+   ShapeBase *src = NULL;
+   if(!mLaunchSource || !Sim::findObject(SimObjectId(mLaunchSource), src))
+      return;
+
+   VectorF aim;
+   src->getMuzzlePoint(mLaunchSlot, &mStart);
+   src->getMuzzleVector(mLaunchSlot, &aim);
+   mEnd = mStart + aim * mData->range;
+
+   RayInfo info;
+   src->disableCollision();
+   mHit = getContainer()->castRay(mStart, mEnd,
+                                  sProjectileCollisionMask | WaterObjectType,
+                                  &info);
+   src->enableCollision();
+   if(mHit)
+   {
+      mEnd = info.point;
+      mWet = info.object && (info.object->getTypeMask() & WaterObjectType);
    }
 }
 
@@ -2063,6 +4030,20 @@ void BeamProjectileT2::renderBeam(ObjectRenderInst *, SceneRenderState *state,
 IMPLEMENT_BEAM_T2( SniperProjectile, true,  0.32f );
 IMPLEMENT_BEAM_T2( TargetProjectile, false, 0.15f );
 
+DefineEngineMethod( TargetProjectile, getTargetPoint, const char *, (),,
+   "@brief Where the beam is on something, and 0, or \"0 0 0 -1\" while it "
+   "reaches nothing.\n\n@internal" )
+{
+   // 0x00647990.
+   Point3F point;
+   if(!object->getTargetPoint(&point))
+      return "0 0 0 -1";
+
+   char *ret = Con::getReturnBuffer(256);
+   dSprintf(ret, 256, "%f %f %f %d", point.x, point.y, point.z, 0);
+   return ret;
+}
+
 //----------------------------------------------------------------------------
 
 /// What a repair beam's datablock says about how it is drawn. It shares only
@@ -2071,9 +4052,9 @@ IMPLEMENT_BEAM_T2( TargetProjectile, false, 0.15f );
 /// texture runs along it, how often that texture repeats, how often it leaves
 /// a fading copy of itself behind and how long one of those lives, and the
 /// angle off the muzzle it will still be drawn at.
-class RepairProjectileDataT2 : public DataBlockT2
+class RepairProjectileDataT2 : public ProjectileDataT2
 {
-   typedef DataBlockT2 Parent;
+   typedef ProjectileDataT2 Parent;
 
 public:
    F32    range;
@@ -2084,13 +4065,22 @@ public:
    F32    blurFreq;
    F32    blurLifetime;
    F32    cutoffAngle;      ///< degrees
-   U32    soundId;
    String textureName[3];
    GFXTexHandle texture[3];
 
    RepairProjectileDataT2();
    bool unpackData(BitStream *stream, U32 classId);
    bool preload(bool server, String &errorStr);
+
+      // HH: Added for Tribes 2 compatibility.
+   static void initPersistFields();
+   void publishT2Data() override;
+   void publishT2Strings() override;
+   void readT2Strings() override;
+
+      /// How many strings its own middle carries: two for a repair beam and
+      /// three for an ELF.
+   virtual U32 beamStrings() const { return 2; }
 
    DECLARE_CONOBJECT(RepairProjectileDataT2);
 };
@@ -2109,9 +4099,11 @@ RepairProjectileDataT2::RepairProjectileDataT2()
      texRepeat(0.2f),
      blurFreq(10.0f),
      blurLifetime(1.0f),
-     cutoffAngle(25.0f),
-     soundId(0)
+     cutoffAngle(25.0f)
 {
+   // What every repair beam a retail server sends is drawn with.
+   textureName[0] = "special/redbump2";
+   textureName[1] = "special/redflare";
 }
 
 bool RepairProjectileDataT2::unpackData(BitStream *stream, U32 classId)
@@ -2137,17 +4129,66 @@ bool RepairProjectileDataT2::unpackData(BitStream *stream, U32 classId)
       blurLifetime = value;
    if(T2Layout::lastDataBlockField(T2Layout::T2DbRepairCutoffAngle, &value))
       cutoffAngle = value;
-   if(T2Layout::lastDataBlockWord(T2Layout::T2DbProjectileSound, &word))
-      soundId = word;
-
-      // The shape name comes first, as it does for every projectile; the
-      // beam's textures are the strings after it -- two for a repair beam,
-      // three for an ELF.
-   const Vector<String> &strings = T2Layout::lastStrings();
-   for(U32 i = 0; i < 3 && i + 1 < strings.size(); i++)
-      textureName[i] = strings[i + 1];
-
    return true;
+}
+
+// HH: A repair beam's own run. Its two textures are the ones retail's engine
+// is built with, which no script names.
+void RepairProjectileDataT2::initPersistFields()
+{
+   Parent::initPersistFields();
+
+   addField("beamRange",   TYPEID< F32 >(), Offset(range, RepairProjectileDataT2),
+      "How far it reaches.");
+   addField("beamWidth",   TYPEID< F32 >(), Offset(width, RepairProjectileDataT2),
+      "How wide it is drawn.");
+   addField("numSegments", TYPEID< S32 >(), Offset(segments, RepairProjectileDataT2),
+      "How many lengths it is drawn in.");
+   addField("texRepeat",   TYPEID< F32 >(), Offset(texRepeat, RepairProjectileDataT2),
+      "How often its texture repeats along it.");
+   addField("blurFreq",    TYPEID< F32 >(), Offset(blurFreq, RepairProjectileDataT2),
+      "How fast it shimmers.");
+   addField("blurLifetime",TYPEID< F32 >(), Offset(blurLifetime, RepairProjectileDataT2),
+      "And how long a shimmer lasts.");
+   addField("cutoffAngle", TYPEID< F32 >(), Offset(cutoffAngle, RepairProjectileDataT2),
+      "Degrees off aim it will still hold a target within.");
+   addField("textures",    TypeRealString,
+      Offset(textureName, RepairProjectileDataT2), 3,
+      "The beam's textures, two for a repair gun and three for an ELF.");
+}
+
+void RepairProjectileDataT2::publishT2Data()
+{
+   Parent::publishT2Data();
+
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbBeamRange, range);
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbRepairWidth, width);
+   T2Layout::publishDataBlockWord(T2Layout::T2DbRepairSegments, segments);
+   // The node between its segments and its texture repeat, which every body
+   // carries as a one and no script sets.
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbRepairSpeed, speed);
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbRepairTexRepeat, texRepeat);
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbRepairBlurFreq, blurFreq);
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbRepairBlurLifetime, blurLifetime);
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbRepairCutoffAngle, cutoffAngle);
+}
+
+void RepairProjectileDataT2::publishT2Strings()
+{
+   for(U32 i = 0; i < beamStrings(); i++)
+      T2Layout::publishDataBlockString(T2Layout::T2DbProjectileString + i,
+                                       textureName[i].c_str());
+}
+
+void RepairProjectileDataT2::readT2Strings()
+{
+   for(U32 i = 0; i < beamStrings(); i++)
+   {
+      const char *at = T2Layout::lastDataBlockString(
+                          T2Layout::T2DbProjectileString + i);
+      if(at)
+         textureName[i] = at;
+   }
 }
 
 bool RepairProjectileDataT2::preload(bool server, String &errorStr)
@@ -2295,9 +4336,12 @@ protected:
 public:
    RepairProjectileT2();
 
+   static void initPersistFields();
    bool onAdd();
    void onRemove();
    bool onNewDataBlock(GameBaseData *dptr, bool reload);
+   void getT2Body(T2Layout::Body *body, bool isInitial, U32 mask,
+                  NetConnection *conn) const;
    void onT2BodyRead(const T2Layout::Body &body);
    virtual void advanceTime(F32 dt);
    void prepRenderImage(SceneRenderState *state);
@@ -2332,6 +4376,60 @@ RepairProjectileT2::RepairProjectileT2()
       mBlur[i].life  = 0.0f;
       mBlur[i].alpha = 0.0f;
    }
+}
+
+// HH: Added for Tribes 2 compatibility. A server's scripts make a repair beam
+// with `new RepairProjectile() { dataBlock = DefaultRepairBeam;
+// initialDirection = ...; initialPosition = ...; sourceObject = %player;
+// sourceSlot = $WeaponSlot; targetObject = %player.repairing; }`
+// (repairpack.cs). Without these the beam had no ends to send, and no client
+// drew it. Its start and aim are left out: a client places both ends from
+// the objects every frame.
+void RepairProjectileT2::initPersistFields()
+{
+   Parent::initPersistFields();
+
+   addField("sourceObject", TYPEID< S32 >(),
+      Offset(mSourceObject, RepairProjectileT2),
+      "What the beam leaves from.");
+   addField("sourceSlot",   TYPEID< S32 >(),
+      Offset(mSourceSlot, RepairProjectileT2),
+      "The image slot on the source the beam leaves by.");
+   addField("targetObject", TYPEID< S32 >(),
+      Offset(mTargetObject, RepairProjectileT2),
+      "What the beam has hold of.");
+}
+
+// HH: Added for Tribes 2 compatibility. RepairProjectile::packUpdate
+// (0x006453f0): an initial body names the source, its slot and the target by
+// their ghost indices, and only when the connection has ghosted both;
+// otherwise it says neither and the client draws nothing.
+void RepairProjectileT2::getT2Body(T2Layout::Body *body, bool isInitial,
+                                   U32 mask, NetConnection *conn) const
+{
+   Parent::getT2Body(body, isInitial, mask, conn);
+
+   body->hasRotation = false;
+   body->hasScale = false;
+
+   if(!isInitial)
+      return;
+
+   body->beamInitial = true;
+
+   const S32 source = launchSourceGhost(mSourceObject, conn);
+   const S32 target = launchSourceGhost(mTargetObject, conn);
+   if(source < 0 || target < 0)
+      return;
+
+      // The flag in front of the source is the one a flight's source sits
+      // behind, which goes out only with a flight's words.
+   body->flightWords = true;
+   body->hasSourceObject = true;
+   body->sourceObject = U32(source);
+   body->sourceSlot = getMin(mSourceSlot, U32(ShapeBase::MaxMountedImages - 1));
+   body->hasBeamTarget = true;
+   body->beamTarget = U32(target);
 }
 
 bool RepairProjectileT2::onAdd()
@@ -2679,6 +4777,11 @@ public:
    F32 lightningWidth;
    F32 lightningDist;
 
+      /// The sparks it throws, which its body carries as the one datablock of
+      /// its own.
+   ParticleEmitterData *emitter;
+   U32                  emitterId;
+
    /// The cosine of the half-angle the gun will hold a target within.
    /// Tribes 2 calls the angle beamHitWidth, keeps it in degrees, clamps it
    /// to ninety and takes the cosine once in preload (0x0064aa14). It is not
@@ -2688,6 +4791,37 @@ public:
 
    ELFProjectileDataT2();
    bool unpackData(BitStream *stream, U32 classId);
+
+      /// ELFProjectileData::calculateAim (0x0064aba0): straight at the
+      /// target, at once, if it is within the beam's range.
+   bool calculateAim(const Point3F &targetPos, const Point3F &targetVel,
+                     const Point3F &sourcePos, const Point3F &sourceVel,
+                     Point3F *outMin, F32 *outMinTime,
+                     Point3F *outMax, F32 *outMaxTime)
+   {
+      using namespace retailMathT2;
+
+      const Real dx = Real(targetPos.x) - sourcePos.x;
+      const Real dy = Real(targetPos.y) - sourcePos.y;
+      const Real dz = Real(targetPos.z) - sourcePos.z;
+      const F32 dist = sqrtF(dy * dy + dx * dx + dz * dz);
+      if(dist > range)
+         return noAim(outMin, outMinTime, outMax, outMaxTime);
+
+      Point3F aim;
+      aim.set(F32(dx), F32(dy), F32(dz));
+      *outMinTime = 0.0f;
+      normalize(aim);
+      *outMin = aim;
+      *outMax = aim;
+      *outMaxTime = *outMinTime;
+      return true;
+   }
+
+      // HH: Added for Tribes 2 compatibility.
+   static void initPersistFields();
+   void publishT2Data() override;
+   U32 beamStrings() const override { return 3; }
 
    DECLARE_CONOBJECT(ELFProjectileDataT2);
 };
@@ -2701,12 +4835,60 @@ ConsoleDocClass( ELFProjectileDataT2,
 ELFProjectileDataT2::ELFProjectileDataT2()
    : lightningWidth(0.1f),
      lightningDist(0.15f),
+     emitter(NULL),
+     emitterId(0),
      hitAngleCos(mCos(mDegToRad(30.0f)))
 {
    width = 0.1f;
    speed = 9.0f;
    texRepeat = 0.25f;
    range = 38.0f;
+
+   // Its textures start empty, as a retail server's do.
+   textureName[0] = "";
+   textureName[1] = "";
+   textureName[2] = "";
+}
+
+// HH: An ELF beam's own run: the beam, and the lightning that crawls along it.
+void ELFProjectileDataT2::initPersistFields()
+{
+   Parent::initPersistFields();
+
+   addField("mainBeamWidth",  TYPEID< F32 >(),
+      Offset(width, ELFProjectileDataT2), "How wide the beam is drawn.");
+   addField("mainBeamSpeed",  TYPEID< F32 >(),
+      Offset(speed, ELFProjectileDataT2), "How fast its texture runs along it.");
+   addField("mainBeamRepeat", TYPEID< F32 >(),
+      Offset(texRepeat, ELFProjectileDataT2), "And how often that repeats.");
+   addField("lightningWidth", TYPEID< F32 >(),
+      Offset(lightningWidth, ELFProjectileDataT2),
+      "How wide the lightning along it is.");
+   addField("lightningDist",  TYPEID< F32 >(),
+      Offset(lightningDist, ELFProjectileDataT2),
+      "And how far it strays from the beam.");
+   addField("emitter",        TYPEID< ParticleEmitterData >(),
+      Offset(emitter, ELFProjectileDataT2),
+      "The sparks it throws where it lands.");
+}
+
+void ELFProjectileDataT2::publishT2Data()
+{
+   // Not RepairProjectileDataT2's run: an ELF keeps the same members in
+   // different nodes, and carries no blur or cutoff at all.
+   ProjectileDataT2::publishT2Data();
+
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbBeamRange, range);
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbElfBeamWidth, width);
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbElfBeamSpeed, speed);
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbElfBeamRepeat, texRepeat);
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbElfLightningWidth, lightningWidth);
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbElfLightningDist, lightningDist);
+
+   const U32 id = emitter ? emitter->getId() - DataBlockObjectIdFirst
+                          : emitterId;
+   if(id)
+      T2Layout::publishDataBlockWord(T2Layout::T2DbElfEmitter, id);
 }
 
 bool ELFProjectileDataT2::unpackData(BitStream *stream, U32 classId)
@@ -2725,6 +4907,10 @@ bool ELFProjectileDataT2::unpackData(BitStream *stream, U32 classId)
       lightningWidth = value;
    if(T2Layout::lastDataBlockField(T2Layout::T2DbElfLightningDist, &value))
       lightningDist = value;
+
+   U32 word;
+   if(T2Layout::lastDataBlockWord(T2Layout::T2DbElfEmitter, &word))
+      emitterId = word + DataBlockObjectIdFirst;
 
    return true;
 }
@@ -2758,6 +4944,24 @@ class ELFProjectileT2 : public RepairProjectileT2
    bool    mBlocked;
    GFXStateBlockRef mBoltSB;
 
+   // HH: Added for Tribes 2 compatibility. The server's half of the beam:
+   // what it has hold of, which it looks for itself every tick.
+   enum
+   {
+      TargetMask = Parent::NextFreeMask << 0,
+      NextFreeMask = Parent::NextFreeMask << 1
+   };
+
+   SimObjectPtr<ShapeBase> mTarget;
+
+   void findTarget();
+   static Point3F boxCentre(const SceneObject *obj);
+   static Point3F holdPoint(SceneObject *obj);
+   bool holdable(ShapeBase *obj, const Point3F &start, const VectorF &aim,
+                 bool *keep);
+   void holdTarget(ShapeBase *obj);
+   void zapTarget(ShapeBase *target, const char *callback);
+
    void clipToTarget();
    void rollLightning();
    void drawLightning(U32 bolt, const Point3F &eye) const;
@@ -2766,7 +4970,14 @@ class ELFProjectileT2 : public RepairProjectileT2
 public:
    ELFProjectileT2();
 
+   bool onAdd();
+   void onRemove();
    bool onNewDataBlock(GameBaseData *dptr, bool reload);
+   void processTick(const Move *move);
+   void getT2Body(T2Layout::Body *body, bool isInitial, U32 mask,
+                  NetConnection *conn) const;
+   void onT2BodyRead(const T2Layout::Body &body);
+   bool hasTarget() const { return bool(mTarget); }
    void advanceTime(F32 dt);
    void renderBeam(ObjectRenderInst *ri, SceneRenderState *state,
                    BaseMatInstance *overrideMat);
@@ -2799,6 +5010,302 @@ bool ELFProjectileT2::onNewDataBlock(GameBaseData *dptr, bool reload)
 
    mElf = dynamic_cast<ELFProjectileDataT2 *>(dptr);
    return mElf != NULL;
+}
+
+// HH: Added for Tribes 2 compatibility. ELFProjectile's server side: it
+// looks for a target as soon as it is added (0x0064b150) and again every tick
+// (0x0064b380), and lets go of one when it is removed (0x0064b280).
+bool ELFProjectileT2::onAdd()
+{
+   if(!Parent::onAdd())
+      return false;
+
+   if(isServerObject())
+      findTarget();
+   return true;
+}
+
+void ELFProjectileT2::onRemove()
+{
+   if(isServerObject() && bool(mTarget))
+      zapTarget(mTarget, "unzapTarget");
+
+   Parent::onRemove();
+}
+
+void ELFProjectileT2::processTick(const Move *move)
+{
+   Parent::processTick(move);
+
+   if(isServerObject())
+      findTarget();
+}
+
+/// What an ELF beam can hold, and what stops it: retail's two masks
+/// (0x007abf68, and 0x007abf60 with it for the rays). StaticShapeObjectType
+/// is not among them; a station, generator or sensor is held by the type its
+/// datablock gives it.
+static const U32 sElfTargetMask =
+   PlayerObjectType | VehicleObjectType | TurretObjectType |
+   SensorObjectType | StationObjectType | GeneratorObjectType |
+   DamagableItemObjectType;
+static const U32 sElfRayMask =
+   StaticObjectType | TerrainObjectType | InteriorObjectType |
+   ForceFieldObjectType | sElfTargetMask;
+
+/// The script callbacks a change of target makes, on the datablock:
+/// zapTarget (0x0064b590) and unzapTarget (0x0064b5f0), each given the beam,
+/// the target and the shooter, as ELFProjectileData::zapTarget(%data,
+/// %projectile, %target, %targeter) takes them.
+void ELFProjectileT2::zapTarget(ShapeBase *target, const char *callback)
+{
+   if(!mData || !target)
+      return;
+
+   char shooter[16];
+   dSprintf(shooter, sizeof(shooter), "%d", S32(mSourceObject));
+   Con::executef(mData, callback, getIdString(), target->getIdString(),
+                 shooter);
+}
+
+/// Change what the beam holds: let go of the old one, tell the clients, then
+/// take hold of the new one (0x0064b80b).
+void ELFProjectileT2::holdTarget(ShapeBase *obj)
+{
+   if(obj == mTarget)
+      return;
+
+   if(bool(mTarget))
+      zapTarget(mTarget, "unzapTarget");
+
+   setMaskBits(TargetMask);
+   mTarget = obj;
+
+   if(obj)
+      zapTarget(obj, "zapTarget");
+}
+
+/// The middle of a shape's object box, scaled and placed in the world, which
+/// is where retail measures a candidate from (0x0064bd5b).
+Point3F ELFProjectileT2::boxCentre(const SceneObject *obj)
+{
+   Point3F centre = obj->getObjBox().getCenter();
+   centre.convolve(obj->getScale());
+   obj->getTransform().mulP(centre);
+   return centre;
+}
+
+/// The point on a shape the beam ends on (0x0064d760). Retail casts the
+/// shape's own ray from the middle of its object box straight up, then
+/// straight down, a thousand metres each. Only a hit on the way down moves
+/// the point: it is placed in the world unscaled. A hit on the way up, or
+/// none at all, leaves the middle of the box.
+Point3F ELFProjectileT2::holdPoint(SceneObject *obj)
+{
+   const Point3F centre = obj->getObjBox().getCenter();
+   RayInfo info;
+   if(!obj->castRay(centre, centre + Point3F(0.0f, 0.0f, 1000.0f), &info))
+   {
+      info = RayInfo();
+      if(obj->castRay(centre, centre - Point3F(0.0f, 0.0f, 1000.0f), &info))
+      {
+         Point3F point = info.point;
+         obj->getTransform().mulP(point);
+         return point;
+      }
+   }
+   return boxCentre(obj);
+}
+
+/// Whether the beam can take hold of a shape it found: one not mounted on
+/// anything, with the curve the beam is drawn along clear to it, that can be
+/// hurt. A destroyed one is not taken, but the search stops there and the beam
+/// keeps what it had (*keep): retail returns at that point (0x0064b805,
+/// 0x0064c042) and leaves the script to notice the target is gone.
+bool ELFProjectileT2::holdable(ShapeBase *obj, const Point3F &start,
+                               const VectorF &aim, bool *keep)
+{
+   *keep = false;
+   if(!obj || obj->getObjectMount())
+      return false;
+
+   // The curve from the muzzle to the point the beam holds, bowed out along
+   // the aim, as a client draws it (0x0064cd70). It is walked in sixteen
+   // steps with the shooter left out and water in the mask (0x0064c650);
+   // anything but the target on it is in the way.
+   const Point3F end = holdPoint(obj);
+   T2BeamCurve curve;
+   curve.set(start, start + aim * (end - start).len(), end);
+
+   ShapeBase *src = resolve(mSourceObject);
+   if(src)
+      src->disableCollision();
+
+   Point3F from = curve.at(0.0f);
+   RayInfo info;
+   bool hit = false;
+   for(U32 i = 0; i < 16 && !hit; i++)
+   {
+      const Point3F to = curve.at(F32(i + 1) * 0.0625f);
+      hit = getContainer()->castRay(from, to, sElfRayMask | WaterObjectType,
+                                    &info);
+      from = to;
+   }
+
+   if(src)
+      src->enableCollision();
+
+   if(hit && info.object != obj)
+      return false;
+
+   if(obj->isInvincible())
+      return false;
+
+   if(obj->getDamageState() == ShapeBase::Destroyed)
+   {
+      *keep = true;
+      return false;
+   }
+
+   return true;
+}
+
+/// ELFProjectile's target search (0x0064b650). First what lies straight down
+/// the muzzle within beamRange; failing that, the first shape in the
+/// container within beamRange and inside the cone of beamHitWidth about the
+/// aim with nothing in the way. With neither, the beam lets go.
+void ELFProjectileT2::findTarget()
+{
+   ShapeBase *src = resolve(mSourceObject);
+   if(!src || !mElf)
+      return;
+
+   const U32 slot = getMin(mSourceSlot, U32(ShapeBase::MaxMountedImages - 1));
+   Point3F start;
+   VectorF aim;
+   src->getMuzzlePoint(slot, &start);
+   src->getMuzzleVector(slot, &aim);
+
+   // Retail starts both searches 0.4 below the muzzle (0x0064b6be).
+   start.z -= 0.4f;
+   const F32 range = mData->range;
+   const Point3F end = start + aim * range;
+
+   bool keep;
+   src->disableCollision();
+   RayInfo info;
+   const bool hit = getContainer()->castRay(start, end, sElfRayMask, &info);
+   src->enableCollision();
+
+   if(hit && info.object && (info.object->getTypeMask() & sElfTargetMask))
+   {
+      ShapeBase *obj = dynamic_cast<ShapeBase *>(info.object);
+      if(holdable(obj, start, aim, &keep))
+      {
+         holdTarget(obj);
+         return;
+      }
+      if(keep)
+         return;
+   }
+
+   // The box the cone fits in: the start, the end, and the end pushed out
+   // along each axis by the cone's radius there.
+   const F32 spread = range * mSqrt(getMax(0.0f,
+                         1.0f - mElf->hitAngleCos * mElf->hitAngleCos));
+   Box3F box(start, start);
+   box.extend(end);
+   box.extend(end + Point3F(spread, spread, spread));
+   box.extend(end - Point3F(spread, spread, spread));
+
+   Vector<SceneObject *> found;
+   getContainer()->findObjectList(box, sElfTargetMask, &found);
+
+   for(U32 i = 0; i < found.size(); i++)
+   {
+      SceneObject *candidate = found[i];
+      if(candidate->getObjectMount())
+         continue;
+
+      const Point3F centre = boxCentre(candidate);
+      VectorF to = centre - start;
+      const F32 dist = to.len();
+      if(dist > range || dist <= 0.0f)
+         continue;
+
+      // Retail leaves the beam itself out of this ray, not the shooter
+      // (0x0064befc); the beam has no collision of its own.
+      const bool blocked =
+         getContainer()->castRay(start, centre, sElfRayMask, &info) &&
+         info.object != candidate;
+      if(blocked)
+         continue;
+
+      to /= dist;
+      if(mDot(to, aim) < mElf->hitAngleCos)
+         continue;
+
+      ShapeBase *obj = dynamic_cast<ShapeBase *>(candidate);
+      if(!obj)
+         continue;
+      if(holdable(obj, start, aim, &keep))
+      {
+         holdTarget(obj);
+         return;
+      }
+      if(keep)
+         return;
+   }
+
+   holdTarget(NULL);
+}
+
+// HH: Added for Tribes 2 compatibility. ELFProjectile::packUpdate (0x0064d360)
+// writes, after GameBase's part and on every update, a flag set while the
+// beam has both a source and a target, then a flag set when the connection
+// has ghosted both, then the source (11 bits), its slot (3 bits) and the
+// target (11 bits). A client that reads the first flag clear lets go of both
+// ends and draws nothing, so a beam with no target is not drawn.
+void ELFProjectileT2::getT2Body(T2Layout::Body *body, bool isInitial,
+                                U32 mask, NetConnection *conn) const
+{
+   GameBase::getT2Body(body, isInitial, mask, conn);
+
+   body->hasPosition = false;
+   body->hasRotation = false;
+   body->hasScale = false;
+
+   ShapeBase *target = mTarget;
+   if(!mSourceObject || !target)
+      return;
+
+   body->beamInitial = true;
+
+   const S32 source = launchSourceGhost(mSourceObject, conn);
+   const S32 held = conn ? conn->getGhostIndex(target) : -1;
+   if(source < 0 || held < 0)
+      return;
+
+   body->flightWords = true;
+   body->hasSourceObject = true;
+   body->sourceObject = U32(source);
+   body->sourceSlot = getMin(mSourceSlot, U32(ShapeBase::MaxMountedImages - 1));
+   body->hasBeamTarget = true;
+   body->beamTarget = U32(held);
+}
+
+// HH: Added for Tribes 2 compatibility. The client's half of that update
+// (0x0064d360's unpack): with the first flag clear the server has let go, so
+// both ends go and the beam stops drawing.
+void ELFProjectileT2::onT2BodyRead(const T2Layout::Body &body)
+{
+   Parent::onT2BodyRead(body);
+
+   if(!body.beamInitial)
+   {
+      mSourceObject = 0;
+      mTargetObject = 0;
+   }
 }
 
 void ELFProjectileT2::rollLightning()
@@ -3025,9 +5532,9 @@ void ELFProjectileT2::renderBeam(ObjectRenderInst *, SceneRenderState *state,
 /// array fields a bolt at a time rather than a field at a time, which the
 /// field list does not say and only the values do: startWidth, endWidth,
 /// boltSpeed and texWrap for bolt nought, then the same four for bolt one.
-class ShockLanceProjectileDataT2 : public DataBlockT2
+class ShockLanceProjectileDataT2 : public ProjectileDataT2
 {
-   typedef DataBlockT2 Parent;
+   typedef ProjectileDataT2 Parent;
 
 public:
    enum { NumBolts = 2 };
@@ -3046,9 +5553,24 @@ public:
    String textureName[4];
    GFXTexHandle texture[4];
 
+      /// The emitter it sparks with.
+   ParticleEmitterData *emitter;
+   U32                  emitterId;
+
+      /// HH: Modified for Tribes 2 compatibility. The shockwave its scripts
+      /// name, which a retail server's body carries too (node 47, behind the
+      /// flag at node 31): BasicShocker's ShocklanceHit.
+   StringTableEntry     shockwaveName;
+
    ShockLanceProjectileDataT2();
    bool unpackData(BitStream *stream, U32 classId);
    bool preload(bool server, String &errorStr);
+
+      // HH: Added for Tribes 2 compatibility.
+   static void initPersistFields();
+   void publishT2Data() override;
+   void publishT2Strings() override;
+   void readT2Strings() override;
 
    DECLARE_CONOBJECT(ShockLanceProjectileDataT2);
 };
@@ -3066,14 +5588,113 @@ ShockLanceProjectileDataT2::ShockLanceProjectileDataT2()
      lightningFreq(25.0f),
      lightningDensity(3.0f),
      lightningAmp(0.25f),
-     lightningWidth(0.05f)
+     lightningWidth(0.05f),
+     emitter(NULL),
+     emitterId(0),
+     shockwaveName(StringTable->EmptyString())
 {
+   // What a lance a retail server has just made holds, before a script has
+   // said otherwise; its textures start empty.
    for(U32 i = 0; i < NumBolts; i++)
    {
-      startWidth[i] = 0.3f;
-      endWidth[i] = 0.6f;
-      boltSpeed[i] = i ? -0.5f : 2.0f;
-      texWrap[i] = 1.5f;
+      startWidth[i] = 0.1f;
+      endWidth[i] = 1.0f;
+      boltSpeed[i] = i ? 1.2f : 1.0f;
+      texWrap[i] = 1.0f;
+   }
+}
+
+// HH: The lance's own run: how long its zap lasts, how far it reaches, and
+// the two bolts it is drawn as.
+void ShockLanceProjectileDataT2::initPersistFields()
+{
+   Parent::initPersistFields();
+
+   addField("zapDuration",      TYPEID< F32 >(),
+      Offset(zapDuration, ShockLanceProjectileDataT2), "Seconds the zap lasts.");
+   addField("boltLength",       TYPEID< F32 >(),
+      Offset(boltLength, ShockLanceProjectileDataT2), "How far it reaches.");
+   addField("lightningFreq",    TYPEID< F32 >(),
+      Offset(lightningFreq, ShockLanceProjectileDataT2),
+      "How often its lightning jumps.");
+   addField("lightningDensity", TYPEID< F32 >(),
+      Offset(lightningDensity, ShockLanceProjectileDataT2),
+      "How much of it there is.");
+   addField("lightningAmp",     TYPEID< F32 >(),
+      Offset(lightningAmp, ShockLanceProjectileDataT2),
+      "And how far it strays.");
+   addField("lightningWidth",   TYPEID< F32 >(),
+      Offset(lightningWidth, ShockLanceProjectileDataT2),
+      "How wide each stroke is.");
+   addField("startWidth",  TYPEID< F32 >(),
+      Offset(startWidth, ShockLanceProjectileDataT2), NumBolts,
+      "How wide each bolt leaves at.");
+   addField("endWidth",    TYPEID< F32 >(),
+      Offset(endWidth, ShockLanceProjectileDataT2), NumBolts,
+      "And how wide it arrives.");
+   addField("boltSpeed",   TYPEID< F32 >(),
+      Offset(boltSpeed, ShockLanceProjectileDataT2), NumBolts,
+      "How fast its texture runs along it.");
+   addField("texWrap",     TYPEID< F32 >(),
+      Offset(texWrap, ShockLanceProjectileDataT2), NumBolts,
+      "And how often that repeats.");
+
+   addField("emitter",     TYPEID< ParticleEmitterData >(),
+      Offset(emitter, ShockLanceProjectileDataT2), 1,
+      "The sparks it throws where it lands.");
+   addField("shockwave",   TypeString,
+      Offset(shockwaveName, ShockLanceProjectileDataT2),
+      "The shockwave it sets off where it lands.");
+}
+
+void ShockLanceProjectileDataT2::publishT2Data()
+{
+   Parent::publishT2Data();
+
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbZapDuration, zapDuration);
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbBoltLength, boltLength);
+   T2Layout::publishDataBlockWord(T2Layout::T2DbBoltParts, parts);
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbShockLightningFreq, lightningFreq);
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbShockLightningDensity,
+                                   lightningDensity);
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbShockLightningAmp, lightningAmp);
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbShockLightningWidth, lightningWidth);
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbBoltStartWidth0, startWidth[0]);
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbBoltEndWidth0, endWidth[0]);
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbBoltSpeed0, boltSpeed[0]);
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbBoltTexWrap0, texWrap[0]);
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbBoltStartWidth1, startWidth[1]);
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbBoltEndWidth1, endWidth[1]);
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbBoltSpeed1, boltSpeed[1]);
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbBoltTexWrap1, texWrap[1]);
+
+   const U32 id = emitter ? emitter->getId() - DataBlockObjectIdFirst
+                          : emitterId;
+   if(id)
+      T2Layout::publishDataBlockWord(T2Layout::T2DbShockLanceEmitter, id);
+
+   SimDataBlock *shockwave = shockwaveName && shockwaveName[0]
+      ? dynamic_cast<SimDataBlock *>(Sim::findObject(shockwaveName)) : NULL;
+   if(shockwave)
+      T2Layout::publishDataBlockWord(T2Layout::T2DbShockLanceShockwave,
+                                     shockwave->getId() - DataBlockObjectIdFirst);
+}
+
+void ShockLanceProjectileDataT2::publishT2Strings()
+{
+   for(U32 i = 0; i < 4; i++)
+      T2Layout::publishDataBlockString(T2Layout::T2DbProjectileString + i,
+                                       boltTexture[i].c_str());
+}
+
+void ShockLanceProjectileDataT2::readT2Strings()
+{
+   for(U32 i = 0; i < 4; i++)
+   {
+      const char *at = T2Layout::lastDataBlockString(
+                          T2Layout::T2DbProjectileString + i);
+      if(at)
+         textureName[i] = at;
    }
 }
 
@@ -3116,10 +5737,8 @@ bool ShockLanceProjectileDataT2::unpackData(BitStream *stream, U32 classId)
    if(T2Layout::lastDataBlockField(T2Layout::T2DbBoltTexWrap1, &value))
       texWrap[1] = value;
 
-      // The shape name comes first, as it does for every projectile.
-   const Vector<String> &strings = T2Layout::lastStrings();
-   for(U32 i = 0; i < 4 && i + 1 < strings.size(); i++)
-      textureName[i] = strings[i + 1];
+   if(T2Layout::lastDataBlockWord(T2Layout::T2DbShockLanceEmitter, &word))
+      emitterId = word + DataBlockObjectIdFirst;
 
    return true;
 }
@@ -3528,6 +6147,16 @@ IMPLEMENT_BEAM_PAIR_T2( ELFProjectile, ELFProjectileData,
 IMPLEMENT_BEAM_PAIR_T2( ShockLanceProjectile, ShockLanceProjectileData,
                         ShockLanceProjectileDataT2, ShockLanceProjectileT2 );
 
+// HH: Added for Tribes 2 compatibility. ELFProjectile::hasTarget (0x0064d9d0,
+// registered at 0x0064d9f0): whether the beam holds anything. ElfGunImage's
+// onFire asks it of a beam it has just made, which has already searched once
+// in onAdd, and plays the dry-fire sound when it holds nothing.
+ConsoleMethod(ELFProjectileT2, hasTarget, bool, 2, 2,
+              "() Whether the beam holds a target.")
+{
+   return object->hasTarget();
+}
+
 //----------------------------------------------------------------------------
 
 /// What a seeking missile's datablock says about its flight, on top of the run
@@ -3562,10 +6191,60 @@ public:
    U32  exhaustEmitterId;
    U32  casingDebrisId;
 
+      /// What a server's scripts name instead, which a read leaves alone: the
+      /// ids above are what came off the wire, these are what goes out.
+   DebrisData          *casingDeb;
+   ParticleEmitterData *puffEmitter;
+   ParticleEmitterData *exhaustEmitter;
+
    SeekerProjectileDataT2();
 
    bool unpackData(BitStream *stream, U32 classId);
    bool preload(bool server, String &errorStr);
+
+      /// A seeker's lifetime is whole ticks too, but between 500ms and 30s.
+   U32 lifetimeWord() const
+   {
+      return T2Layout::t2TickMs(lifetimeMS, 500, 937);
+   }
+
+      /// SeekerProjectileData::calculateAim (0x006372b0): a seeker steers
+      /// itself, so it is fired straight at the target. It finds a way if,
+      /// flying at its top speed for its whole lifetime, it would reach where
+      /// the target will be by then; the time is the distance now over that
+      /// speed.
+   bool calculateAim(const Point3F &targetPos, const Point3F &targetVel,
+                     const Point3F &sourcePos, const Point3F &sourceVel,
+                     Point3F *outMin, F32 *outMinTime,
+                     Point3F *outMax, F32 *outMaxTime)
+   {
+      using namespace retailMathT2;
+
+      const F32 life = F32(Real(U64(lifetimeMS)) * 0.001);
+      const Real ahx = Real(targetVel.x) * life + (Real(targetPos.x) - sourcePos.x);
+      const Real ahy = Real(targetVel.y) * life + (Real(targetPos.y) - sourcePos.y);
+      const Real ahz = Real(targetVel.z) * life + (Real(targetPos.z) - sourcePos.z);
+      const F32 reach = sqrtF(ahy * ahy + ahx * ahx + ahz * ahz);
+      if(Real(U64(lifetimeMS)) * 0.001 * maxVelocity < reach)
+         return noAim(outMin, outMinTime, outMax, outMaxTime);
+
+      Point3F aim(F32(Real(targetPos.x) - sourcePos.x),
+                  F32(Real(targetPos.y) - sourcePos.y),
+                  F32(Real(targetPos.z) - sourcePos.z));
+      const F32 dist = sqrtF(Real(aim.y) * aim.y + Real(aim.x) * aim.x +
+                             Real(aim.z) * aim.z);
+      *outMinTime = F32(dist / Real(maxVelocity));
+      normalize(aim);
+      *outMin = aim;
+      *outMax = aim;
+      *outMaxTime = *outMinTime;
+      return true;
+   }
+
+      // HH: Added for Tribes 2 compatibility.
+   static void initPersistFields();
+   void publishT2Data() override;
+   void publishT2Strings() override;
 
    DECLARE_CONOBJECT(SeekerProjectileDataT2);
 };
@@ -3590,13 +6269,144 @@ SeekerProjectileDataT2::SeekerProjectileDataT2()
      maxVelocity(65.0f),
      acceleration(10.0f),
      flechetteDelayMS(500),
-     exhaustTimeMS(0),
+     exhaustTimeMS(1000),
      exhaustNodeName(StringTable->EmptyString()),
      casingShapeName(StringTable->EmptyString()),
      puffEmitterId(0),
      exhaustEmitterId(0),
-     casingDebrisId(0)
+     casingDebrisId(0),
+     casingDeb(NULL),
+     puffEmitter(NULL),
+     exhaustEmitter(NULL)
 {
+}
+
+void SeekerProjectileDataT2::initPersistFields()
+{
+   Parent::initPersistFields();
+
+   // muzzleVelocity is not named again here: ProjectileData already carries
+   // that field, against the velocity every projectile is fired at, and a
+   // second one of the same name would take a script's value away from it.
+   addField("turningSpeed", TYPEID< F32 >(),
+      Offset(turningSpeed, SeekerProjectileDataT2),
+      "Degrees a second it can turn.");
+   addField("terrainAvoidanceSpeed", TYPEID< F32 >(),
+      Offset(avoidanceSpeed, SeekerProjectileDataT2),
+      "How hard it pulls up from the ground.");
+   addField("terrainScanAhead", TYPEID< F32 >(),
+      Offset(scanAhead, SeekerProjectileDataT2),
+      "How far ahead it looks for it.");
+   addField("terrainHeightFail", TYPEID< F32 >(),
+      Offset(heightFail, SeekerProjectileDataT2),
+      "The height it gives up at.");
+   addField("terrainAvoidanceRadius", TYPEID< F32 >(),
+      Offset(avoidanceRadius, SeekerProjectileDataT2),
+      "And how wide it keeps clear.");
+   addField("flareDistance", TYPEID< F32 >(),
+      Offset(flareDistance, SeekerProjectileDataT2),
+      "How far off a flare takes it.");
+   addField("flareAngle", TYPEID< F32 >(),
+      Offset(flareAngle, SeekerProjectileDataT2),
+      "And within what angle one works.");
+   addField("maxVelocity", TYPEID< F32 >(),
+      Offset(maxVelocity, SeekerProjectileDataT2),
+      "The fastest it flies.");
+   addField("acceleration", TYPEID< F32 >(),
+      Offset(acceleration, SeekerProjectileDataT2),
+      "And how quickly it gets there.");
+   addField("flechetteDelayMs", TypeS32,
+      Offset(flechetteDelayMS, SeekerProjectileDataT2),
+      "Before a flechette breaks up.");
+   addField("exhaustTimeMs", TypeS32,
+      Offset(exhaustTimeMS, SeekerProjectileDataT2),
+      "How long its exhaust burns.");
+   addField("useFlechette", TYPEID< bool >(),
+      Offset(useFlechette, SeekerProjectileDataT2),
+      "Whether it breaks up at all.");
+   addField("exhaustNodeName", TypeString,
+      Offset(exhaustNodeName, SeekerProjectileDataT2),
+      "The node its exhaust hangs off.");
+   addField("casingShapeName", TypeString,
+      Offset(casingShapeName, SeekerProjectileDataT2),
+      "The casing it sheds on the way out.");
+   addField("casingDeb", TYPEID< DebrisData >(),
+      Offset(casingDeb, SeekerProjectileDataT2),
+      "What that casing is.");
+   addField("puffEmitter", TYPEID< ParticleEmitterData >(),
+      Offset(puffEmitter, SeekerProjectileDataT2),
+      "The puff it leaves the tube in.");
+   addField("exhaustEmitter", TYPEID< ParticleEmitterData >(),
+      Offset(exhaustEmitter, SeekerProjectileDataT2),
+      "And the trail it flies on.");
+}
+
+// HH: Added for Tribes 2 compatibility. unpackData's fields the other way
+// round. The node its exhaust comes out of and the shape its casing is are
+// the two strings its own middle carries, which the shared matcher leaves to
+// the fields named against those nodes.
+void SeekerProjectileDataT2::publishT2Strings()
+{
+   T2Layout::publishDataBlockString(T2Layout::T2DbSeekerExhaustNode,
+                                    exhaustNodeName ? exhaustNodeName : "");
+   T2Layout::publishDataBlockString(T2Layout::T2DbSeekerCasingShape,
+                                    casingShapeName ? casingShapeName : "");
+}
+
+void SeekerProjectileDataT2::publishT2Data()
+{
+   Parent::publishT2Data();
+
+   // The node every projectile carries its muzzle velocity on, which this
+   // class names as its own: it goes out from ProjectileData's field, which
+   // is the one a script set, and not from the member a read parks -- nothing
+   // but the wire ever fills that.
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbSeekerMuzzleVelocity,
+                                   velocity);
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbSeekerTurningSpeed,
+                                   turningSpeed);
+   // A float no script sets, so it is the ten metres the constructor leaves
+   // that every body carries.
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbSeekerProximityRadius,
+                                   proximityRadius);
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbSeekerAvoidanceSpeed,
+                                   avoidanceSpeed);
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbSeekerScanAhead, scanAhead);
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbSeekerHeightFail, heightFail);
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbSeekerAvoidanceRadius,
+                                   avoidanceRadius);
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbSeekerFlareDistance,
+                                   flareDistance);
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbSeekerFlareAngle, flareAngle);
+   T2Layout::publishDataBlockWord(T2Layout::T2DbSeekerUseFlechette,
+                                  useFlechette ? 1 : 0);
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbSeekerMaxVelocity,
+                                   maxVelocity);
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbSeekerAcceleration,
+                                   acceleration);
+   T2Layout::publishDataBlockWord(T2Layout::T2DbSeekerFlechetteDelay,
+                                  flechetteDelayMS);
+   T2Layout::publishDataBlockWord(T2Layout::T2DbSeekerExhaustTime,
+                                  exhaustTimeMS);
+
+   // Each is an id a server's scripts named, and what a read parked is what
+   // goes back out where they named nothing.
+   const SimObject *named[] = { casingDeb, puffEmitter, exhaustEmitter };
+   static const U32 sFields[] =
+   {
+      T2Layout::T2DbSeekerCasingDebris,
+      T2Layout::T2DbSeekerPuffEmitter,
+      T2Layout::T2DbSeekerExhaustEmitter,
+   };
+   const U32 sWords[] = { casingDebrisId, puffEmitterId, exhaustEmitterId };
+
+   for(U32 i = 0; i < 3; i++)
+   {
+      const U32 id = named[i] ? named[i]->getId() - DataBlockObjectIdFirst
+                              : sWords[i];
+      if(id)
+         T2Layout::publishDataBlockWord(sFields[i], id);
+   }
 }
 
 // The casing's shape is loaded beside the projectile's, and the missile is
@@ -3653,11 +6463,11 @@ bool SeekerProjectileDataT2::unpackData(BitStream *stream, U32 classId)
    if(const char *name = T2Layout::lastDataBlockString(T2Layout::T2DbSeekerCasingShape))
       casingShapeName = StringTable->insert(name);
    if(T2Layout::lastDataBlockWord(T2Layout::T2DbSeekerPuffEmitter, &word))
-      puffEmitterId = word;
+      puffEmitterId = word + DataBlockObjectIdFirst;
    if(T2Layout::lastDataBlockWord(T2Layout::T2DbSeekerExhaustEmitter, &word))
-      exhaustEmitterId = word;
+      exhaustEmitterId = word + DataBlockObjectIdFirst;
    if(T2Layout::lastDataBlockWord(T2Layout::T2DbSeekerCasingDebris, &word))
-      casingDebrisId = word;
+      casingDebrisId = word + DataBlockObjectIdFirst;
 
    return true;
 }
@@ -3740,6 +6550,8 @@ class SeekerProjectileT2 : public GameBase, public ISceneLight
 
    U32         mChasing;
    SimObjectId mTargetId;
+   SimObjectId mOrigTargetId; ///< what it was fired at, which a flare may
+                              ///< have taken it off (0x378)
    Point3F     mTargetPoint;  ///< where the target was, which is what a lost
                               ///< lock leaves behind (0x00638ed7)
 
@@ -3768,6 +6580,22 @@ class SeekerProjectileT2 : public GameBase, public ISceneLight
 
    LightInfo *mLight;
 
+      /// What a server's scripts state when they fire one, held until onAdd
+      /// so the two arrive together however the fields were written.
+   Point3F mInitialPosition;
+   VectorF mInitialDirection;
+
+      /// Server only: the whole ticks it has flown.
+   U32     mTicks;
+
+      /// HH: Added for Tribes 2 compatibility. A server's flight as
+      /// SeekerProjectile::processTick has it (0x0063a45d): the tick its
+      /// lifetime ends on, the tick it is deleted on, and whether its last
+      /// hit also crossed water.
+   U32     mLifeTick;
+   U32     mDeleteTick;
+   bool    mHitWater;
+
    ParticleEmitter *createEmitter(U32 dataId);
    bool motorLit() const;
    bool casingDropped() const;
@@ -3779,6 +6607,11 @@ class SeekerProjectileT2 : public GameBase, public ISceneLight
    void blowExhaust(F32 dt);
 
    bool targetPosition(Point3F *out);
+   void serverTick();
+   bool guide(const Point3F &target, VectorF *outVel);
+   bool moveTo(const Point3F &to, Point3F *point, VectorF *normal);
+   void serverExplode(const Point3F &at, const VectorF &normal);
+   void releaseFlare();
    void seek(F32 dt);
    void avoidTerrain(const Point3F &target, F32 dt);
    void step(F32 dt);
@@ -3798,6 +6631,20 @@ public:
    void submitLights(LightManager *lm, bool staticLighting);
    LightInfo *getLight() { return mLight; }
 
+      // HH: Added for Tribes 2 compatibility. What a server's scripts state
+      // when they fire one, what its console methods name as its target, and
+      // what its body says when it is ghosted.
+   static void initPersistFields();
+   enum { FlightMask = Parent::NextFreeMask, ExplodeMask = FlightMask << 1 };
+   void processTick(const Move *move);
+   void getT2Body(T2Layout::Body *body, bool isInitial, U32 mask,
+                  NetConnection *conn) const;
+
+   void chaseObject(SceneObject *obj);
+   void chasePoint(const Point3F &at);
+   void chaseNothing();
+   S32  chasedObject() const;
+
    DECLARE_CONOBJECT(SeekerProjectileT2);
 };
 
@@ -3805,6 +6652,114 @@ IMPLEMENT_CONOBJECT(SeekerProjectileT2);
 
 ConsoleDocClass( SeekerProjectileT2,
    "@brief A Tribes 2 seeking missile.\n\n@internal" );
+
+// HH: Added for Tribes 2 compatibility. A weapon's script fires one by making
+// it and stating these, as it does a linear projectile. A server launches
+// from them in onAdd; a client is told the same in the body.
+void SeekerProjectileT2::initPersistFields()
+{
+   Parent::initPersistFields();
+
+   addField("initialPosition",  TYPEID< Point3F >(),
+      Offset(mInitialPosition, SeekerProjectileT2),
+      "Where it starts, which is the muzzle point of what fired it.");
+   addField("initialDirection", TYPEID< Point3F >(),
+      Offset(mInitialDirection, SeekerProjectileT2),
+      "And the way it was aimed.");
+   addField("sourceObject",     TYPEID< S32 >(),
+      Offset(mSourceObject, SeekerProjectileT2),
+      "What fired it, which it does not hit on the way out.");
+   addField("sourceSlot",       TYPEID< S32 >(),
+      Offset(mSourceSlot, SeekerProjectileT2),
+      "The image slot it was fired from.");
+}
+
+// HH: Added for Tribes 2 compatibility. The body the layout's seeker rows
+// read: the launch (where it started, how fast it was going, the share of its
+// source's velocity it inherited, and who fired it), then each flight (where
+// it has got to), then the detonation. Every body but the detonation names
+// what it is chasing.
+void SeekerProjectileT2::getT2Body(T2Layout::Body *body, bool isInitial,
+                                   U32 mask, NetConnection *conn) const
+{
+   Parent::getT2Body(body, isInitial, mask, conn);
+
+   body->hasRotation = false;
+   body->hasScale = false;
+   body->flightWords = true;
+
+      // The detonation goes out on a later body that carries it: where the
+      // missile is, which a hit leaves at its last step, and the way back
+      // along its flight as the normal (SeekerProjectile::packUpdate
+      // 0x0063bdb8). The reader takes an explode point for the end of the
+      // flight. One that stopped without going off never sends it.
+   if(!isInitial && (mask & ExplodeMask))
+   {
+      VectorF back(F32(mVelocity.x * -1.0f), F32(mVelocity.y * -1.0f),
+                   F32(mVelocity.z * -1.0f));
+      back.normalize();
+      body->hasExplodePoint = true;
+      body->explodePoint = mPosition;
+      body->hasImpactNormal = true;
+      body->impactNormal = back;
+      return;
+   }
+
+   body->hasPosition = true;
+   body->position = mPosition;
+   body->hasVelocity = true;
+   body->velocity = mVelocity;
+
+      // What it chases, looked up as the body goes out, as retail's writer
+      // does: the lookup can take a flare or go back to what it was fired at
+      // here too (0x0063bcd6). An object this connection has ghosted goes by
+      // its ghost index, anything else by the point. Always named, so a body
+      // that chases nothing says so, and the client lets its lock go.
+   Point3F at;
+   const bool chasing =
+      const_cast<SeekerProjectileT2 *>(this)->targetPosition(&at);
+   body->hasSeekInfo = true;
+   if(chasing)
+   {
+      S32 ghost = -1;
+      if(mChasing == ChasingObject && conn)
+      {
+         NetObject *target =
+            dynamic_cast<NetObject *>(Sim::findObject(mTargetId));
+         if(target)
+            ghost = conn->getGhostIndex(target);
+      }
+      if(ghost >= 0)
+      {
+         body->hasSeekObject = true;
+         body->seekObject = U32(ghost);
+      }
+      else
+      {
+         body->hasSeekPoint = true;
+         body->seekPoint = at;
+      }
+   }
+
+   if(isInitial)
+   {
+         // Coasting until the tick its motor lights, in whole ticks
+         // (0x0063bd92).
+      body->seekCoasting = mData && mTicks < (mData->flechetteDelayMS >> 5);
+      body->hasInheritedVel = true;
+      body->inheritedVel = mInherit;
+
+      // The shooter is left out of its own shot until the connection has
+      // ghosted it, which is what the reader's source covers.
+      const S32 ghost = launchSourceGhost(mSourceObject, conn);
+      if(ghost >= 0)
+      {
+         body->hasSourceObject = true;
+         body->sourceObject = U32(ghost);
+         body->sourceSlot = mSourceSlot;
+      }
+   }
+}
 
 SeekerProjectileT2::SeekerProjectileT2()
    : mData(NULL),
@@ -3816,6 +6771,7 @@ SeekerProjectileT2::SeekerProjectileT2()
      mLaunchDir(0.0f, 1.0f, 0.0f),
      mChasing(ChasingNothing),
      mTargetId(0),
+     mOrigTargetId(0),
      mTargetPoint(0.0f, 0.0f, 0.0f),
      mCoasting(false),
      mPuffed(false),
@@ -3831,7 +6787,13 @@ SeekerProjectileT2::SeekerProjectileT2()
      mSourceObject(0),
      mSourceSlot(0),
      mNoSourceHit(0.0f),
-     mLight(NULL)
+     mLight(NULL),
+     mInitialPosition(0.0f, 0.0f, 0.0f),
+     mInitialDirection(0.0f, 0.0f, 0.0f),
+     mTicks(0),
+     mLifeTick(0),
+     mDeleteTick(~U32(0)),
+     mHitWater(false)
 {
    mTypeMask |= ProjectileObjectType;
 }
@@ -3852,6 +6814,60 @@ bool SeekerProjectileT2::onAdd()
       // (0x00638c09).
    mObjBox.minExtents.set(-0.25f, -0.25f, -0.25f);
    mObjBox.maxExtents.set( 0.25f,  0.25f,  0.25f);
+
+      // HH: Added for Tribes 2 compatibility. The launch is worked out here,
+      // as ProjectileT2's is, so the first body already says it. The motor is
+      // still coasting, and what the shooter was moving at comes with it,
+      // scaled by the datablock's velInheritFactor.
+   if(isServerObject() && mData && !mInitialDirection.isZero())
+   {
+      VectorF along = mInitialDirection;
+      along.normalize();
+      mLaunchDir = along;
+
+      // HH: Modified for Tribes 2 compatibility.
+      // The shooter's velocity times velInheritFactor is kept as a way and
+      // a whole number of metres a second, rounded (Projectile::onAdd
+      // 0x00631d6a); a seeker keeps the share of that speed along its aim,
+      // rounded down, the way its shooter went (0x00638885). It leaves at
+      // the aim as given times its muzzle velocity, and that on top.
+      typedef retailMathT2::Real Real;
+      mVelocity.set(F32(Real(mInitialDirection.x) * mData->velocity),
+                    F32(Real(mInitialDirection.y) * mData->velocity),
+                    F32(Real(mInitialDirection.z) * mData->velocity));
+      mInherit.set(0.0f, 0.0f, 0.0f);
+      SceneObject *source = NULL;
+      if(mSourceObject)
+         Sim::findObject(mSourceObject, source);
+      VectorF way;
+      const U32 whole = inheritT2(source, NULL, mData->velInheritFactor, &way);
+      if(whole)
+      {
+         const F32 share = mFabs(F32(Real(way.y) * mInitialDirection.y +
+                                     Real(way.x) * mInitialDirection.x +
+                                     Real(way.z) * mInitialDirection.z));
+         const Real kept = Real(U32(S64(Real(share) * Real(whole))));
+         mInherit.set(F32(way.x * kept), F32(way.y * kept), F32(way.z * kept));
+         mVelocity.set(F32(way.x * kept + mVelocity.x), F32(way.y * kept + mVelocity.y),
+                       F32(way.z * kept + mVelocity.z));
+      }
+
+      mLifeTick = mData->lifetimeWord() >> 5;
+      mDeleteTick = mLifeTick + 13;
+      mPosition = mInitialPosition;
+      mCoasting = true;
+      mAge = 0.0f;
+      mFlying = true;
+
+      // The shooter is left out of its own shot for the first seven ticks,
+      // as a client has it from the body.
+      mNoSourceHit = 7.0f * TickSec;
+
+      MatrixF mat(true);
+      mat.setPosition(mPosition);
+      setTransform(mat);
+   }
+
    resetWorldBox();
    addToScene();
 
@@ -4071,6 +7087,58 @@ bool SeekerProjectileT2::targetPosition(Point3F *out)
    if(mChasing == ChasingNothing)
       return false;
 
+   // HH: Added for Tribes 2 compatibility. A server's seeker goes back to
+   // what it was fired at once the flare it took went, and while it chases
+   // that, takes the nearest flare within flareDistance and flareAngle of
+   // its flight that no other seeker has taken (0x00638f00..0x00639286).
+   if(mChasing == ChasingObject && isServerObject() && mData)
+   {
+      if(!mTargetId || !Sim::findObject(mTargetId))
+      {
+         if(!mOrigTargetId || !Sim::findObject(mOrigTargetId))
+            return false;
+         mTargetId = mOrigTargetId;
+      }
+      if(mTargetId == mOrigTargetId && mData->flareDistance > 0.0f &&
+         mData->flareAngle > 0.0f)
+      {
+         typedef retailMathT2::Real Real;
+         const F32 cosFlare = retailMathT2::cosF(
+            F32(Real(mData->flareAngle) * 3.141592653589793 * 0.005555555555555556));
+         ProjectileT2 *best = NULL;
+         F32 bestDist = 100000000.0f;
+         for(U32 i = 0; i < ProjectileT2::smFlares.size(); i++)
+         {
+            ProjectileT2 *flare = ProjectileT2::smFlares[i];
+            if(flare->mSeekers != 0)
+               continue;
+            const Box3F &box = flare->getWorldBox();
+            VectorF d(F32((Real(box.minExtents.x) + box.maxExtents.x) * 0.5) - mPosition.x,
+                      F32((Real(box.minExtents.y) + box.maxExtents.y) * 0.5) - mPosition.y,
+                      F32((Real(box.minExtents.z) + box.maxExtents.z) * 0.5) - mPosition.z);
+            const F32 dist = retailMathT2::sqrtF(Real(d.y) * d.y + Real(d.x) * d.x +
+                                                 Real(d.z) * d.z);
+            if(dist > mData->flareDistance || dist > bestDist)
+               continue;
+            d.normalize();
+            VectorF way = mVelocity;
+            way.normalize();
+            if(Real(d.y) * way.y + Real(d.x) * way.x + Real(d.z) * way.z > cosFlare)
+            {
+               best = flare;
+               bestDist = dist;
+            }
+         }
+         if(best && best->getId() != mTargetId)
+         {
+            releaseFlare();
+            mTargetId = best->getId();
+            best->mSeekers++;
+            setMaskBits(FlightMask);
+         }
+      }
+   }
+
    if(mChasing == ChasingObject)
    {
       SceneObject *obj = NULL;
@@ -4083,8 +7151,10 @@ bool SeekerProjectileT2::targetPosition(Point3F *out)
       }
       else
       {
-            // The lock is gone; what is left is where it last was.
-         mChasing = ChasingPoint;
+            // The lock is gone; what is left is where it last was. A server
+            // lets the lock go outright instead, so its flight goes straight
+            // on and its body names nothing, which is how the client follows.
+         mChasing = isServerObject() ? ChasingNothing : ChasingPoint;
       }
    }
 
@@ -4241,10 +7311,15 @@ void SeekerProjectileT2::step(F32 dt)
          source->disableCollision();
    }
 
+      // HH: Added for Tribes 2 compatibility. A server also stops on what it
+      // can damage, since a hit is what it does to a player or a vehicle; the
+      // ghost stays on the static world, which is all the client needs.
+   const U32 mask = isServerObject() ? sProjectileCollisionMask
+                                     : sProjectileStaticMask;
+
    RayInfo info;
    disableCollision();
-   const bool hit = getContainer()->castRay(from, to, sProjectileStaticMask,
-                                            &info);
+   const bool hit = getContainer()->castRay(from, to, mask, &info);
    enableCollision();
 
    if(source)
@@ -4262,7 +7337,22 @@ void SeekerProjectileT2::step(F32 dt)
    mPosition = info.point;
    mFlying = false;
    if(casingDropped())
+   {
+         // A direct hit is the target's damage before the explosion, which is
+         // the datablock's onCollision (ProjectileT2::step). Only a server
+         // deals it.
+      if(isServerObject() && info.object)
+      {
+         const U32 hitMask = info.object->getTypeMask();
+         ShapeBase *target = dynamic_cast<ShapeBase *>(info.object);
+         if(target && (hitMask & sProjectileDamageableMask) &&
+            !(hitMask & sProjectileWorldMask))
+            mData->collisionCallback(this, target, 1.0f, mPosition,
+                                        info.normal);
+      }
+
       explode(info.point, info.normal);
+   }
 }
 
 /// The explosion goes a centimetre back along the way it came, facing out of
@@ -4275,6 +7365,16 @@ void SeekerProjectileT2::explode(const Point3F &at, const VectorF &normal)
    mExploded = true;
    mImpactNormal = normal;
    mPosition = at;
+
+      // HH: Added for Tribes 2 compatibility. The detonation goes to the
+      // ghosts in a body of its own, and the splash is the datablock's
+      // onExplode, which is where a server's damage comes from.
+   if(isServerObject())
+   {
+      setMaskBits(ExplodeMask);
+      if(mData)
+         mData->explodeCallback(this, mPosition, 1.0f);
+   }
 
    ExplosionData *data = NULL;
    if(!mData || !mData->explosionId ||
@@ -4380,6 +7480,401 @@ void SeekerProjectileT2::onT2BodyRead(const T2Layout::Body &body)
       mat.setPosition(mPosition);
       setTransform(mat);
    }
+}
+
+// HH: Added for Tribes 2 compatibility. A server flies its own copy a tick at
+// a time, and this is what goes off and damages what it reaches. The flight
+// is step(), as a ghost's is, with the hit test widened to what it can
+// damage. advanceTime is the client's alone (StdClientProcessList), so the
+// server's flight is here rather than there, as ProjectileT2's is.
+// HH: Added for Tribes 2 compatibility. A server's seeker, a tick at a time,
+// as SeekerProjectile::processTick flies it (0x0063a45d..0x0063ae32). With
+// OT_RETAIL_X87_PHYSICS the rounding is retail's too.
+namespace
+{
+typedef retailMathT2::Real SeekReal;
+
+/// A length as retail's inlined ones are: the squares summed y, x, z, the
+/// root a double, read as a float.
+inline F32 seekLen(SeekReal x, SeekReal y, SeekReal z)
+{
+   return retailMathT2::sqrtF(y * y + x * x + z * z);
+}
+
+/// The x87's fldpi.
+inline SeekReal seekPi()
+{
+#ifdef OT_RETAIL_X87_PHYSICS
+   long double r;
+   __asm__("fldpi" : "=t"(r));
+   return r;
+#else
+   return M_PI;
+#endif
+}
+
+/// The angle whose cosine is c, as retail works it out: a quarter turn less
+/// the fpatan of c over the root of 1 - c squared (0x00639abe).
+inline F32 seekAcos(SeekReal c)
+{
+   return F32(seekPi() * SeekReal(0.5f) -
+              retailMathT2::atan2(c, std::sqrt(SeekReal(1) - c * c)));
+}
+
+/// The cosine of a turn of `degrees` a second over a 32 ms tick, as the
+/// datablock's preload keeps it (0x00637a14): the angle a float, the cosine
+/// the x87's.
+inline F32 seekTickCos(F32 degrees)
+{
+   const F32 a = F32(SeekReal(0.032f) * degrees * 3.141592653589793 *
+                     0.005555555555555556);
+   return retailMathT2::cosF(a);
+}
+
+/// v turned by angle about axis, through QuatF::set and setMatrix, each row
+/// summed y, x, z (0x00639bc4..0x00639cda).
+VectorF seekTurn(const VectorF &v, const VectorF &axis, F32 angle)
+{
+   QuatF q;
+   q.set(AngAxisF(axis, angle));
+   MatrixF m(true);
+   q.setMatrix(&m);
+   const F32 *r = m;
+   return VectorF(F32(SeekReal(r[1]) * v.y + SeekReal(r[0]) * v.x + SeekReal(r[2]) * v.z),
+                  F32(SeekReal(r[5]) * v.y + SeekReal(r[4]) * v.x + SeekReal(r[6]) * v.z),
+                  F32(SeekReal(r[9]) * v.y + SeekReal(r[8]) * v.x + SeekReal(r[10]) * v.z));
+}
+}
+
+/// The turn towards the target (0x006397a0): the velocity is turned onto
+/// the way to the target by no more than turningSpeed a tick -- and, for a
+/// target object, no more than turningSpeed times its heat, in radians --
+/// and then pulls up for ground ahead. Returns whether the target is not
+/// behind it.
+bool SeekerProjectileT2::guide(const Point3F &target, VectorF *outVel)
+{
+   const SeekReal dx = SeekReal(target.x) - mPosition.x;
+   const SeekReal dy = SeekReal(target.y) - mPosition.y;
+   const SeekReal dz = SeekReal(target.z) - mPosition.z;
+   VectorF to((F32)dx, (F32)dy, (F32)dz);
+   VectorF way = mVelocity;
+   const F32 toLen = seekLen(dx, dy, dz);
+   const F32 wayLen = seekLen(way.x, way.y, way.z);
+   if(toLen > 1e-9)
+   {
+      const SeekReal f = SeekReal(1.0f) / toLen;
+      to.set(F32(to.x * f), F32(to.y * f), F32(to.z * f));
+   }
+   else
+      to.set(0.0f, 0.0f, 1.0f);
+   if(wayLen > 1e-9)
+   {
+      const SeekReal f = SeekReal(1.0f) / wayLen;
+      way.set(F32(way.x * f), F32(way.y * f), F32(way.z * f));
+   }
+   else
+      way.set(0.0f, 0.0f, 1.0f);
+
+   const F32 dot = F32(SeekReal(to.y) * way.y + SeekReal(to.x) * way.x +
+                       SeekReal(to.z) * way.z);
+   const bool ahead = !(dot < 0.0);
+
+   if(dot < 0.99985)
+   {
+      VectorF axis(F32(SeekReal(to.y) * way.z - SeekReal(to.z) * way.y),
+                   F32(SeekReal(to.z) * way.x - SeekReal(to.x) * way.z),
+                   F32(SeekReal(to.x) * way.y - SeekReal(to.y) * way.x));
+      axis.normalize();
+      const F32 turnCos = seekTickCos(mData->turningSpeed);
+      F32 angle = seekAcos(dot < turnCos ? turnCos : dot);
+      if(mChasing == ChasingObject)
+      {
+         ShapeBase *shape = NULL;
+         const F32 heat = (mTargetId && Sim::findObject(mTargetId, shape)) ?
+                          shape->getHeat() : 0.0f;
+         const F32 most = F32(SeekReal(mData->turningSpeed) * heat);
+         if(angle > most)
+            angle = most;
+      }
+      // No turn at all is the end of it; a turn goes on to the look for
+      // ground, as a missile already lined up does (0x00639cdd).
+      if(angle == 0.0f)
+      {
+         *outVel = mVelocity;
+         return ahead;
+      }
+      *outVel = seekTurn(mVelocity, axis, angle);
+   }
+   else
+      *outVel = mVelocity;
+
+   if(mData->scanAhead <= 0.0f || !getContainer())
+      return ahead;
+
+   // Near the target it only pulls up for ground between the two: a ray
+   // that stops on the target, or on nothing, leaves it be (0x00639e11).
+   U32 mask = TerrainObjectType;
+   SceneObject *obj = NULL;
+   if(mChasing == ChasingObject && mTargetId && Sim::findObject(mTargetId, obj))
+      mask |= obj->getTypeMask();
+   const F32 dist = seekLen(SeekReal(mPosition.x) - target.x,
+                            SeekReal(mPosition.y) - target.y,
+                            SeekReal(mPosition.z) - target.z);
+   RayInfo info;
+   if(dist < mData->avoidanceRadius)
+   {
+      disableCollision();
+      const bool hit = getContainer()->castRay(mPosition, target, mask, &info);
+      enableCollision();
+      if(!hit || !dynamic_cast<TerrainBlock *>(info.object))
+         return ahead;
+   }
+
+   // A look scanAhead along the flight and heightFail down, then straight
+   // down: ground either way turns it up by avoidanceSpeed a tick
+   // (0x00639eeb, 0x00639fd5).
+   VectorF look = *outVel;
+   look.normalize();
+   look.set(F32(look.x * mData->scanAhead), F32(look.y * mData->scanAhead),
+            F32(look.z * mData->scanAhead));
+   const Point3F probe(F32(SeekReal(mPosition.x) - 0.0f + look.x),
+                       F32(SeekReal(look.y) + (SeekReal(mPosition.y) - 0.0f)),
+                       F32(SeekReal(look.z) + (SeekReal(mPosition.z) - mData->heightFail)));
+   disableCollision();
+   bool ground = getContainer()->castRay(mPosition, probe, TerrainObjectType, &info);
+   if(!ground)
+   {
+      const Point3F down(F32(SeekReal(mPosition.x) - 0.0f),
+                         F32(SeekReal(mPosition.y) - 0.0f),
+                         F32(SeekReal(mPosition.z) - mData->heightFail));
+      ground = getContainer()->castRay(mPosition, down, TerrainObjectType, &info);
+   }
+   enableCollision();
+   if(!ground)
+      return ahead;
+
+   VectorF n = *outVel;
+   n.normalize();
+   const F32 up = F32(SeekReal(0.0f) * n.x + SeekReal(0.0f) * n.y + SeekReal(1.0f) * n.z);
+   VectorF axis(F32(SeekReal(0.0f) * n.z - SeekReal(1.0f) * n.y),
+                F32(SeekReal(1.0f) * n.x - SeekReal(0.0f) * n.z),
+                F32(SeekReal(0.0f) * n.y - SeekReal(0.0f) * n.x));
+   axis.normalize();
+   const F32 avoidCos = seekTickCos(mData->avoidanceSpeed);
+   *outVel = seekTurn(*outVel, axis, seekAcos(up < avoidCos ? avoidCos : up));
+   return ahead;
+}
+
+/// The move to `to` (0x00639670): a cast against the world and what it can
+/// damage, and water if its datablock goes off in water, with the shooter
+/// always left out. A hit also notes whether the way crossed water. Returns
+/// whether it got there.
+bool SeekerProjectileT2::moveTo(const Point3F &to, Point3F *point, VectorF *normal)
+{
+   SceneObject *source = NULL;
+   if(mSourceObject)
+      Sim::findObject(mSourceObject, source);
+   if(source)
+      source->disableCollision();
+
+   U32 mask = sProjectileStaticMask | sLineDamageableMask;
+   if(mData->explodeOnWaterImpact)
+      mask |= WaterObjectType;
+
+   RayInfo info;
+   disableCollision();
+   const bool hit = getContainer()->castRay(mPosition, to, mask, &info);
+   if(hit)
+   {
+      *point = info.point;
+      *normal = info.normal;
+      RayInfo water;
+      if(getContainer()->castRay(mPosition, to, WaterObjectType, &water))
+         mHitWater = true;
+   }
+   enableCollision();
+
+   if(source)
+      source->enableCollision();
+   return !hit;
+}
+
+/// Going off (0x00639370): the splash a centimetre out along the normal.
+/// A flare it lets go of may be taken by another seeker.
+void SeekerProjectileT2::releaseFlare()
+{
+   ProjectileT2 *flare = dynamic_cast<ProjectileT2 *>(Sim::findObject(mTargetId));
+   if(flare && flare->mFlare && flare->mSeekers > 0)
+      flare->mSeekers--;
+}
+
+void SeekerProjectileT2::serverExplode(const Point3F &at, const VectorF &normal)
+{
+   if(mExploded)
+      return;
+
+   // The flare it was chasing goes with it (0x006393ab).
+   if(mChasing == ChasingObject)
+   {
+      ProjectileT2 *flare = dynamic_cast<ProjectileT2 *>(Sim::findObject(mTargetId));
+      if(flare && flare->mFlare)
+         flare->safeDeleteObject();
+   }
+   // The missile stays where its last step left it, which is what the
+   // detonation's body says (0x00639370 leaves the position alone).
+   mExploded = true;
+   mFlying = false;
+   setMaskBits(ExplodeMask);
+   const Point3F splash(F32(SeekReal(normal.x) * 0.01f + at.x),
+                        F32(SeekReal(normal.y) * 0.01f + at.y),
+                        F32(SeekReal(normal.z) * 0.01f + at.z));
+   if(mData)
+      mData->explodeCallback(this, splash, 1.0f);
+}
+
+void SeekerProjectileT2::serverTick()
+{
+   mTicks++;
+   mAge += TickSec;
+   if(mTicks >= mDeleteTick)
+   {
+      safeDeleteObject();
+      return;
+   }
+   if(mExploded)
+      return;
+
+   // Its lifetime out, it goes off where it is, facing back along its flight.
+   if(mTicks >= mLifeTick)
+   {
+      VectorF back(F32(mVelocity.x * -1.0f), F32(mVelocity.y * -1.0f),
+                   F32(mVelocity.z * -1.0f));
+      back.normalize();
+      serverExplode(mPosition, back);
+      mChasing = ChasingNothing;
+      return;
+   }
+
+   Point3F target;
+   if(targetPosition(&target))
+   {
+      VectorF turned;
+      const bool ahead = guide(target, &turned);
+      mVelocity = turned;
+      if(!ahead)
+      {
+         // Past the target, inside the proximity radius (0x0063a664).
+         const F32 dist = seekLen(SeekReal(mPosition.x) - target.x,
+                                  SeekReal(mPosition.y) - target.y,
+                                  SeekReal(mPosition.z) - target.z);
+         if(dist < mData->proximityRadius)
+         {
+            VectorF back(F32(mVelocity.x * -1.0f), F32(mVelocity.y * -1.0f),
+                         F32(mVelocity.z * -1.0f));
+            back.normalize();
+            serverExplode(mPosition, back);
+            mChasing = ChasingNothing;
+            mDeleteTick = mTicks + 13;
+            return;
+         }
+      }
+   }
+   else if(mChasing != ChasingNothing)
+   {
+      // The lock is gone: one body says so (0x0063a850).
+      mChasing = ChasingNothing;
+      setMaskBits(FlightMask);
+   }
+
+   // The motor, once lit, up to maxVelocity: along the flight less what it
+   // inherited, accelerating 32 ms (0x0063a872).
+   const bool lit = mTicks >= (mData->flechetteDelayMS >> 5);
+   if(lit && seekLen(mVelocity.x, mVelocity.y, mVelocity.z) < mData->maxVelocity)
+   {
+      mVelocity -= mInherit;
+      VectorF d = mVelocity;
+      F32 len;
+      if(retailMathT2::isZero(d))
+         len = 0.0f;
+      else
+         len = seekLen(d.x, d.y, d.z);
+      if(len > 0.0001)
+      {
+         const F32 f = F32(1.0 / SeekReal(len));
+         d.set(d.x * f, d.y * f, d.z * f);
+      }
+      const F32 accel = mData->acceleration;
+      mVelocity.set(F32(SeekReal(d.x) * accel * 0.032f + mVelocity.x),
+                    F32(SeekReal(d.y) * accel * 0.032f + mVelocity.y),
+                    F32(SeekReal(d.z) * accel * 0.032f + mVelocity.z));
+      mVelocity += mInherit;
+   }
+
+   const Point3F to(F32(SeekReal(mVelocity.x) * 0.032f + mPosition.x),
+                    F32(SeekReal(mVelocity.y) * 0.032f + mPosition.y),
+                    F32(SeekReal(mVelocity.z) * 0.032f + mPosition.z));
+   Point3F point;
+   VectorF normal;
+   if(moveTo(to, &point, &normal))
+   {
+      mPosition = to;
+      MatrixF mat(true);
+      mat.setPosition(mPosition);
+      setTransform(mat);
+      // Only a missile chasing an object sends its flight every tick; one
+      // chasing a point or nothing is left to the client (0x0063ae1c).
+      if(mChasing == ChasingObject)
+         setMaskBits(FlightMask);
+      return;
+   }
+
+   // What it hits sets it off, unless its motor had not lit or the way went
+   // through water, when it simply stops (0x0063ac35).
+   if(mHitWater || !lit)
+   {
+      mExploded = true;
+      mFlying = false;
+   }
+   else
+      serverExplode(point, normal);
+   mChasing = ChasingNothing;
+   mDeleteTick = mTicks + 13;
+}
+
+void SeekerProjectileT2::processTick(const Move *move)
+{
+   Parent::processTick(move);
+
+   if(!isServerObject() || !mData)
+      return;
+
+   // HH: Modified for Tribes 2 compatibility. Retail's server flight.
+   serverTick();
+}
+
+void SeekerProjectileT2::chaseObject(SceneObject *obj)
+{
+      // Retail keeps the id, lets go of any point and takes the object as the
+      // mode. Nothing to chase is no lock at all, the same as a lost one.
+   mTargetId = mOrigTargetId = obj ? obj->getId() : 0;
+   mChasing = obj ? ChasingObject : ChasingNothing;
+}
+
+void SeekerProjectileT2::chasePoint(const Point3F &at)
+{
+   mTargetPoint = at;
+   mTargetId = 0;
+   mChasing = ChasingPoint;
+}
+
+void SeekerProjectileT2::chaseNothing()
+{
+   mChasing = ChasingNothing;
+}
+
+S32 SeekerProjectileT2::chasedObject() const
+{
+   return mChasing == ChasingObject && mTargetId ? S32(mTargetId) : -1;
 }
 
 void SeekerProjectileT2::advanceTime(F32 dt)
@@ -4520,6 +8015,38 @@ void SeekerProjectileT2::submitLights(LightManager *lm, bool staticLighting)
    lm->registerGlobalLight(mLight, this);
 }
 
+// HH: Added for Tribes 2 compatibility. The weapon scripts name what a missile
+// chases once it is made (MissileLauncherImage::onFire and friends).
+ConsoleMethod(SeekerProjectileT2, setObjectTarget, void, 3, 3,
+   "missile.setObjectTarget(obj)")
+{
+   SceneObject *obj = NULL;
+   Sim::findObject(argv[2], obj);
+   object->chaseObject(obj);
+}
+
+ConsoleMethod(SeekerProjectileT2, setPositionTarget, void, 3, 3,
+   "missile.setPositionTarget(pos)")
+{
+   Point3F at(0.0f, 0.0f, 0.0f);
+   if(dSscanf(argv[2], "%g %g %g", &at.x, &at.y, &at.z) == 3)
+      object->chasePoint(at);
+   else
+      object->chaseNothing();
+}
+
+ConsoleMethod(SeekerProjectileT2, setNoTarget, void, 2, 2,
+   "missile.setNoTarget()")
+{
+   object->chaseNothing();
+}
+
+ConsoleMethod(SeekerProjectileT2, getTargetObject, S32, 2, 2,
+   "missile.getTargetObject()")
+{
+   return object->chasedObject();
+}
+
 #define IMPLEMENT_SEEKER_T2( objectName, dataName )                          \
    class dataName : public SeekerProjectileDataT2                            \
    {                                                                         \
@@ -4541,3 +8068,20 @@ void SeekerProjectileT2::submitLights(LightManager *lm, bool staticLighting)
                                 "\n\n@internal" )
 
 IMPLEMENT_SEEKER_T2( SeekerProjectile, SeekerProjectileData );
+
+//----------------------------------------------------------------------------
+
+// HH: Added for Tribes 2 compatibility. The turret (turretT2.cpp) knows its
+// barrel's projectile only as the GameBaseData the image names.
+bool projectileCalculateAimT2(GameBaseData *data,
+                              const Point3F &targetPos, const Point3F &targetVel,
+                              const Point3F &sourcePos, const Point3F &sourceVel,
+                              Point3F *outMin, F32 *outMinTime,
+                              Point3F *outMax, F32 *outMaxTime)
+{
+   ProjectileDataT2 *proj = dynamic_cast<ProjectileDataT2 *>(data);
+   if(!proj)
+      return noAim(outMin, outMinTime, outMax, outMaxTime);
+   return proj->calculateAim(targetPos, targetVel, sourcePos, sourceVel,
+                             outMin, outMinTime, outMax, outMaxTime);
+}

@@ -97,15 +97,19 @@ enum SceneObjectTypes
 
    /// @}
 
+   // HH: Added for Tribes 2 compatibility. Tribes 2's StaticShapeObjectType
+   // (0x2000): StaticShapes and what derives from them (stations, sensors,
+   // generators, turrets), nothing else. Torque's StaticShapeObjectType above
+   // also marks the terrain, interiors and TSStatics, so the scripts' masks
+   // and the ports of retail's searches use this one.
+   T2StaticShapeObjectType = BIT( 12 ),
+
    /// @name Game Types
    /// @{
 
    /// Any GameBase-derived object.
    /// @see GameBase
    GameBaseObjectType = BIT( 11 ),
-
-   /// An object that uses hifi networking.
-   GameBaseHiFiObjectType = BIT( 12 ),
 
    /// Any ShapeBase-derived object.
    /// @see ShapeBase
@@ -157,6 +161,15 @@ enum SceneObjectTypes
    // HH: Added for Tribes 2 compatibility.
    /// A Tribes 2 turret, which the scripts search for by this name.
    TurretObjectType = BIT( 25 ),
+
+   // HH: Added for Tribes 2 compatibility. The types a Tribes 2 StaticShape
+   // (sensors, stations, generators) or Item (deployed mines) takes from its
+   // datablock's dynamicType, which an ELF beam can hold and the scripts
+   // search for by these names.
+   SensorObjectType = BIT( 26 ),
+   StationObjectType = BIT( 27 ),
+   GeneratorObjectType = BIT( 28 ),
+   DamagableItemObjectType = BIT( 29 ),
 
    /// @}
 };

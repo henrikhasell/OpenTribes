@@ -858,6 +858,24 @@ bool SceneContainer::castRayRendered( const Point3F& start, const Point3F& end, 
 //             rasterizer for anti-aliased lines that will serve better than what
 //             we have below.
 
+// HH: Added for Tribes 2 compatibility. A ray's end in an object's space as
+// retail's container works it out (SceneContainer::castRay 0x0058d97d): the
+// world-to-object transform's terms summed y, x, z and then its translation,
+// stored as a float, and that divided by the object's scale.
+void SceneContainer::rayToObject( const SceneObject *obj, const Point3F &p, Point3F *out )
+{
+#ifdef OT_RETAIL_X87_PHYSICS
+   typedef long double Real;
+   const F32 *m = obj->mWorldToObj;
+   out->set( F32( Real( m[1] ) * p.y + Real( m[0] ) * p.x + Real( m[2] ) * p.z + m[3] ),
+             F32( Real( m[5] ) * p.y + Real( m[4] ) * p.x + Real( m[6] ) * p.z + m[7] ),
+             F32( Real( m[9] ) * p.y + Real( m[8] ) * p.x + Real( m[10] ) * p.z + m[11] ) );
+#else
+   obj->mWorldToObj.mulP( p, out );
+#endif
+   out->convolveInverse( obj->mObjScale );
+}
+
 bool SceneContainer::_castRay( U32 type, const Point3F& start, const Point3F& end, U32 mask, RayInfo* info, CastRayCallback callback )
 {
    AssertFatal( !mSearchInProgress, "SceneContainer::_castRay - Container queries are not re-entrant" );
@@ -880,10 +898,8 @@ bool SceneContainer::_castRay( U32 type, const Point3F& start, const Point3F& en
              ptr->isCollisionEnabled() == true)
          {
             Point3F xformedStart, xformedEnd;
-            ptr->mWorldToObj.mulP(start, &xformedStart);
-            ptr->mWorldToObj.mulP(end,   &xformedEnd);
-            xformedStart.convolveInverse(ptr->mObjScale);
-            xformedEnd.convolveInverse(ptr->mObjScale);
+            rayToObject(ptr, start, &xformedStart);   // HH: Modified for Tribes 2 compatibility.
+            rayToObject(ptr, end, &xformedEnd);
 
             RayInfo ri;
             ri.generateTexCoord  = info->generateTexCoord;
@@ -979,10 +995,8 @@ bool SceneContainer::_castRay( U32 type, const Point3F& start, const Point3F& en
                   if (ptr->getWorldBox().collideLine(start, end) || chain->object->isGlobalBounds())
                   {
                      Point3F xformedStart, xformedEnd;
-                     ptr->mWorldToObj.mulP(start, &xformedStart);
-                     ptr->mWorldToObj.mulP(end,   &xformedEnd);
-                     xformedStart.convolveInverse(ptr->mObjScale);
-                     xformedEnd.convolveInverse(ptr->mObjScale);
+                     rayToObject(ptr, start, &xformedStart);   // HH: Modified for Tribes 2 compatibility.
+                     rayToObject(ptr, end, &xformedEnd);
 
                      RayInfo ri;
                      ri.generateTexCoord  = info->generateTexCoord;
@@ -1071,10 +1085,8 @@ bool SceneContainer::_castRay( U32 type, const Point3F& start, const Point3F& en
                         if (ptr->getWorldBox().collideLine(start, end))
                         {
                            Point3F xformedStart, xformedEnd;
-                           ptr->mWorldToObj.mulP(start, &xformedStart);
-                           ptr->mWorldToObj.mulP(end,   &xformedEnd);
-                           xformedStart.convolveInverse(ptr->mObjScale);
-                           xformedEnd.convolveInverse(ptr->mObjScale);
+                           rayToObject(ptr, start, &xformedStart);   // HH: Modified for Tribes 2 compatibility.
+                           rayToObject(ptr, end, &xformedEnd);
 
                            RayInfo ri;
                            ri.generateTexCoord  = info->generateTexCoord;
@@ -1113,6 +1125,11 @@ bool SceneContainer::_castRay( U32 type, const Point3F& start, const Point3F& en
    // Bump the normal into worldspace if appropriate.
    if(currentT != 2)
    {
+      // HH: Modified for Tribes 2 compatibility. A player's castRay turns
+      // its normal itself, and leaves a short one unnormalized (0x005da50f).
+      if(info->object->castRayNormalInWorld())
+         return true;
+
       PlaneF fakePlane;
       fakePlane.x = info->normal.x;
       fakePlane.y = info->normal.y;
@@ -1857,6 +1874,28 @@ ConsoleFunction( InitContainerFrustumSearch, void, 5, 7,
 }
 
 #endif // TRIBESNEXT_QOL
+
+
+// HH: Added for Tribes 2 compatibility. The name Tribes 2's scripts call the
+// same answer by -- `RadiusExplosion` asks every object it found how far it
+// is before working out its share of the damage. Retail's own
+// (0x0058f5a0) is this function to the instruction: the distance between the
+// two centres, less the object's smallest extent, and never below zero.
+DefineEngineFunction( containerSearchCurrRadDamageDist, F32,
+   ( bool useClientContainer ), ( false ),
+   "@brief Get the distance of the closest point of the current item from the "
+   "center of the current initContainerRadiusSearch.\n\n"
+   "@param useClientContainer Optionally indicates the search should be within "
+   "the client container.\n"
+   "@return distance from the closest point of the current object to the "
+   "center of the search\n"
+   "@see containerSearchNext\n"
+   "@ingroup Game")
+{
+   SceneContainer* pContainer = useClientContainer ? &gClientContainer : &gServerContainer;
+
+   return pContainer->containerSearchCurrRadiusDist();
+}
 
 //-----------------------------------------------------------------------------
 

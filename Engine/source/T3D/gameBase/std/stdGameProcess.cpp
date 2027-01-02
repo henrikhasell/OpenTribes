@@ -203,25 +203,8 @@ void StdClientProcessList::onTickObject( ProcessObject *obj )
       for ( m = 0; m < numMoves && bool(safePtr) &&
             obj->getControllingClient() == con; m++, movePtr++ )
       {
-         #ifdef TORQUE_DEBUG_NET_MOVES
-         U32 sum = Move::ChecksumMask & obj->getPacketDataChecksum(obj->getControllingClient());
-         #endif
-
          if ( obj->isTicking() )
             obj->processTick( movePtr );
-
-         if ( bool(safePtr) && obj->getControllingClient() )
-         {
-            U32 newsum = Move::ChecksumMask & obj->getPacketDataChecksum( obj->getControllingClient() );
-
-            // set checksum if not set or check against stored value if set
-            movePtr->checksum = newsum;
-
-            #ifdef TORQUE_DEBUG_NET_MOVES
-            Con::printf("move checksum: %i, (start %i), (move %f %f %f)",
-               movePtr->checksum,sum,movePtr->yaw,movePtr->y,movePtr->z);
-            #endif
-         }
       }
 
       con->mMoveList->clearMoves( m );
@@ -334,37 +317,11 @@ void StdServerProcessList::onTickObject( ProcessObject *pobj )
 
       // Do we really need to test the control object each iteration? Does it change?
       for ( m = 0; m < numMoves && con && con->getControlObject() == obj; m++, movePtr++ )
-      {         
-         #ifdef TORQUE_DEBUG_NET_MOVES
-         U32 sum = Move::ChecksumMask & obj->getPacketDataChecksum(obj->getControllingClient());
-         #endif
-      
+      {
+         // HH: Modified for Tribes 2 compatibility. A Tribes 2 move carries no
+         // checksum; the packet's control hash is checked in controlBodyNeeded.
          if ( obj->isTicking() )
             obj->processTick( movePtr );
-
-         if ( con && con->getControlObject() == obj )
-         {
-            U32 newsum = Move::ChecksumMask & obj->getPacketDataChecksum( obj->getControllingClient() );
-
-            // check move checksum
-            if ( movePtr->checksum != newsum )
-            {
-               #ifdef TORQUE_DEBUG_NET_MOVES
-               if( !obj->isAIControlled() )
-                  Con::printf("move %i checksum disagree: %i != %i, (start %i), (move %f %f %f)",
-                     movePtr->id, movePtr->checksum,newsum,sum,movePtr->yaw,movePtr->y,movePtr->z);
-               #endif
-
-               movePtr->checksum = Move::ChecksumMismatch;
-            }
-            else
-            {
-               #ifdef TORQUE_DEBUG_NET_MOVES
-               Con::printf("move %i checksum agree: %i == %i, (start %i), (move %f %f %f)",
-                  movePtr->id, movePtr->checksum,newsum,sum,movePtr->yaw,movePtr->y,movePtr->z);
-               #endif
-            }
-         }
       }
 
       con->mMoveList->clearMoves( m );

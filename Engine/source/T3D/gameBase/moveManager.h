@@ -36,8 +36,6 @@ class BitStream;
 
 struct Move
 {
-   enum { ChecksumBits = 16, ChecksumMask = ((1<<ChecksumBits)-1), ChecksumMismatch = U32(-1) };
-
    // packed storage rep, set in clamp
    S32 px, py, pz;
    U32 pyaw, ppitch, proll;
@@ -45,7 +43,7 @@ struct Move
    F32 yaw, pitch, roll; // 0-2PI
    U32 id;               // sync'd between server & client - debugging tool.
    U32 sendCount;
-   U32 checksum;
+   U32 checksum;         // unused; keeps a demo's move blocks the same size
 
    bool deviceIsKeyboardMouse;
    bool freeLook;

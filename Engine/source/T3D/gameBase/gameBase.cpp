@@ -155,6 +155,30 @@ void GameBaseData::initPersistFields()
    endGroup("Scripting");
 
    Parent::initPersistFields();
+
+   // HH: Added for Tribes 2 compatibility.
+   // A Tribes 2 datablock no script gives a className answers with its own
+   // class: Armor::onCollision boards a player who touches a vehicle only
+   // when HAPCFlyer.className is "FlyingVehicleData", and no vehicle
+   // datablock sets one. Setting it still links the script namespace.
+   removeField( "className" );
+   addProtectedField( "className", TypeString, Offset(mClassName, GameBaseData),
+      &setClassNameField, &getClassNameField,
+      "Script class of the datablock; its own class when none is set.",
+      AbstractClassRep::FIELD_HideInInspectors );
+}
+
+bool GameBaseData::setClassNameField( void *object, const char *index, const char *data )
+{
+   static_cast<GameBaseData*>( object )->setClassNamespace( data );
+   return false;
+}
+
+const char *GameBaseData::getClassNameField( void *object, const char *data )
+{
+   GameBaseData *db = static_cast<GameBaseData*>( object );
+   const char *name = db->getClassNamespace();
+   return ( name && name[0] ) ? name : db->getClassName();
 }
 
 bool GameBaseData::preload(bool server, String &errorStr)
@@ -315,46 +339,8 @@ void GameBase::processTick(const Move * move)
    if (!move)
       mTicksSinceLastMove++;
 
-   const char * srv = isClientObject() ? "client" : "server";
-   const char * who = "";
-   if (isClientObject())
-   {
-      if (this == (GameBase*)GameConnection::getConnectionToServer()->getControlObject())
-         who = " player";
-      else
-         who = " ghost";
-      if (mIsAiControlled)
-         who = " ai";
-   }
    if (isServerObject())
-   {
-      if (dynamic_cast<AIConnection*>(getControllingClient()))
-      {
-         who = " ai";
-         mIsAiControlled = true;
-      }
-      else if (getControllingClient())
-      {
-         who = " player";
-         mIsAiControlled = false;
-      }
-      else
-      {
-         who = "";
-         mIsAiControlled = false;
-      }
-   }
-   U32 moveid = mLastMoveId+mTicksSinceLastMove;
-   if (move)
-      moveid = move->id;
-
-   if (getTypeMask() & GameBaseHiFiObjectType)
-   {
-      if (move)
-         Con::printf("Processing (%s%s id %i) move %i",srv,who,getId(), move->id);
-      else
-         Con::printf("Processing (%s%s id %i) move %i (%i)",srv,who,getId(),mLastMoveId+mTicksSinceLastMove,mTicksSinceLastMove);
-   }
+      mIsAiControlled = dynamic_cast<AIConnection*>(getControllingClient()) != NULL;
 
    if (move)
    {
@@ -464,6 +450,55 @@ void GameBase::onT2BodyHeadRead(const T2Layout::Body &body)
    GameBaseData *data = NULL;
    if(Sim::findObject(body.dataBlockId, data) && data)
       setDataBlock(data);
+}
+
+// HH: Added for Tribes 2 compatibility. Where a body is sent whole it names
+// the object's datablock and says where it is; a later one says only what
+// changed, which is a class's own business.
+void GameBase::getT2Body(T2Layout::Body *body, bool isInitial, U32 mask,
+                         NetConnection *conn) const
+{
+   Parent::getT2Body(body, isInitial, mask, conn);
+
+   // Retail names the datablock and the target only on a first body and
+   // when they change (GameBase::packUpdate, 0x005e32d0). A datablock sent
+   // again makes the client take it again, which put a vehicle turret's
+   // gunner's view back at its rest.
+   if(mDataBlock && (isInitial || (mask & DataBlockMask)))
+   {
+      body->hasDataBlock = true;
+      body->dataBlockId = mDataBlock->getId() - DataBlockObjectIdFirst;
+   }
+
+   // The target's block goes out on a first body and after the target
+   // changes, as GameBase::packUpdate (0x5e32d0) sends it: a flag for the
+   // change, then whether there is a target, then its id. A ghost shows the
+   // name and health of the target it names, so a station or generator that
+   // sends none is never named.
+   if(isInitial || (mask & TargetMask))
+   {
+      body->targetChanged = true;
+      if(getTarget() >= 0)
+      {
+         body->hasTarget = true;
+         body->target = getTarget();
+      }
+   }
+
+   if(isInitial)
+   {
+      const MatrixF &transform = getTransform();
+      body->hasPosition = true;
+      body->position = transform.getPosition();
+      body->hasRotation = true;
+      body->rotation = transform;
+
+      // The layout reads the scale whenever it reads the transform, so a unit
+      // scale goes out too; without it the words are zeros and the shape is
+      // drawn at no size.
+      body->hasScale = true;
+      body->scale = getScale();
+   }
 }
 
 void GameBase::getT2Subject(T2Layout::Subject *subject,
@@ -665,6 +700,7 @@ DefineEngineMethod( GameBase, applyImpulse, bool, ( Point3F pos, VectorF vel ),,
    object->applyImpulse(pos,vel);
    return true;
 }
+
 
 DefineEngineMethod( GameBase, applyRadialImpulse, void, ( Point3F origin, F32 radius, F32 magnitude ),,
    "@brief Applies a radial impulse to the object using the given origin and force.\n\n"

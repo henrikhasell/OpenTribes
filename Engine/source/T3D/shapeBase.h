@@ -388,7 +388,13 @@ struct ShapeBaseImageData: public GameBaseData {
    MatrixF           mountOffset;   ///< Mount point offset, so we know where the image is.
    MatrixF           eyeOffset;     ///< Offset from eye for first person.
 
-   ProjectileData* projectile;      ///< Information about what projectile this
+   // HH: Modified for Tribes 2 compatibility. Tribes 2's projectile
+   // datablocks are their own family, not Torque's ProjectileData, so a
+   // field typed to Torque's refused `projectile = DiscProjectile` and a
+   // fired disc came into the world with no datablock at all. Nothing in the
+   // engine reads this -- the scripts hand it straight to the projectile
+   // they make.
+   GameBaseData* projectile;         ///< Information about what projectile this
                                     ///  image fires.
 
    F32   mass;                      ///< Mass!
@@ -514,6 +520,13 @@ struct ShapeBaseImageData: public GameBaseData {
    ~ShapeBaseImageData();
    bool onAdd();
    bool preload(bool server, String &errorStr);
+
+      // HH: Added for Tribes 2 compatibility.
+   bool unpackData(BitStream *stream, U32 classId) override;
+   void publishT2Data() override;
+   /// Take the states the last body read into this image.
+   void readT2States();
+
    S32 lookupState(const char* name);  ///< Get a state by name.
    static void initPersistFields();
    
@@ -609,6 +622,11 @@ public:
    /// Whether a teammate can take it over, or watch through it, from the map.
    bool              canControl;
    bool              canObserve;
+
+   // HH: Added for Tribes 2 compatibility. What a sensor and a seeking
+   // missile read a shape by, which its body carries and its scripts set --
+   // `heatSignature = 0` is how a deployable stays off a sensor.
+   F32 heatSignature;
 
    /// @name Physical Properties
    /// @{
@@ -730,6 +748,9 @@ public:
    virtual bool preload(bool server, String &errorStr);
    // HH: Added for Tribes 2 compatibility.
    bool unpackData(BitStream *stream, U32 classId) override;
+
+      // HH: Added for Tribes 2 compatibility.
+   void publishT2Data() override;
    /// A server's own datablock, which GameConnection::transmitDataBlocks
    /// unpacks in place for its local client, and which keeps what the
    /// scripts gave it.
@@ -752,7 +773,9 @@ public:
    DECLARE_CALLBACK( void, onDisabled, ( ShapeBase* obj, const char* lastState ) );
    DECLARE_CALLBACK( void, onDestroyed, ( ShapeBase* obj, const char* lastState ) );
    DECLARE_CALLBACK( void, onImpact, ( ShapeBase* obj, SceneObject* collObj, VectorF vec, F32 len ) );
-   DECLARE_CALLBACK( void, onCollision, ( ShapeBase* obj, SceneObject* collObj, VectorF vec, F32 len ) );
+   // HH: Modified for Tribes 2 compatibility -- the two objects and nothing
+   // else, which is what every one of its scripts takes.
+   DECLARE_CALLBACK( void, onCollision, ( ShapeBase* obj, SceneObject* collObj ) );
    DECLARE_CALLBACK( void, onDamage, ( ShapeBase* obj, F32 delta ) );
    DECLARE_CALLBACK( void, onTrigger, ( ShapeBase* obj, S32 index, bool state ) );
    DECLARE_CALLBACK( void, onEndSequence, ( ShapeBase* obj, S32 slot ) );
@@ -1070,6 +1093,11 @@ protected:
       U32 objectNumber;
       SimTime expireTime;
       VectorF vector;
+      // HH: Added for Tribes 2 compatibility.
+      // Retail's entry keeps a collision speed (+0x14) and whether one was
+      // given (+0x10): -1e9, the vehicle solver's own value, means none.
+      F32 speed;
+      bool hasSpeed;
    };
    CollisionTimeout* mTimeoutList;
    static CollisionTimeout* sFreeTimeoutList;
@@ -1082,6 +1110,11 @@ protected:
    /// @param   object   Object collision occurs with
    /// @param   vec      Vector along which collision occurs
    void queueCollision( SceneObject *object, const VectorF &vec);
+
+   // HH: Added for Tribes 2 compatibility.
+   // Retail's queueCollision (0x5ee5a0) takes a speed rather than a vector.
+   void queueCollision( SceneObject *object, F32 speed );
+   void queueCollisionEntry( SceneObject *object, const VectorF &vec, const F32 *speed );
 
    /// @see SceneObject
    virtual void onCollision( SceneObject *object, const VectorF &vec );
@@ -1477,6 +1510,7 @@ public:
 
    /// Returns the percentage of energy, 0.0 - 1.0
    F32  getEnergyValue();
+   F32  getT2EnergyLevel() const;   ///< HH: retail getEnergyLevel (0x5ea1f0)
 
    /// Returns the recharge rate
    F32  getRechargeRate() { return mRechargeRate; }
@@ -1495,6 +1529,7 @@ public:
    /// Tribes 2 keeps this until the object goes, and sends it in the damage
    /// block beside the momentum vector, which is how a ghost learns to burst.
    void setBlowApart() { mBlowApart = true; }
+   void setMomentumVector(const VectorF &dir) { damageDir = dir; }
 
    /// Take the damage a Tribes 2 ghost body carried, where it carried one.
    void readT2Damage(const T2Layout::Body &body);
@@ -1524,11 +1559,20 @@ public:
 
    void onT2BodyRead(const T2Layout::Body &body) override;
 
+   // HH: Added for Tribes 2 compatibility. The server's half of readT2Images,
+   // readT2Threads, readT2Sounds and readT2Mount.
+   void getT2Body(T2Layout::Body *body, bool isInitial, U32 mask,
+                  NetConnection *conn) const override;
+
    /// Tribes 2's ShapeBase::playShieldEffect (0x005eb8e0): the server marks
    /// the hit for its clients and a client starts the flash.
    void playShieldEffect(const Point3F &normal, F32 energy);
 
    bool unpackUpdate(BitStream *stream, bool isInitial) override;
+
+   // HH: Added for Tribes 2 compatibility.
+   U32 packUpdate(NetConnection *conn, U32 mask, BitStream *stream,
+                  bool isInitial) override;
 
    /// @}
 

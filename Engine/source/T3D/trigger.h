@@ -127,6 +127,9 @@ class Trigger : public GameBase
    void inspectPostApply();
 
    // NetObject
+   // HH: Added for Tribes 2 compatibility. Retail's own body, not the recovered layout.
+   U32  packUpdate(NetConnection *conn, U32 mask, BitStream *stream, bool isInitial);
+   bool unpackUpdate(BitStream *stream, bool isInitial);
 
    // SceneObject
    void setTransform(const MatrixF &mat);
@@ -145,7 +148,11 @@ class Trigger : public GameBase
 
    void renderObject( ObjectRenderInst *ri, SceneRenderState *state, BaseMatInstance *overrideMat );
 
-   bool castRay(const Point3F &start, const Point3F &end, RayInfo* info);
+   // HH: Modified for Tribes 2 compatibility.
+   // A trigger stops no ray: Tribes 2 leaves it SceneObject's castRay, which
+   // reports nothing (0x0058bda0 in its vtable). Only the editor, which picks
+   // with the rendered test, still finds its box.
+   bool castRayRendered(const Point3F &start, const Point3F &end, RayInfo* info);
 };
 
 inline U32 Trigger::getNumTriggeringObjects() const

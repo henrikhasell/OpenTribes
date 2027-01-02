@@ -29,14 +29,19 @@
 #include "scene/sceneObject.h"
 #include "collision/convex.h"
 #include "collision/gjk.h"
+#include "T3D/vehicles/retailX87.h"   // HH: Added for Tribes 2 compatibility.
 
 
 //----------------------------------------------------------------------------
 
-static F32 rel_error = 1E-5f;     // relative error in the computed distance
+// HH: Modified for Tribes 2 compatibility.
+// Retail's distance (0x4175f0) works to a tenth of Torque's relative error
+// (0x74eb80) and gives up only after 100 iterations (0x417a92).
+static F32 rel_error = 1E-6f;     // relative error in the computed distance
 static F32 sTolerance = 1E-3f;    // Distance tolerance
 static F32 sEpsilon2 = 1E-20f;    // Zero length vector
 static U32 sIteration = 15;       // Stuck in a loop?
+static U32 sDistanceIteration = 100;
 
 S32 num_iterations = 0;
 S32 num_irregularities = 0;
@@ -66,8 +71,58 @@ void GjkCollisionState::swap()
 
 //----------------------------------------------------------------------------
 
+#ifdef OT_RETAIL_X87_PHYSICS
+// HH: Added for Tribes 2 compatibility (troubleshooting build only).
+// compute_det (0x416de0) with retail's x87 rounding: each dot product and
+// determinant is an extended sum rounded only where it is stored.
+static inline F32 x87Dot(const Point3F& a, const Point3F& b)
+{
+   typedef retailX87::D D;
+   return F32(D(a.y) * b.y + D(a.x) * b.x + D(a.z) * b.z);
+}
+#endif
+
 void GjkCollisionState::compute_det()
 {
+#ifdef OT_RETAIL_X87_PHYSICS
+   {
+      typedef retailX87::D D;
+      for (int i = 0, bit = 1; i < 4; ++i, bit <<=1)
+         if (bits & bit)
+            dp[i][last] = dp[last][i] = x87Dot(y[i], y[last]);
+      dp[last][last] = x87Dot(y[last], y[last]);
+      det[last_bit][last] = 1;
+      for (int j = 0, sj = 1; j < 4; ++j, sj <<= 1) {
+         if (bits & sj) {
+            int s2 = sj | last_bit;
+            det[s2][j] = F32(D(dp[last][last]) - dp[last][j]);
+            det[s2][last] = F32(D(dp[j][j]) - dp[j][last]);
+            for (int k = 0, sk = 1; k < j; ++k, sk <<= 1) {
+               if (bits & sk) {
+                  int s3 = sk | s2;
+                  det[s3][k] = F32(D(det[s2][j]) * (D(dp[j][j]) - dp[j][k]) +
+                                   D(det[s2][last]) * (D(dp[last][j]) - dp[last][k]));
+                  det[s3][j] = F32(D(det[sk | last_bit][k]) * (D(dp[k][k]) - dp[k][j]) +
+                                   D(det[sk | last_bit][last]) * (D(dp[last][k]) - dp[last][j]));
+                  det[s3][last] = F32(D(det[sk | sj][k]) * (D(dp[k][k]) - dp[k][last]) +
+                                      D(det[sk | sj][j]) * (D(dp[j][k]) - dp[j][last]));
+               }
+            }
+         }
+      }
+      if (all_bits == 15) {
+         det[15][0] = F32(D(det[14][1]) * (D(dp[1][1]) - dp[1][0]) + D(det[14][2]) * (D(dp[2][1]) - dp[2][0]) +
+                          D(det[14][3]) * (D(dp[3][1]) - dp[3][0]));
+         det[15][1] = F32(D(det[13][0]) * (D(dp[0][0]) - dp[0][1]) + D(det[13][2]) * (D(dp[2][0]) - dp[2][1]) +
+                          D(det[13][3]) * (D(dp[3][0]) - dp[3][1]));
+         det[15][2] = F32(D(det[11][0]) * (D(dp[0][0]) - dp[0][2]) + D(det[11][1]) * (D(dp[1][0]) - dp[1][2]) +
+                          D(det[11][3]) * (D(dp[3][0]) - dp[3][2]));
+         det[15][3] = F32(D(det[7][0]) * (D(dp[0][0]) - dp[0][3]) + D(det[7][1]) * (D(dp[1][0]) - dp[1][3]) +
+                          D(det[7][2]) * (D(dp[2][0]) - dp[2][3]));
+      }
+      return;
+   }
+#endif
    // Dot new point with current set
    for (int i = 0, bit = 1; i < 4; ++i, bit <<=1)
       if (bits & bit)
@@ -116,6 +171,25 @@ void GjkCollisionState::compute_det()
 
 inline void GjkCollisionState::compute_vector(int bits, VectorF& v)
 {
+#ifdef OT_RETAIL_X87_PHYSICS
+   {
+      // compute_vector (0x417490): the sum stays in a register; the vector
+      // is stored as floats.
+      typedef retailX87::D D;
+      D sum = 0;
+      v.set(0, 0, 0);
+      for (int i = 0, bit = 1; i < 4; ++i, bit <<= 1) {
+         if (bits & bit) {
+            const D d = det[bits][i];
+            sum += d;
+            v.set(F32(D(y[i].x) * d + v.x), F32(D(v.y) + D(y[i].y) * d), F32(D(v.z) + D(y[i].z) * d));
+         }
+      }
+      const D f = D(1.0f) / sum;
+      v.set(F32(D(v.x) * f), F32(D(v.y) * f), F32(D(v.z) * f));
+      return;
+   }
+#endif
    F32 sum = 0;
    v.set(0, 0, 0);
    for (int i = 0, bit = 1; i < 4; ++i, bit <<= 1) {
@@ -220,8 +294,31 @@ void GjkCollisionState::set(Convex* aa, Convex* bb,
 
 //----------------------------------------------------------------------------
 
+#ifdef OT_RETAIL_X87_PHYSICS
+// A point the second shape offers, taken from the first's in extended
+// precision and rounded once (0x417398, 0x4178b8).
+static inline void x87Diff(const Point3F& sa, const MatrixF& b2w, const Point3F& q, VectorF* w)
+{
+   typedef retailX87::D D;
+   const F32* m = b2w;
+   w->set(F32(D(sa.x) - (D(m[1]) * q.y + D(m[0]) * q.x + D(m[2]) * q.z + m[3])),
+          F32(D(sa.y) - (D(m[5]) * q.y + D(m[4]) * q.x + D(m[6]) * q.z + m[7])),
+          F32(D(sa.z) - (D(m[9]) * q.y + D(m[8]) * q.x + D(m[10]) * q.z + m[11])));
+}
+#endif
+
 void GjkCollisionState::reset(const MatrixF& a2w, const MatrixF& b2w)
 {
+#ifdef OT_RETAIL_X87_PHYSICS
+   {
+      // reset (0x4172c0).
+      VectorF zero(0, 0, 0), sa;
+      retailX87::mulP(a2w, a->support(zero), &sa);
+      x87Diff(sa, b2w, b->support(zero), &v);
+      dist = retailX87::length(v);
+      return;
+   }
+#endif
    VectorF zero(0,0,0),sa,sb;
    a2w.mulP(a->support(zero),&sa);
    b2w.mulP(b->support(zero),&sb);
@@ -328,8 +425,15 @@ F32 GjkCollisionState::distance(const MatrixF& a2w, const MatrixF& b2w,
    if (_w2a == NULL || _w2b == NULL) {
       w2a = a2w;
       w2b = b2w;
+#ifdef OT_RETAIL_X87_PHYSICS
+      // HH: Added for Tribes 2 compatibility (troubleshooting build only).
+      // Retail's inverse (0x54dad0, from 0x41763d).
+      retailX87::matInverse(w2a);
+      retailX87::matInverse(w2b);
+#else
       w2a.inverse();
       w2b.inverse();
+#endif
    }
    else {
       w2a = *_w2a;
@@ -340,6 +444,46 @@ F32 GjkCollisionState::distance(const MatrixF& a2w, const MatrixF& b2w,
    bits = 0;
    all_bits = 0;
    F32 mu = 0;
+
+#ifdef OT_RETAIL_X87_PHYSICS
+   {
+      // distance (0x4175f0) with retail's x87 rounding.
+      typedef retailX87::D D;
+      do {
+         nextBit();
+         VectorF va, sa, vb, w;
+         retailX87::mulV(w2a, -v, &va);
+         p[last] = a->support(va);
+         retailX87::mulP(a2w, p[last], &sa);
+         retailX87::mulV(w2b, v, &vb);
+         q[last] = b->support(vb);
+         x87Diff(sa, b2w, q[last], &w);
+         const F32 nm = F32((D(v.y) * w.y + D(v.x) * w.x + D(v.z) * w.z) / dist);
+         if (nm > mu)
+            mu = nm;
+         if (mu > dontCareDist)
+            return mu;
+         if (F32(fabsl(D(dist) - mu)) <= D(dist) * rel_error)
+            return dist;
+         ++num_iterations;
+         if (degenerate(w) || num_iterations > sDistanceIteration) {
+            ++num_irregularities;
+            return dist;
+         }
+         y[last] = w;
+         all_bits = bits | last_bit;
+         if (!closest(v)) {
+            ++num_irregularities;
+            return dist;
+         }
+         dist = retailX87::length(v);
+      }
+      while (bits < 15 && dist > sTolerance);
+      if (bits == 15 && mu <= 0)
+         dist = 0;
+      return dist;
+   }
+#endif
 
    do {
       nextBit();
@@ -364,7 +508,7 @@ F32 GjkCollisionState::distance(const MatrixF& a2w, const MatrixF& b2w,
          return dist;
 
       ++num_iterations;
-      if (degenerate(w) || num_iterations > sIteration) {
+      if (degenerate(w) || num_iterations > sDistanceIteration) {
          ++num_irregularities;
          return dist;
       }

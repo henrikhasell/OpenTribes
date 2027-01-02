@@ -29,6 +29,29 @@ void Quat16::identity()
    w = MAX_VAL;
 }
 
+#ifdef OT_RETAIL_X87_PHYSICS
+// HH: Added for Tribes 2 compatibility. Retail multiplies each part by the
+// float 1 / 32767 (0x006a4867) where this divides by 32767, which rounds
+// most keyframes differently.
+static const F32 sQuat16Scale = 1.0f / F32(Quat16::MAX_VAL);
+
+QuatF Quat16::getQuatF() const
+{
+   return QuatF ( F32(x) * sQuat16Scale,
+                  F32(y) * sQuat16Scale,
+                  F32(z) * sQuat16Scale,
+                  F32(w) * sQuat16Scale );
+}
+
+QuatF & Quat16::getQuatF( QuatF * q ) const
+{
+   q->x = F32( x ) * sQuat16Scale;
+   q->y = F32( y ) * sQuat16Scale;
+   q->z = F32( z ) * sQuat16Scale;
+   q->w = F32( w ) * sQuat16Scale;
+   return *q;
+}
+#else
 QuatF Quat16::getQuatF() const
 {
    return QuatF ( F32(x) / F32(MAX_VAL),
@@ -45,6 +68,7 @@ QuatF & Quat16::getQuatF( QuatF * q ) const
    q->w = F32( w ) / F32(MAX_VAL);
    return *q;
 }
+#endif
 
 void Quat16::set( const QuatF & q )
 {
@@ -77,6 +101,31 @@ void Quat16::write(Stream * s)
 
 QuatF & TSTransform::interpolate( const QuatF & q1, const QuatF & q2, F32 interp, QuatF * q )
 {
+#ifdef OT_RETAIL_X87_PHYSICS
+   // HH: Added for Tribes 2 compatibility. Retail's (0x006a4990) keeps the
+   // blend, its squared length and the polynomial on the x87 and rounds only
+   // the renormalized parts.
+   {
+      typedef long double Real;
+      Real a[4] = { q1.x, q1.y, q1.z, q1.w };
+      const F32 b[4] = { q2.x, q2.y, q2.z, q2.w };
+      const Real dot = a[1] * b[1] + a[0] * b[0] + a[2] * b[2] + a[3] * b[3];
+      if ( dot < 0.0f )
+         for ( U32 i = 0; i < 4; i++ )
+            a[i] = -a[i];
+      for ( U32 i = 0; i < 4; i++ )
+         a[i] += ( b[i] - a[i] ) * interp;
+      const Real dist2 = a[1] * a[1] + a[0] * a[0] + a[2] * a[2] + a[3] * a[3];
+      const Real oneOverL = dist2 < 0.857f ?
+         ( Real( 0.699368f ) * dist2 + -1.819985f ) * dist2 + 2.126369f :
+         ( Real( 0.454012f ) * dist2 + -1.403517f ) * dist2 + 1.949542f;
+      q->x = F32( a[0] * oneOverL );
+      q->y = F32( a[1] * oneOverL );
+      q->z = F32( a[2] * oneOverL );
+      q->w = F32( a[3] * oneOverL );
+      return *q;
+   }
+#endif
    F32 Dot;
    F32 Dist2;
    F32 OneOverL;

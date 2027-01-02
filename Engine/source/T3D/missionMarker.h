@@ -128,6 +128,10 @@ class WayPoint : public MissionMarker
 
       // HH: Added for Tribes 2 compatibility.
       void onT2BodyRead(const T2Layout::Body &body) override;
+      // HH: Added for Tribes 2 compatibility. The name, team and hidden flag
+      // go out in the ghost body.
+      void getT2Body(T2Layout::Body *body, bool isInitial, U32 mask,
+                     NetConnection *conn) const override;
 
       // field data
       StringTableEntry              mName;

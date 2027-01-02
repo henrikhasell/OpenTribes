@@ -22,8 +22,4 @@
                                "its layout.\n\n@internal" )
 
 IMPLEMENT_GHOST_T2( AIObjective );
-IMPLEMENT_GHOST_T2( AudioEmitter );
-IMPLEMENT_GHOST_T2( BombProjectile );
-IMPLEMENT_GHOST_T2( FlareProjectile );
-IMPLEMENT_GHOST_T2( ParticleEmissionDummy );
 IMPLEMENT_GHOST_T2( Shockwave );

@@ -52,6 +52,7 @@
 #include "renderInstance/renderPassManager.h"
 #include "materials/customMaterialDefinition.h"
 #include "gfx/util/triListOpt.h"
+#include "T3D/vehicles/retailX87.h"   // HH: Added for Tribes 2 compatibility.
 #include "util/triRayCheck.h"
 
 #include "opcode/Opcode.h"
@@ -618,6 +619,19 @@ bool TSMesh::buildPolyList( S32 frame, AbstractPolyList *polyList, U32 &surfaceK
    return true;
 }
 
+// HH: Added for Tribes 2 compatibility.
+// A collision face's normal. The troubleshooting build (OT_RETAIL_X87_PHYSICS)
+// takes it as retail's PlaneF::set does (0x51f3f0, from 0x6a82e4); the hull
+// accelerator keeps these normals, so every contact with a hull face uses them.
+static inline Point3F featureNormal(const Point3F& a, const Point3F& b, const Point3F& c)
+{
+#ifdef OT_RETAIL_X87_PHYSICS
+   return retailX87::planeNormal(a, b, c);
+#else
+   return PlaneF(a, b, c);
+#endif
+}
+
 bool TSMesh::getFeatures( S32 frame, const MatrixF& mat, const VectorF&, ConvexFeature* cf, U32& )
 {
    S32 firstVert = vertsPerFrame * frame;
@@ -643,12 +657,12 @@ bool TSMesh::getFeatures( S32 frame, const MatrixF& mat, const VectorF&, ConvexF
       {
          for ( S32 j = 0; j < draw.numElements; j += 3 )
          {
-            PlaneF plane( cf->mVertexList[base + indices[start + j + 0]],
-                          cf->mVertexList[base + indices[start + j + 1]],
-                          cf->mVertexList[base + indices[start + j + 2]]);
+            const Point3F normal = featureNormal( cf->mVertexList[base + indices[start + j + 0]],
+                                                  cf->mVertexList[base + indices[start + j + 1]],
+                                                  cf->mVertexList[base + indices[start + j + 2]]);
 
             cf->mFaceList.increment();
-            cf->mFaceList.last().normal = plane;
+            cf->mFaceList.last().normal = normal;
 
             cf->mFaceList.last().vertex[0] = base + indices[start + j + 0];
             cf->mFaceList.last().vertex[1] = base + indices[start + j + 1];
@@ -697,12 +711,12 @@ bool TSMesh::getFeatures( S32 frame, const MatrixF& mat, const VectorF&, ConvexF
             if ( idx0 == idx1 || idx0 == idx2 || idx1 == idx2 )
                continue;
 
-            PlaneF plane( cf->mVertexList[idx0],
-                          cf->mVertexList[idx1],
-                          cf->mVertexList[idx2] );
+            const Point3F normal = featureNormal( cf->mVertexList[idx0],
+                                                  cf->mVertexList[idx1],
+                                                  cf->mVertexList[idx2] );
 
             cf->mFaceList.increment();
-            cf->mFaceList.last().normal = plane;
+            cf->mFaceList.last().normal = normal;
 
             cf->mFaceList.last().vertex[0] = idx0;
             cf->mFaceList.last().vertex[1] = idx1;

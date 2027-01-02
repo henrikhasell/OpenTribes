@@ -60,6 +60,7 @@
 #include "materials/materialPropertyMap.h"
 #include "T3D/gameBase/gravityT2.h"   // HH: Added for Tribes 2 compatibility.
 #include "T3D/gameBase/forceFieldBareT2.h"   // HH: Added for Tribes 2 compatibility.
+#include "T3D/gameBase/retailMathT2.h"   // HH: Added for Tribes 2 compatibility.
 
 // Amount of time if takes to transition to a new action sequence.
 static F32 sAnimationTransitionTime = 0.25f;
@@ -80,10 +81,9 @@ static const S32 sContactTickTime = 10;
 // Movement constants
 static F32 sVerticalStepDot = 0.173f;   // 80
 static F32 sMinFaceDistance = 0.01f;
-static F32 sTractionDistance = 0.04f;
+static F32 sTractionDistance = 0.03f;   // HH: Modified for Tribes 2 compatibility (0x0079b3f4).
 static F32 sNormalElasticity = 0.01f;
 static U32 sMoveRetryCount = 5;
-static F32 sMaxImpulseVelocity = 200.0f;
 
 // Move triggers
 static S32 sJumpTrigger = 2;
@@ -422,12 +422,15 @@ PlayerData::PlayerData()
 
    jetEmitter = NULL;
    jetEmitterID = 0;
+   jetEffect = NULL;
+   jetEffectID = 0;
    for (U32 i = 0; i < NumT2Actions; i++)
       t2ActionMap[i] = NullAnimation;
    for (S32 i = 0; i < MaxJetNodes; i++)
       jetNode[i] = -1;
 
    splash = NULL;
+   splashID = 0;
    splashId = 0;
    splashVelocity = 1.0f;
    splashAngle = 45.0f;
@@ -459,6 +462,107 @@ PlayerData::PlayerData()
    dMemset( actionList, 0, sizeof(actionList) );
 }
 
+// HH: Added for Tribes 2 compatibility.
+// PlayerData's fields and the slots they travel in, which both ends use:
+// unpackData takes each one out of the layout and publishT2Data puts it
+// back, so neither side can drift from the other.
+static const struct { U32 field; F32 PlayerData::*member; } sT2Fields[] =
+{
+   { T2Layout::T2DbJetForce,                 &PlayerData::jetForce                 },
+   { T2Layout::T2DbUnderwaterJetForce,       &PlayerData::underwaterJetForce       },
+   { T2Layout::T2DbUnderwaterVertJetFactor,  &PlayerData::underwaterVertJetFactor  },
+   { T2Layout::T2DbJetEnergyDrain,           &PlayerData::jetEnergyDrain           },
+   { T2Layout::T2DbUnderwaterJetEnergyDrain, &PlayerData::underwaterJetEnergyDrain },
+   { T2Layout::T2DbMinJetEnergy,             &PlayerData::minJetEnergy             },
+   { T2Layout::T2DbMaxJetForwardSpeed,       &PlayerData::maxJetForwardSpeed       },
+   { T2Layout::T2DbMaxJetHorizontalPercentage,
+     &PlayerData::maxJetHorizontalPercentage },
+   { T2Layout::T2DbHeatDecayPerSec,          &PlayerData::heatDecayPerSec          },
+   { T2Layout::T2DbHeatIncreasePerSec,       &PlayerData::heatIncreasePerSec       },
+
+   { T2Layout::T2DbMinLookAngle,             &PlayerData::minLookAngle             },
+   { T2Layout::T2DbMaxLookAngle,             &PlayerData::maxLookAngle             },
+   { T2Layout::T2DbMaxFreelookAngle,         &PlayerData::maxFreelookAngle         },
+   { T2Layout::T2DbMaxTimeScale,             &PlayerData::maxTimeScale             },
+   { T2Layout::T2DbMaxStepHeight,            &PlayerData::maxStepHeight            },
+   { T2Layout::T2DbRunForce,                 &PlayerData::runForce                 },
+   { T2Layout::T2DbRunEnergyDrain,           &PlayerData::runEnergyDrain           },
+   { T2Layout::T2DbMinRunEnergy,             &PlayerData::minRunEnergy             },
+   { T2Layout::T2DbMaxForwardSpeed,          &PlayerData::maxForwardSpeed          },
+   { T2Layout::T2DbMaxBackwardSpeed,         &PlayerData::maxBackwardSpeed         },
+   { T2Layout::T2DbMaxSideSpeed,             &PlayerData::maxSideSpeed             },
+   { T2Layout::T2DbMaxUnderwaterForwardSpeed,
+     &PlayerData::maxUnderwaterForwardSpeed },
+   { T2Layout::T2DbMaxUnderwaterBackwardSpeed,
+     &PlayerData::maxUnderwaterBackwardSpeed },
+   { T2Layout::T2DbMaxUnderwaterSideSpeed,   &PlayerData::maxUnderwaterSideSpeed   },
+   { T2Layout::T2DbRunSurfaceAngle,          &PlayerData::runSurfaceAngle          },
+   { T2Layout::T2DbRecoverRunForceScale,     &PlayerData::recoverRunForceScale     },
+   { T2Layout::T2DbJumpForce,                &PlayerData::jumpForce                },
+   { T2Layout::T2DbJumpEnergyDrain,          &PlayerData::jumpEnergyDrain          },
+   { T2Layout::T2DbMinJumpEnergy,            &PlayerData::minJumpEnergy            },
+   { T2Layout::T2DbMinJumpSpeed,             &PlayerData::minJumpSpeed             },
+   { T2Layout::T2DbMaxJumpSpeed,             &PlayerData::maxJumpSpeed             },
+   { T2Layout::T2DbJumpSurfaceAngle,         &PlayerData::jumpSurfaceAngle         },
+   { T2Layout::T2DbHorizMaxSpeed,            &PlayerData::horizMaxSpeed            },
+   { T2Layout::T2DbHorizResistSpeed,         &PlayerData::horizResistSpeed         },
+   { T2Layout::T2DbHorizResistFactor,        &PlayerData::horizResistFactor        },
+   { T2Layout::T2DbUpMaxSpeed,               &PlayerData::upMaxSpeed               },
+   { T2Layout::T2DbUpResistSpeed,            &PlayerData::upResistSpeed            },
+   { T2Layout::T2DbUpResistFactor,           &PlayerData::upResistFactor           },
+   { T2Layout::T2DbSplashVelocity,           &PlayerData::splashVelocity           },
+   { T2Layout::T2DbSplashAngle,              &PlayerData::splashAngle              },
+   { T2Layout::T2DbSplashFreqMod,            &PlayerData::splashFreqMod            },
+   { T2Layout::T2DbSplashVelEpsilon,         &PlayerData::splashVelEpsilon         },
+   { T2Layout::T2DbBubbleEmitTime,           &PlayerData::bubbleEmitTime           },
+   { T2Layout::T2DbMedSplashSoundVel,        &PlayerData::medSplashSoundVel        },
+   { T2Layout::T2DbHardSplashSoundVel,       &PlayerData::hardSplashSoundVel       },
+   { T2Layout::T2DbExitSplashSoundVel,       &PlayerData::exitSplashSoundVel       },
+   { T2Layout::T2DbFootSplashHeight,         &PlayerData::footSplashHeight         },
+   { T2Layout::T2DbMinImpactSpeed,           &PlayerData::minImpactSpeed           },
+   { T2Layout::T2DbFootPuffRadius,           &PlayerData::footPuffRadius           },
+   { T2Layout::T2DbDecalOffset,              &PlayerData::decalOffset              },
+   { T2Layout::T2DbGroundImpactMinSpeed,     &PlayerData::groundImpactMinSpeed     },
+   { T2Layout::T2DbGroundImpactShakeDuration,
+     &PlayerData::groundImpactShakeDuration },
+   { T2Layout::T2DbGroundImpactShakeFalloff,
+     &PlayerData::groundImpactShakeFalloff },
+};
+
+static const struct { U32 field; Point3F PlayerData::*vector;
+                      F32 Point3F::*part; } sT2Parts[] =
+{
+   { T2Layout::T2DbBoxSizeX, &PlayerData::boxSize, &Point3F::x },
+   { T2Layout::T2DbBoxSizeY, &PlayerData::boxSize, &Point3F::y },
+   { T2Layout::T2DbBoxSizeZ, &PlayerData::boxSize, &Point3F::z },
+   { T2Layout::T2DbGroundImpactShakeFreqX,
+     &PlayerData::groundImpactShakeFreq, &Point3F::x },
+   { T2Layout::T2DbGroundImpactShakeFreqY,
+     &PlayerData::groundImpactShakeFreq, &Point3F::y },
+   { T2Layout::T2DbGroundImpactShakeFreqZ,
+     &PlayerData::groundImpactShakeFreq, &Point3F::z },
+   { T2Layout::T2DbGroundImpactShakeAmpX,
+     &PlayerData::groundImpactShakeAmp, &Point3F::x },
+   { T2Layout::T2DbGroundImpactShakeAmpY,
+     &PlayerData::groundImpactShakeAmp, &Point3F::y },
+   { T2Layout::T2DbGroundImpactShakeAmpZ,
+     &PlayerData::groundImpactShakeAmp, &Point3F::z },
+};
+
+static const struct { U32 field; S32 PlayerData::*member; } sT2Counts[] =
+{
+   { T2Layout::T2DbRecoverDelay,     &PlayerData::recoverDelay     },
+   { T2Layout::T2DbJumpDelay,        &PlayerData::jumpDelay        },
+   { T2Layout::T2DbFootPuffNumParts, &PlayerData::footPuffNumParts },
+};
+
+static const struct { U32 field; S32 PlayerData::*member; } sT2Emitters[] =
+{
+   { T2Layout::T2DbJetEmitter,      &PlayerData::jetEmitterID },
+   { T2Layout::T2DbDustEmitter,     &PlayerData::dustID       },
+   { T2Layout::T2DbFootPuffEmitter, &PlayerData::footPuffID   },
+};
+
 bool PlayerData::unpackData(BitStream *stream, U32 classId)
 {
    if (!Parent::unpackData(stream, classId))
@@ -469,131 +573,48 @@ bool PlayerData::unpackData(BitStream *stream, U32 classId)
    if (T2Layout::lastDataBlockWord(T2Layout::T2DbNoFrictionOnSki, &flag))
       noFrictionOnSki = flag != 0;
 
-   static const struct { U32 field; F32 PlayerData::*member; } sFields[] =
-   {
-      { T2Layout::T2DbJetForce,                 &PlayerData::jetForce                 },
-      { T2Layout::T2DbUnderwaterJetForce,       &PlayerData::underwaterJetForce       },
-      { T2Layout::T2DbUnderwaterVertJetFactor,  &PlayerData::underwaterVertJetFactor  },
-      { T2Layout::T2DbJetEnergyDrain,           &PlayerData::jetEnergyDrain           },
-      { T2Layout::T2DbUnderwaterJetEnergyDrain, &PlayerData::underwaterJetEnergyDrain },
-      { T2Layout::T2DbMinJetEnergy,             &PlayerData::minJetEnergy             },
-      { T2Layout::T2DbMaxJetForwardSpeed,       &PlayerData::maxJetForwardSpeed       },
-      { T2Layout::T2DbMaxJetHorizontalPercentage,
-        &PlayerData::maxJetHorizontalPercentage },
-      { T2Layout::T2DbHeatDecayPerSec,          &PlayerData::heatDecayPerSec          },
-      { T2Layout::T2DbHeatIncreasePerSec,       &PlayerData::heatIncreasePerSec       },
-
-      { T2Layout::T2DbMinLookAngle,             &PlayerData::minLookAngle             },
-      { T2Layout::T2DbMaxLookAngle,             &PlayerData::maxLookAngle             },
-      { T2Layout::T2DbMaxFreelookAngle,         &PlayerData::maxFreelookAngle         },
-      { T2Layout::T2DbMaxTimeScale,             &PlayerData::maxTimeScale             },
-      { T2Layout::T2DbMaxStepHeight,            &PlayerData::maxStepHeight            },
-      { T2Layout::T2DbRunForce,                 &PlayerData::runForce                 },
-      { T2Layout::T2DbRunEnergyDrain,           &PlayerData::runEnergyDrain           },
-      { T2Layout::T2DbMinRunEnergy,             &PlayerData::minRunEnergy             },
-      { T2Layout::T2DbMaxForwardSpeed,          &PlayerData::maxForwardSpeed          },
-      { T2Layout::T2DbMaxBackwardSpeed,         &PlayerData::maxBackwardSpeed         },
-      { T2Layout::T2DbMaxSideSpeed,             &PlayerData::maxSideSpeed             },
-      { T2Layout::T2DbMaxUnderwaterForwardSpeed,
-        &PlayerData::maxUnderwaterForwardSpeed },
-      { T2Layout::T2DbMaxUnderwaterBackwardSpeed,
-        &PlayerData::maxUnderwaterBackwardSpeed },
-      { T2Layout::T2DbMaxUnderwaterSideSpeed,   &PlayerData::maxUnderwaterSideSpeed   },
-      { T2Layout::T2DbRunSurfaceAngle,          &PlayerData::runSurfaceAngle          },
-      { T2Layout::T2DbRecoverRunForceScale,     &PlayerData::recoverRunForceScale     },
-      { T2Layout::T2DbJumpForce,                &PlayerData::jumpForce                },
-      { T2Layout::T2DbJumpEnergyDrain,          &PlayerData::jumpEnergyDrain          },
-      { T2Layout::T2DbMinJumpEnergy,            &PlayerData::minJumpEnergy            },
-      { T2Layout::T2DbMinJumpSpeed,             &PlayerData::minJumpSpeed             },
-      { T2Layout::T2DbMaxJumpSpeed,             &PlayerData::maxJumpSpeed             },
-      { T2Layout::T2DbJumpSurfaceAngle,         &PlayerData::jumpSurfaceAngle         },
-      { T2Layout::T2DbHorizMaxSpeed,            &PlayerData::horizMaxSpeed            },
-      { T2Layout::T2DbHorizResistSpeed,         &PlayerData::horizResistSpeed         },
-      { T2Layout::T2DbHorizResistFactor,        &PlayerData::horizResistFactor        },
-      { T2Layout::T2DbUpMaxSpeed,               &PlayerData::upMaxSpeed               },
-      { T2Layout::T2DbUpResistSpeed,            &PlayerData::upResistSpeed            },
-      { T2Layout::T2DbUpResistFactor,           &PlayerData::upResistFactor           },
-      { T2Layout::T2DbSplashVelocity,           &PlayerData::splashVelocity           },
-      { T2Layout::T2DbSplashAngle,              &PlayerData::splashAngle              },
-      { T2Layout::T2DbSplashFreqMod,            &PlayerData::splashFreqMod            },
-      { T2Layout::T2DbSplashVelEpsilon,         &PlayerData::splashVelEpsilon         },
-      { T2Layout::T2DbBubbleEmitTime,           &PlayerData::bubbleEmitTime           },
-      { T2Layout::T2DbMedSplashSoundVel,        &PlayerData::medSplashSoundVel        },
-      { T2Layout::T2DbHardSplashSoundVel,       &PlayerData::hardSplashSoundVel       },
-      { T2Layout::T2DbExitSplashSoundVel,       &PlayerData::exitSplashSoundVel       },
-      { T2Layout::T2DbFootSplashHeight,         &PlayerData::footSplashHeight         },
-      { T2Layout::T2DbMinImpactSpeed,           &PlayerData::minImpactSpeed           },
-      { T2Layout::T2DbFootPuffRadius,           &PlayerData::footPuffRadius           },
-      { T2Layout::T2DbDecalOffset,              &PlayerData::decalOffset              },
-      { T2Layout::T2DbGroundImpactMinSpeed,     &PlayerData::groundImpactMinSpeed     },
-      { T2Layout::T2DbGroundImpactShakeDuration,
-        &PlayerData::groundImpactShakeDuration },
-      { T2Layout::T2DbGroundImpactShakeFalloff,
-        &PlayerData::groundImpactShakeFalloff },
-   };
-
-   for (U32 i = 0; i < sizeof(sFields) / sizeof(sFields[0]); i++)
+   for (U32 i = 0; i < sizeof(sT2Fields) / sizeof(sT2Fields[0]); i++)
    {
       F32 value;
-      if (T2Layout::lastDataBlockField(sFields[i].field, &value))
-         this->*sFields[i].member = value;
+      if (T2Layout::lastDataBlockField(sT2Fields[i].field, &value))
+         this->*sT2Fields[i].member = value;
    }
 
-   static const struct { U32 field; Point3F PlayerData::*vector;
-                         F32 Point3F::*part; } sParts[] =
-   {
-      { T2Layout::T2DbBoxSizeX, &PlayerData::boxSize, &Point3F::x },
-      { T2Layout::T2DbBoxSizeY, &PlayerData::boxSize, &Point3F::y },
-      { T2Layout::T2DbBoxSizeZ, &PlayerData::boxSize, &Point3F::z },
-      { T2Layout::T2DbGroundImpactShakeFreqX,
-        &PlayerData::groundImpactShakeFreq, &Point3F::x },
-      { T2Layout::T2DbGroundImpactShakeFreqY,
-        &PlayerData::groundImpactShakeFreq, &Point3F::y },
-      { T2Layout::T2DbGroundImpactShakeFreqZ,
-        &PlayerData::groundImpactShakeFreq, &Point3F::z },
-      { T2Layout::T2DbGroundImpactShakeAmpX,
-        &PlayerData::groundImpactShakeAmp, &Point3F::x },
-      { T2Layout::T2DbGroundImpactShakeAmpY,
-        &PlayerData::groundImpactShakeAmp, &Point3F::y },
-      { T2Layout::T2DbGroundImpactShakeAmpZ,
-        &PlayerData::groundImpactShakeAmp, &Point3F::z },
-   };
-
-   for (U32 i = 0; i < sizeof(sParts) / sizeof(sParts[0]); i++)
+   for (U32 i = 0; i < sizeof(sT2Parts) / sizeof(sT2Parts[0]); i++)
    {
       F32 value;
-      if (T2Layout::lastDataBlockField(sParts[i].field, &value))
-         (this->*sParts[i].vector).*sParts[i].part = value;
+      if (T2Layout::lastDataBlockField(sT2Parts[i].field, &value))
+         (this->*sT2Parts[i].vector).*sT2Parts[i].part = value;
    }
 
    // Tick and particle counts, which Tribes 2 writes as whole words.
-   static const struct { U32 field; S32 PlayerData::*member; } sCounts[] =
-   {
-      { T2Layout::T2DbRecoverDelay,     &PlayerData::recoverDelay     },
-      { T2Layout::T2DbJumpDelay,        &PlayerData::jumpDelay        },
-      { T2Layout::T2DbFootPuffNumParts, &PlayerData::footPuffNumParts },
-   };
 
-   for (U32 i = 0; i < sizeof(sCounts) / sizeof(sCounts[0]); i++)
+   for (U32 i = 0; i < sizeof(sT2Counts) / sizeof(sT2Counts[0]); i++)
    {
       U32 word;
-      if (T2Layout::lastDataBlockWord(sCounts[i].field, &word))
-         this->*sCounts[i].member = S32(word);
+      if (T2Layout::lastDataBlockWord(sT2Counts[i].field, &word))
+         this->*sT2Counts[i].member = S32(word);
    }
 
-   static const struct { U32 field; S32 PlayerData::*member; } sEmitters[] =
-   {
-      { T2Layout::T2DbJetEmitter,      &PlayerData::jetEmitterID },
-      { T2Layout::T2DbDustEmitter,     &PlayerData::dustID       },
-      { T2Layout::T2DbFootPuffEmitter, &PlayerData::footPuffID   },
-   };
-
-   for (U32 i = 0; i < sizeof(sEmitters) / sizeof(sEmitters[0]); i++)
+   for (U32 i = 0; i < sizeof(sT2Emitters) / sizeof(sT2Emitters[0]); i++)
    {
       U32 word;
-      if (T2Layout::lastDataBlockWord(sEmitters[i].field, &word))
-         this->*sEmitters[i].member = S32(word);
+      if (T2Layout::lastDataBlockWord(sT2Emitters[i].field, &word))
+         this->*sT2Emitters[i].member = S32(word + DataBlockObjectIdFirst);
    }
+
+   U32 jetEffectWord;
+   if (T2Layout::lastDataBlockWord(T2Layout::T2DbPlayerJetEffect, &jetEffectWord))
+      jetEffectID = S32(jetEffectWord + DataBlockObjectIdFirst);
+
+   U32 splashWord;
+   if (T2Layout::lastDataBlockWord(T2Layout::T2DbPlayerDecal, &splashWord))
+      decalID = S32(splashWord + DataBlockObjectIdFirst);
+   if (T2Layout::lastDataBlockWord(T2Layout::T2DbPlayerSplash, &splashWord))
+      splashID = S32(splashWord + DataBlockObjectIdFirst);
+   for (U32 i = 0; i < NUM_SPLASH_EMITTERS; i++)
+      if (T2Layout::lastDataBlockWord(T2Layout::T2DbPlayerSplashEmitter + i, &splashWord))
+         splashEmitterIDList[i] = S32(splashWord + DataBlockObjectIdFirst);
 
    // HH: Added for Tribes 2 compatibility.
    // Kept for preload, which picks the footprint out of them by its class.
@@ -621,6 +642,94 @@ bool PlayerData::unpackData(BitStream *stream, U32 classId)
                   boxSize.x, boxSize.y, boxSize.z);
 
    return true;
+}
+
+// HH: Added for Tribes 2 compatibility. unpackData's fields the other way
+// round, off the tables above. The emitters and sounds differ: a read parks
+// them as ids for preload to resolve, and a server has long since resolved
+// them, so they go out as the ids of what they point at.
+void PlayerData::publishT2Data()
+{
+   Parent::publishT2Data();
+
+   // HH: Added for Tribes 2 compatibility. A body opens with this flag, ahead
+   // of every float, and unpackData already reads it back; nothing sent it, so
+   // a client always got the default and retail's own bodies carry it set.
+   T2Layout::publishDataBlockFlag(T2Layout::T2DbNoFrictionOnSki,
+                                  noFrictionOnSki);
+
+   for (U32 i = 0; i < sizeof(sT2Fields) / sizeof(sT2Fields[0]); i++)
+      T2Layout::publishDataBlockWhole(sT2Fields[i].field,
+                                      this->*sT2Fields[i].member);
+
+   for (U32 i = 0; i < sizeof(sT2Parts) / sizeof(sT2Parts[0]); i++)
+      T2Layout::publishDataBlockWhole(sT2Parts[i].field,
+                                      (this->*sT2Parts[i].vector).*sT2Parts[i].part);
+
+   for (U32 i = 0; i < sizeof(sT2Counts) / sizeof(sT2Counts[0]); i++)
+      T2Layout::publishDataBlockWord(sT2Counts[i].field,
+                                     U32(this->*sT2Counts[i].member));
+
+   static ParticleEmitterData *PlayerData::*const sT2EmitterBlocks[] =
+   {
+      &PlayerData::jetEmitter, &PlayerData::dustEmitter,
+      &PlayerData::footPuffEmitter,
+   };
+
+   for (U32 i = 0; i < sizeof(sT2Emitters) / sizeof(sT2Emitters[0]); i++)
+   {
+      const ParticleEmitterData *emitter = this->*sT2EmitterBlocks[i];
+      if (emitter)
+         T2Layout::publishDataBlockWord(sT2Emitters[i].field,
+                                        emitter->getId() - DataBlockObjectIdFirst);
+   }
+
+   // The jet effect goes out as the id of what it points at, the way the
+   // emitters do; an unresolved one still holds the id it was read as.
+   if (jetEffect)
+      T2Layout::publishDataBlockWord(T2Layout::T2DbPlayerJetEffect,
+                                     jetEffect->getId() - DataBlockObjectIdFirst);
+   else if (jetEffectID != 0)
+      T2Layout::publishDataBlockWord(T2Layout::T2DbPlayerJetEffect,
+                                     U32(jetEffectID) - DataBlockObjectIdFirst);
+
+   // The footprint, the splash and its emitters go out the same way: as the id
+   // of what they point at, or the id they were read as if nothing resolved.
+   if (decalData)
+      T2Layout::publishDataBlockWord(T2Layout::T2DbPlayerDecal,
+                                     decalData->getId() - DataBlockObjectIdFirst);
+   else if (decalID != 0)
+      T2Layout::publishDataBlockWord(T2Layout::T2DbPlayerDecal,
+                                     U32(decalID) - DataBlockObjectIdFirst);
+
+   if (splash)
+      T2Layout::publishDataBlockWord(T2Layout::T2DbPlayerSplash,
+                                     splash->getId() - DataBlockObjectIdFirst);
+   else if (splashID != 0)
+      T2Layout::publishDataBlockWord(T2Layout::T2DbPlayerSplash,
+                                     U32(splashID) - DataBlockObjectIdFirst);
+
+   for (U32 i = 0; i < NUM_SPLASH_EMITTERS; i++)
+   {
+      if (splashEmitterList[i])
+         T2Layout::publishDataBlockWord(T2Layout::T2DbPlayerSplashEmitter + i,
+                                        splashEmitterList[i]->getId() - DataBlockObjectIdFirst);
+      else if (splashEmitterIDList[i] != 0)
+         T2Layout::publishDataBlockWord(T2Layout::T2DbPlayerSplashEmitter + i,
+                                        U32(splashEmitterIDList[i]) - DataBlockObjectIdFirst);
+   }
+
+   for (U32 i = 0; i < MaxSounds; i++)
+   {
+      if (!sound[i])
+         continue;
+
+      // An unresolved one is still parked as an id with its low bit set.
+      const uintptr_t parked = uintptr_t(sound[i]);
+      const U32 id = (parked & 0x1) ? U32(parked >> 1) : sound[i]->getId();
+      T2Layout::publishDataBlockWord(T2Layout::T2DbPlayerSound + i,
+                                     id - DataBlockObjectIdFirst);
+   }
 }
 
 bool PlayerData::preload(bool server, String &errorStr)
@@ -807,6 +916,10 @@ bool PlayerData::preload(bool server, String &errorStr)
       if (!Sim::findObject(decalID, decalData))
          Con::errorf(ConsoleLogEntry::General, "PlayerData::preload Invalid packet, bad datablockId(decalData): 0x%x", decalID);
 
+   if (!splash && splashID != 0)
+      if (!Sim::findObject(splashID, splash))
+         Con::errorf(ConsoleLogEntry::General, "PlayerData::preload - Invalid packet, bad datablockId(splash): 0x%x", splashID);
+
    // HH: Added for Tribes 2 compatibility.
    // The footprint is the only DecalData the body named, so it needs no node
    // of its own: the ids the walk read are enough to find it.
@@ -824,6 +937,10 @@ bool PlayerData::preload(bool server, String &errorStr)
    if (!jetEmitter && jetEmitterID != 0 )
       if (!Sim::findObject(jetEmitterID, jetEmitter))
          Con::errorf(ConsoleLogEntry::General, "PlayerData::preload - Invalid packet, bad datablockId(jetEmitter): 0x%x", jetEmitterID);
+
+   if (!jetEffect && jetEffectID != 0)
+      if (!Sim::findObject(jetEffectID, jetEffect))
+         Con::errorf(ConsoleLogEntry::General, "PlayerData::preload - Invalid packet, bad datablockId(jetEffect): 0x%x", jetEffectID);
 
    for (int i=0; i<NUM_SPLASH_EMITTERS; i++)
       if( !splashEmitterList[i] && splashEmitterIDList[i] != 0 )
@@ -914,6 +1031,21 @@ void PlayerData::getGroundInfo(TSShapeInstance* si, TSThread* thread,ActionAnima
 U32 PlayerData::actionFromT2(U32 t2Action) const
 {
    return t2Action < NumT2Actions ? t2ActionMap[t2Action] : U32(NullAnimation);
+}
+
+// HH: Added for Tribes 2 compatibility. Searches the same map actionFromT2
+// reads, so the number sent is one the reader maps back to this action. Our
+// NullAnimation is also a map entry, so it is refused before the search.
+U32 PlayerData::t2ActionFor(U32 action) const
+{
+   if (action == NullAnimation)
+      return NumT2Actions;
+
+   for (U32 t2 = 0; t2 < NumT2Actions; t2++)
+      if (t2ActionMap[t2] == action)
+         return t2;
+
+   return NumT2Actions;
 }
 
 bool PlayerData::isTableSequence(S32 seq)
@@ -1042,6 +1174,9 @@ void PlayerData::initPersistFields()
       addField( "maxJetHorizontalPercentage", TypeF32, Offset(maxJetHorizontalPercentage, PlayerData),
          "@brief Most of the pack a move may take for horizontal thrust.\n\n"
          "@see maxJetForwardSpeed\n" );
+      addField( "jetEffect", TYPEID< SimDataBlock >(), Offset(jetEffect, PlayerData),
+         "@brief The jet effect a pack's flame is drawn by.\n\n"
+         "@internal\n" );
       addField( "jetEmitter", TYPEID< ParticleEmitterData >(), Offset(jetEmitter, PlayerData),
          "@brief Emitter the pack blows out of each of its nozzles.\n\n"
          "One emitter is created per `jetNozzle%d` node the shape carries, so "
@@ -1585,6 +1720,7 @@ Player::Player()
 
    allowAllPoses();
    mMoveDisabled = false;
+   mPilot = false;
 
    mImpactSound = 0;
    mRecoverTicks = 0;
@@ -2038,11 +2174,13 @@ void Player::processTick(const Move* move)
       else {
          pMove = NullMove;
          cMove = *move;
-         //if (isMounted()) {
-            // Filter Jump trigger if mounted
-            //pMove.trigger[2] = move->trigger[2];
-            //cMove.trigger[2] = false;
-         //}
+         if (isMounted()) {
+            // A mounted player keeps the jump to itself, so a pilot or a
+            // turret gunner gets out with it, and the vehicle or turret never
+            // sees it (0x005d1ef2).
+            pMove.trigger[sVehicleDismountTrigger] = move->trigger[sVehicleDismountTrigger];
+            cMove.trigger[sVehicleDismountTrigger] = false;
+         }
          if (move->freeLook) {
             // Filter yaw/picth/roll when freelooking.
             pMove.yaw = move->yaw;
@@ -2462,8 +2600,6 @@ void Player::allowAllPoses()
    mAllowCrouching = true;
    mAllowProne = true;
    mAllowSwimming = true;
-
-   mT2ControlFlagB = false;
 }
 
 void Player::updateMove(const Move* move)
@@ -2491,7 +2627,10 @@ void Player::updateMove(const Move* move)
    // Trigger images
    if (mDamageState == Enabled) 
    {
-      setImageTriggerState( 0, move->trigger[sImageTrigger0] );
+      // HH: Modified for Tribes 2 compatibility.
+      // A player standing in a force field that is not open cannot fire its
+      // weapon (0x005d2e52).
+      setImageTriggerState( 0, move->trigger[sImageTrigger0] && !isInForceField() );
 
       // If you have a secondary mounted image then
       // send the second trigger to it.  Else give it
@@ -2540,6 +2679,13 @@ void Player::updateMove(const Move* move)
                mHead.x *= 0.5f;
          }
       }
+
+      // A head change reaches the ghost only in a body, and a body goes out on
+      // its mask bits. The recentre above moves the head on moves that look at
+      // nothing, so compare against where it started.
+      if (!isGhost() &&
+          (mHead.x != delta.headVec.x || mHead.z != delta.headVec.z))
+         setMaskBits(MoveMask);
 
       // constrain the range of mRot.z
       while (mRot.z < 0.0f)
@@ -2631,13 +2777,15 @@ void Player::updateMove(const Move* move)
    if ( jumpSurface )
       mJumpSurfaceNormal = contactNormal;
    
-   // If we don't have a runSurface but we do have a contactNormal,
-   // then we are standing on something that is too steep.
-   // Deflect the force of gravity by the normal so we slide.
-   // We could also try aligning it to the runSurface instead,
-   // but this seems to work well.
-   if ( !runSurface && !contactNormal.isZero() )  
-      acc = ( acc - 2 * contactNormal * mDot( acc, contactNormal ) );   
+   // HH: Modified for Tribes 2 compatibility. Retail leaves gravity as it
+   // is on a surface too steep to run on (0x005d34ce).
+
+   // With OT_RETAIL_X87_PHYSICS the run surface's sums stay on the x87.
+#ifdef OT_RETAIL_X87_PHYSICS
+   typedef long double RunReal;
+#else
+   typedef F32 RunReal;
+#endif
 
    // Acceleration on run surface
    if (runSurface && !mSwimming) {
@@ -2650,11 +2798,27 @@ void Player::updateMove(const Move* move)
       // It will take care of itself.
       if (!mPhysicsRep)
       {
-         F32 vd = -mDot(acc,contactNormal);
+         // HH: Modified for Tribes 2 compatibility. Retail's margin and
+         // floor are doubles, the margin rounded once (0x005d34e2).
+#ifdef OT_RETAIL_X87_PHYSICS
+         const RunReal vd = -(RunReal(acc.y) * contactNormal.y + RunReal(acc.x) * contactNormal.x +
+                              RunReal(acc.z) * contactNormal.z);
+#else
+         const F32 vd = -mDot(acc,contactNormal);
+#endif
          if (vd > 0.0f) {
-            VectorF dv = contactNormal * (vd + 0.002f);
-            acc += dv;
-            if (acc.len() < 0.0001f)
+            const F32 k = F32(vd + 0.002);
+#ifdef OT_RETAIL_X87_PHYSICS
+            acc.x = F32(RunReal(k) * contactNormal.x + acc.x);
+            acc.y = F32(RunReal(k) * contactNormal.y + acc.y);
+            acc.z = F32(acc.z + RunReal(k) * contactNormal.z);
+            const F32 accLen = F32(F64(sqrtl(RunReal(acc.y) * acc.y + RunReal(acc.x) * acc.x +
+                                             RunReal(acc.z) * acc.z)));
+#else
+            acc += contactNormal * k;
+            const F32 accLen = acc.len();
+#endif
+            if (accLen < 0.0001)
                acc.set(0.0f, 0.0f, 0.0f);
          }
       }
@@ -2730,17 +2894,39 @@ void Player::updateMove(const Move* move)
             runAcc.set(0.0f, 0.0f, 0.0f);
       }
       else
+#ifdef OT_RETAIL_X87_PHYSICS
+         // Each part rounded once (0x005d3ab0).
+         runAcc.set(F32(pv.x - (RunReal(mVelocity.x) + acc.x)),
+                    F32(pv.y - (RunReal(mVelocity.y) + acc.y)),
+                    F32(pv.z - (RunReal(mVelocity.z) + acc.z)));
+#else
          runAcc = pv - (mVelocity + acc);
-
-      F32 runSpeed = runAcc.len();
+#endif
 
       // Clamp acceleration, player also accelerates faster when
       // in his hard landing recover state.
+#ifdef OT_RETAIL_X87_PHYSICS
+      // The speed a float from a double root; the limit and the factor kept
+      // on the x87 (0x005d3af8).
+      const F32 runSpeed = F32(F64(sqrtl(RunReal(runAcc.y) * runAcc.y +
+                                         RunReal(runAcc.x) * runAcc.x +
+                                         RunReal(runAcc.z) * runAcc.z)));
+      RunReal maxAcc = RunReal(mDataBlock->runForce) / getMass() * TickSec;
+      if (mState == RecoverState)
+         maxAcc *= mDataBlock->recoverRunForceScale;
+      if (runSpeed > maxAcc)
+      {
+         const RunReal f = maxAcc / runSpeed;
+         runAcc.set(F32(runAcc.x * f), F32(runAcc.y * f), F32(runAcc.z * f));
+      }
+#else
+      F32 runSpeed = runAcc.len();
       F32 maxAcc = (mDataBlock->runForce / getMass()) * TickSec;
       if (mState == RecoverState)
          maxAcc *= mDataBlock->recoverRunForceScale;
       if (runSpeed > maxAcc)
          runAcc *= maxAcc / runSpeed;
+#endif
       acc += runAcc;
 
       // If we are running on the ground, then we're not jumping
@@ -2906,10 +3092,21 @@ void Player::updateMove(const Move* move)
 
       // Tribes 2 raises heat in updateMove (0x005d3ce9) and lowers it in the tick
       // behind it (0x005d21f0); nothing on the wire carries it.
+   // HH: Modified for Tribes 2 compatibility. Full heat cools to 0.99999
+   // in one tick, whatever the armor's rate; anything less cools at the
+   // rate, down to zero (0x005d21c1).
    if (mJetting)
       setHeat(getHeat() + TickSec * mDataBlock->heatIncreasePerSec);
-   else if (getHeat() > 0.0f)
-      setHeat(getHeat() - TickSec * mDataBlock->heatDecayPerSec);
+   else if (getHeat() == 1.0f)
+      setHeat(0.99999f);
+   else if (getHeat() != 0.0f)
+#ifdef OT_RETAIL_X87_PHYSICS
+      setHeat(getMax(F32(retailMathT2::Real(getHeat()) -
+                         retailMathT2::Real(TickSec) * mDataBlock->heatDecayPerSec),
+                     0.0f));
+#else
+      setHeat(getMax(getHeat() - TickSec * mDataBlock->heatDecayPerSec, 0.0f));
+#endif
 
    // Acceleration from Jumping
    if (move->trigger[sJumpTrigger] && canJump())// !isMounted() &&
@@ -3141,8 +3338,9 @@ void Player::updateMove(const Move* move)
       mFalling = vel.z < mDataBlock->fallingSpeedThreshold;
    }
    
-   // Vehicle Dismount   
-   if ( !isGhost() && move->trigger[sVehicleDismountTrigger] && canJump())
+   // Vehicle Dismount: the jump trigger while mounted, whatever else holds
+   // (0x005d485e).  canJump() is never true for a mounted player.
+   if ( !isGhost() && move->trigger[sVehicleDismountTrigger] && isMounted())
       mDataBlock->doDismount_callback( this );
 
    // Enter/Leave Liquid
@@ -3704,6 +3902,12 @@ void Player::setActionThread(U32 action,bool forward,bool hold,bool wait,bool fs
       mActionAnimation.atEnd           = false;
       mActionAnimation.delayTicks      = (S32)sNewAnimationTickTime;
       mActionAnimation.atEnd           = false;
+
+      // HH: Added for Tribes 2 compatibility. A ghost learns the action from
+      // the body, and only ActionMask sends it, so a change made here must
+      // raise the bit or the ghost keeps the last action it was sent.
+      if (!isGhost())
+         setMaskBits(ActionMask);
 
       if (sUseAnimationTransitions && (action != PlayerData::LandAnim || !(mDataBlock->landSequenceTime > 0.0f && !mDataBlock->transitionToLand)) && (isGhost()/* || mActionAnimation.animateOnServer*/))
       {
@@ -4621,7 +4825,6 @@ Point3F Player::_move( const F32 travelTime, Collision *outCol )
    MatrixF collisionMatrix(true);
    collisionMatrix.setColumn(3, start);
 
-   VectorF firstNormal(0.0f, 0.0f, 0.0f);
    F32 maxStep = mDataBlock->maxStepHeight;
    F32 time = travelTime;
    U32 count = 0;
@@ -4653,7 +4856,9 @@ Point3F Player::_move( const F32 travelTime, Collision *outCol )
       {
          // We can potentially early out of this.  If there are no polys in the clipped polylist at our
          //  end position, then we can bail, and just set start = end;
-         Box3F wBox = mScaledBox;
+         // HH: Modified for Tribes 2 compatibility. Retail's box here and
+         // below is the object box, unscaled (0x005d78ca, 0x005d7dcc).
+         Box3F wBox = mObjBox;
          wBox.minExtents += end;
          wBox.maxExtents += end;
 
@@ -4696,10 +4901,10 @@ Point3F Player::_move( const F32 travelTime, Collision *outCol )
       }
 
       collisionMatrix.setColumn(3, start);
-      sBoxPolyhedron.buildBox(collisionMatrix, mScaledBox, true);
+      sBoxPolyhedron.buildBox(collisionMatrix, mObjBox, true);
 
       // Setup the bounding box for the extrudedPolyList
-      Box3F plistBox = mScaledBox;
+      Box3F plistBox = mObjBox;
       collisionMatrix.mul(plistBox);
       Point3F oldMin = plistBox.minExtents;
       Point3F oldMax = plistBox.maxExtents;
@@ -4746,27 +4951,43 @@ Point3F Player::_move( const F32 travelTime, Collision *outCol )
 
       if (collisionList.getCount() != 0 && collisionList.getTime() < 1.0f) 
       {
+         // HH: Modified for Tribes 2 compatibility.
+         // Retail's response (0x005d8287..0x005d88f7): the step to the
+         // collision kept extended, no re-orienting along a crease, and each
+         // pass's shape reported as it is hit. With OT_RETAIL_X87_PHYSICS the
+         // rounding is retail's too.
          // Set to collision point
          F32 velLen = mVelocity.len();
+#ifdef OT_RETAIL_X87_PHYSICS
+         typedef long double MoveReal;
+#else
+         typedef F32 MoveReal;
+#endif
+         const MoveReal dt = MoveReal(time) * getMin(collisionList.getTime(), 1.0f);
+         start.x = F32(mVelocity.x * dt + start.x);
+         start.y = F32(mVelocity.y * dt + start.y);
+         start.z = F32(mVelocity.z * dt + start.z);
+         time = F32(time - dt);
 
-         F32 dt = time * getMin(collisionList.getTime(), 1.0f);
-         start += mVelocity * dt;
-         time -= dt;
-
-         totalMotion += velLen * dt;
+         totalMotion = F32(velLen * dt + totalMotion);
 
          bool wasFalling = mFalling;
          mFalling = false;
 
          // Back off...
          if ( velLen > 0.f ) {
-            F32 newT = getMin(0.01f / velLen, dt);
-            start -= mVelocity * newT;
-            totalMotion -= velLen * newT;
+            MoveReal newT = MoveReal(0.01f) / velLen;
+            if (newT > dt)
+               newT = dt;
+            start.x = F32(start.x - mVelocity.x * newT);
+            start.y = F32(start.y - mVelocity.y * newT);
+            start.z = F32(start.z - mVelocity.z * newT);
+            totalMotion = F32(totalMotion - velLen * newT);
          }
 
-         // Try stepping if there is a vertical surface
-         if (collisionList.getMaxHeight() < start.z + mDataBlock->maxStepHeight * scale.z) 
+         // Try stepping if there is a vertical surface; retail's step height
+         // is the datablock's, unscaled (0x005d845d).
+         if (collisionList.getMaxHeight() < MoveReal(start.z) + mDataBlock->maxStepHeight)
          {
             bool stepped = false;
             for (U32 c = 0; c < collisionList.getCount(); c++) 
@@ -4804,33 +5025,17 @@ Point3F Player::_move( const F32 travelTime, Collision *outCol )
          *outCol = *collision;
 
          // Subtract out velocity
-         VectorF dv = collision->normal * (bd + sNormalElasticity);
-         mVelocity += dv;
-         if (count == 0)
-         {
-            firstNormal = collision->normal;
-         }
-         else
-         {
-            if (count == 1)
-            {
-               // Re-orient velocity along the crease.
-               if (mDot(dv,firstNormal) < 0.0f &&
-                   mDot(collision->normal,firstNormal) < 0.0f)
-               {
-                  VectorF nv;
-                  mCross(collision->normal,firstNormal,&nv);
-                  F32 nvl = nv.len();
-                  if (nvl)
-                  {
-                     if (mDot(nv,mVelocity) < 0.0f)
-                        nvl = -nvl;
-                     nv *= mVelocity.len() / nvl;
-                     mVelocity = nv;
-                  }
-               }
-            }
-         }
+         const MoveReal k = MoveReal(bd) + sNormalElasticity;
+         mVelocity.x = F32(collision->normal.x * k + mVelocity.x);
+         mVelocity.y = F32(collision->normal.y * k + mVelocity.y);
+         mVelocity.z = F32(collision->normal.z * k + mVelocity.z);
+
+         // A shape is told of every pass that hits it (0x005d88d1): Tribes 2
+         // boards a player who lands on a vehicle (Armor::onCollision finds
+         // the seat).
+         if (!isGhost() && collision->object &&
+             (collision->object->getTypeMask() & ShapeBaseObjectType))
+            queueCollision(collision->object, -1e9f);
       }
       else
       {
@@ -4852,7 +5057,16 @@ Point3F Player::_move( const F32 travelTime, Collision *outCol )
 
 F32 Player::_doCollisionImpact( const Collision *collision, bool fallingCollision)
 {
+#ifdef OT_RETAIL_X87_PHYSICS
+   typedef long double ImpactReal;
+   // Summed y, x, z on the x87 (0x005d852a).
+   F32 bd = F32(-(ImpactReal(mVelocity.y) * collision->normal.y +
+                  ImpactReal(mVelocity.x) * collision->normal.x +
+                  ImpactReal(mVelocity.z) * collision->normal.z));
+#else
+   typedef F32 ImpactReal;
    F32 bd = -mDot( mVelocity, collision->normal);
+#endif
 
    // shake camera on ground impact
    if( bd > mDataBlock->groundImpactMinSpeed && isControlObject() )
@@ -4870,8 +5084,10 @@ F32 Player::_doCollisionImpact( const Collision *collision, bool fallingCollisio
       gCamFXMgr.addFX( groundImpactShake );
    }
 
-   if ( ((bd > mDataBlock->minImpactSpeed && fallingCollision) || bd > mDataBlock->minLateralImpactSpeed) 
-      && !mMountPending )
+   // HH: Modified for Tribes 2 compatibility.
+   // Retail's impact is any hit faster than minImpactSpeed, falling or not,
+   // with no lateral speed of its own (0x005d8698).
+   if ( bd > mDataBlock->minImpactSpeed && !mMountPending )
    {
       if ( !isGhost() )
          onImpact( collision->object, collision->normal * bd );
@@ -4880,29 +5096,24 @@ F32 Player::_doCollisionImpact( const Collision *collision, bool fallingCollisio
       // A landing does not knock down a player held still (0x005d872f).
       if (mDamageState == Enabled && mState != RecoverState && !mMoveDisabled)
       {
-         // Scale how long we're down for
-         if (mDataBlock->landSequenceTime > 0.0f)
-         {
-            // Recover time is based on the land sequence
-            setState(RecoverState);
-         }
-         else
-         {
-            // Legacy recover system
-            F32   value = (bd - mDataBlock->minImpactSpeed);
-            F32   range = (mDataBlock->minImpactSpeed * 0.9f);
-            U32   recover = mDataBlock->recoverDelay;
-            if (value < range)
-               recover = 1 + S32(mFloor( F32(recover) * value / range) );
-            //Con::printf("Used %d recover ticks", recover);
-            //Con::printf("  minImpact = %g, this one = %g", mDataBlock->minImpactSpeed, bd);
-            setState(RecoverState, recover);
-         }
+         // Scale how long we're down for: retail has no land sequence time,
+         // and its range is 0.9 in a double, rounded (0x005d873c).
+         const ImpactReal value = ImpactReal(bd) - mDataBlock->minImpactSpeed;
+         const F32 range = F32(mDataBlock->minImpactSpeed * 0.9);
+         U32   recover = mDataBlock->recoverDelay;
+         if (value < range)
+#ifdef OT_RETAIL_X87_PHYSICS
+            recover = 1 + S32(F32(floorl( ImpactReal(recover) * value / range) ));
+#else
+            recover = 1 + S32(mFloor( F32(recover) * value / range) );
+#endif
+         setState(RecoverState, recover);
       }
    }
 
+   // A third of minImpactSpeed sounds an impact (0x005d881a).
    if ( isServerObject() && 
-      (bd > (mDataBlock->minImpactSpeed / 3.0f) || bd > (mDataBlock->minLateralImpactSpeed / 3.0f )) ) 
+      ImpactReal(mDataBlock->minImpactSpeed) * 0.33333334f < bd )
    {
       mImpactSound = PlayerData::ImpactNormal;
       setMaskBits(ImpactMask);
@@ -4913,10 +5124,12 @@ F32 Player::_doCollisionImpact( const Collision *collision, bool fallingCollisio
 
 void Player::_handleCollision( const Collision &collision )
 {
-   // Track collisions
+   // Track collisions with shapes, the one stood on among them (0x005d88d1):
+   // Tribes 2 boards a player who lands on a vehicle (Armor::onCollision
+   // finds the seat).
    if (  !isGhost() && 
-         collision.object && 
-         collision.object != mContactInfo.contactObject )
+         collision.object &&
+         ( collision.object->getTypeMask() & ShapeBaseObjectType ) )
       queueCollision( collision.object, mVelocity - collision.object->getVelocity() );
 }
 
@@ -5015,11 +5228,18 @@ bool Player::updatePos(const F32 travelTime)
    else
    {
       if ( mVelocity.isZero() )
+      {
          newPos = delta.posVec;
+
+         // Retail's player at rest still presses into what it stands on
+         // every tick and reports it, so one who gets out of a tank and
+         // stays on top is seated again once he may mount.
+         SceneObject *under = mContactInfo.contactObject;
+         if ( !isGhost() && under && ( under->getTypeMask() & ShapeBaseObjectType ) )
+            queueCollision( under, -under->getVelocity() );
+      }
       else
          newPos = _move( travelTime, &col );
-   
-      _handleCollision( col );
    }
 
    // DEBUG:
@@ -5069,12 +5289,26 @@ void Player::_findContact( SceneObject **contactObject,
    Point3F pos;
    getTransform().getColumn(3,&pos);
 
+   // HH: Modified for Tribes 2 compatibility. Retail's box is the object
+   // box, unscaled, with the foot's height kept on the x87 for the
+   // traction reach below and above it (Player::findContact 0x005d8cf5).
    Box3F wBox;
+#ifdef OT_RETAIL_X87_PHYSICS
+   typedef long double Real;
+   const Real foot = Real(pos.z) + mObjBox.minExtents.z;
+   wBox.minExtents.set(F32(Real(pos.x) + mObjBox.minExtents.x - 0.0f),
+                       F32(Real(pos.y) + mObjBox.minExtents.y - 0.0f),
+                       F32(foot - sTractionDistance));
+   wBox.maxExtents.x = F32(Real(pos.x) + mObjBox.maxExtents.x);
+   wBox.maxExtents.y = F32(Real(pos.y) + mObjBox.maxExtents.y);
+   wBox.maxExtents.z = F32(Real(sTractionDistance) + foot);
+#else
    Point3F exp(0,0,sTractionDistance);
-   wBox.minExtents = pos + mScaledBox.minExtents - exp;
-   wBox.maxExtents.x = pos.x + mScaledBox.maxExtents.x;
-   wBox.maxExtents.y = pos.y + mScaledBox.maxExtents.y;
-   wBox.maxExtents.z = pos.z + mScaledBox.minExtents.z + sTractionDistance;
+   wBox.minExtents = pos + mObjBox.minExtents - exp;
+   wBox.maxExtents.x = pos.x + mObjBox.maxExtents.x;
+   wBox.maxExtents.y = pos.y + mObjBox.maxExtents.y;
+   wBox.maxExtents.z = pos.z + mObjBox.minExtents.z + sTractionDistance;
+#endif
 
    static ClippedPolyList polyList;
    polyList.clear();
@@ -5425,6 +5659,106 @@ void Player::onT2BodyRead(const T2Layout::Body &body)
    setPosition(body.position, rot);
 }
 
+// HH: Added for Tribes 2 compatibility.
+// The server's half of onT2BodyRead, readT2Action and readT2Arm. Each part
+// goes out when its bit is in the mask, or whole on a first body, as in
+// ShapeBase::getT2Body.
+void Player::getT2Body(T2Layout::Body *body, bool isInitial, U32 mask,
+                       NetConnection *conn) const
+{
+   Parent::getT2Body(body, isInitial, mask, conn);
+
+   // The move block: position, heading, velocity, look and jetting. Retail's
+   // Player::packUpdate (0x005dae80) sends it under MoveMask (0x005db047), and
+   // after the first body not to the connection that controls the player
+   // (0x005db00e, then bit 0 at 0x005db01b). That connection's movement goes
+   // out in packet data instead, when its checksum disagrees. A pose here would
+   // snap its prediction back to a stale position on every body.
+   GameConnection *con = dynamic_cast<GameConnection *>(conn);
+   const bool controlled = con && con->getControlObject() == this;
+   const bool moveBlock = isInitial || (!controlled && (mask & MoveMask));
+
+   if (moveBlock)
+   {
+      // Heading and velocity go with the position: without them the walk never
+      // turns and its cycle runs at the wrong speed (Player::updateActionThread).
+      const MatrixF &transform = getTransform();
+      body->hasPosition = true;
+      body->position = transform.getPosition();
+      body->hasRotation = true;
+      body->rotation = transform;
+      body->hasYaw = true;
+      body->yaw = mRot.z;
+      body->hasVelocity = true;
+      body->velocity = mVelocity;
+   }
+
+   if (!mDataBlock)
+      return;
+
+   // setActionThread and setArmThread both set ActionMask, so the action and
+   // the arm go out in the same body.
+   if (isInitial || (mask & ActionMask))
+   {
+      const U32 action = mDataBlock->t2ActionFor(mActionAnimation.action);
+      if (action != PlayerData::NumT2Actions)
+      {
+         body->hasAction = true;
+         body->action = action;
+         body->actionHold = mActionAnimation.holdAtEnd;
+         body->actionAtEnd = mActionAnimation.atEnd;
+         body->actionFirstPerson = mActionAnimation.firstPerson;
+
+         // A first body says how far through the action it is, for a player
+         // that joins mid-animation. A later one starts the action at its
+         // beginning, as setActionThread does.
+         if (isInitial && mActionAnimation.thread)
+         {
+            body->hasActionPos = true;
+            body->actionPos = mShapeInstance->getPos(mActionAnimation.thread);
+         }
+      }
+
+      const U32 arm = mDataBlock->t2ActionFor(mArmAnimation.action);
+      if (arm != PlayerData::NumT2Actions)
+      {
+         body->hasArm = true;
+         body->arm = arm;
+      }
+   }
+
+   // The look is the first word under the look block, which the body opens
+   // whenever it carries a head (see isBodyMask in t2Layout.cpp). Pitch and yaw
+   // go out as shares of maxLookAngle (see onT2BodyRead).
+   if (moveBlock && mDataBlock->maxLookAngle > 0.0f)
+   {
+      body->hasHead = true;
+      body->head.x = mClampF(mHead.x / mDataBlock->maxLookAngle, -1.0f, 1.0f);
+      body->head.y = mClampF(mHead.z / mDataBlock->maxLookAngle, -1.0f, 1.0f);
+   }
+
+   // Jetting is a state the reader takes as it stands, so every move block says
+   // it. It sits behind the same gate as the position.
+   if (moveBlock)
+   {
+      body->hasJetting = true;
+      body->jetting = mJetting;
+   }
+
+   // A later body to the controlling connection ends here, after the action and
+   // the arm: no move block and no energy word. Retail's Player::packUpdate writes
+   // this "controlled here" shortcut (exogen's reader names it the same way). Our
+   // energy word went out as zero, which emptied the client's energy bar and its
+   // jet heat; the client's own energy comes from the control head.
+   body->controlledHere = controlled && !isInitial;
+
+   if (isInitial || (mask & ImpactMask))
+   {
+      body->hasImpactSound = true;
+      body->impactSound = U32(mImpactSound);
+   }
+}
+
 void Player::setPosition(const Point3F& pos,const Point3F& rot)
 {
    MatrixF mat;
@@ -5494,8 +5828,6 @@ void Player::getEyeTransform(MatrixF* mat)
 {
    getEyeBaseTransform(mat);
 
-   // The shape instance is animated in getEyeBaseTransform() so we're
-   // good here when attempting to get the eye node position on the server.
    S32 imageIndex = -1;
    S32 shapeIndex = -1;
    MountedImage* image = NULL;
@@ -5536,9 +5868,12 @@ void Player::getEyeBaseTransform(MatrixF* mat)
    // from the animation and supply our own rotation.
    MatrixF pmat,xmat,zmat;
 
-   if(!isGhost()) 
-      mShapeInstance->animate();
-
+   // HH: Modified for Tribes 2 compatibility.
+   // The eye is read from the pose the shape last took; a server does not
+   // pose it afresh here (Player::getEyeTransform, 0x005d9aa0). A server
+   // poses the shape when an image enters its fire state and when a ray or
+   // a poly list tests it, so the eye, the hand and the muzzle follow the
+   // pitch only from then.
    xmat.set(EulerF(mHead.x, 0.0f, 0.0f));
 
    if (mUseHeadZCalc)
@@ -5643,14 +5978,76 @@ void Player::getRenderEyeBaseTransform(MatrixF* mat)
    mat->mul(getRenderTransform(), pmat);
 }
 
+// HH: Added for Tribes 2 compatibility.
+static void collectForceField(SceneObject *obj, void *key)
+{
+   static_cast<Vector<SceneObject *> *>(key)->push_back(obj);
+}
+
+/// Player 0x005de290: whether a force field that is not open reaches into the
+/// player. The box tested is three quarters of the player's width, set from
+/// the middle of its height upwards, and any of the field's polygons inside
+/// it counts, whichever team the field is.
+bool Player::isInForceField()
+{
+   const Point3F center = (mWorldBox.minExtents + mWorldBox.maxExtents) * 0.5f;
+
+   Box3F box;
+   box.minExtents.set(center.x + mObjBox.minExtents.x * 0.75f,
+                      center.y + mObjBox.minExtents.y * 0.75f,
+                      center.z + mObjBox.minExtents.z);
+   box.maxExtents.set(center.x + mObjBox.maxExtents.x * 0.75f,
+                      center.y + mObjBox.maxExtents.y * 0.75f,
+                      center.z + mObjBox.maxExtents.z);
+
+   Vector<SceneObject *> found;
+   getContainer()->findObjects(box, ForceFieldObjectType, collectForceField,
+                               &found);
+
+   SphereF sphere;
+   sphere.center = box.getCenter();
+   sphere.radius = (box.maxExtents - sphere.center).len();
+
+   for (U32 i = 0; i < found.size(); i++)
+   {
+      ForceFieldBare *field = dynamic_cast<ForceFieldBare *>(found[i]);
+      if (!field || field->getState() == ForceFieldBare::Open)
+         continue;
+
+      ClippedPolyList polyList;
+      polyList.mPlaneList.clear();
+      polyList.mNormal.set(0.0f, 0.0f, 0.0f);
+      polyList.mPlaneList.setSize(6);
+      polyList.mPlaneList[0].set(box.minExtents, VectorF(-1.0f, 0.0f, 0.0f));
+      polyList.mPlaneList[1].set(box.maxExtents, VectorF(0.0f, 1.0f, 0.0f));
+      polyList.mPlaneList[2].set(box.maxExtents, VectorF(1.0f, 0.0f, 0.0f));
+      polyList.mPlaneList[3].set(box.minExtents, VectorF(0.0f, -1.0f, 0.0f));
+      polyList.mPlaneList[4].set(box.minExtents, VectorF(0.0f, 0.0f, -1.0f));
+      polyList.mPlaneList[5].set(box.maxExtents, VectorF(0.0f, 0.0f, 1.0f));
+
+      field->buildPolyList(PLC_Collision, &polyList, box, sphere);
+      if (!polyList.isEmpty())
+         return true;
+   }
+
+   return false;
+}
+
 void Player::getMuzzleTransform(U32 imageSlot,MatrixF* mat)
 {
    disableHeadZCalc();
 
    MatrixF nmat;
    Parent::getRetractionTransform(imageSlot,&nmat);
+
+   // HH: Modified for Tribes 2 compatibility.
+   // The wall test runs from the player's mount node for the slot, the hand,
+   // not from the image's origin, which sits about 0.4 m further forward
+   // (0x005d9c6c calls ShapeBase::getMountTransform, 0x005f7540, with the
+   // image slot). A hand inside a force field so clamps the muzzle to the
+   // hand and the shot goes off against the field.
    MatrixF smat;
-   Parent::getImageTransform(imageSlot,&smat);
+   Parent::getMountTransform(imageSlot, MatrixF::Identity, &smat);
 
    disableCollision();
 
@@ -5660,8 +6057,10 @@ void Player::getMuzzleTransform(U32 imageSlot,MatrixF* mat)
       smat.getColumn(3, &start);
       nmat.getColumn(3, &end);
 
+      // HH: Modified for Tribes 2 compatibility.
+      // Against every type of object (0x005d9ce0).
       RayInfo rinfo;
-      if (getContainer()->castRay(start, end, sCollisionMoveMask, &rinfo)) {
+      if (getContainer()->castRay(start, end, 0xFFFFFFFF, &rinfo)) {
          Point3F finalPoint;
          finalPoint.interpolate(start, end, rinfo.t);
          nmat.setColumn(3, finalPoint);
@@ -5675,7 +6074,23 @@ void Player::getMuzzleTransform(U32 imageSlot,MatrixF* mat)
    enableCollision();
 
    enableHeadZCalc();
-  
+
+   // HH: Added for Tribes 2 compatibility.
+   // In one of the eight animations of its own table the muzzle points where
+   // the player looks: its heading, pitched by the head, from wherever the
+   // muzzle ended up (0x005d9d48).
+   if (mDataBlock->t2ActionFor(mActionAnimation.action) <
+       PlayerData::NumT2TableActionAnims)
+   {
+      MatrixF pitch;
+      pitch.set(EulerF(mHead.x, 0.0f, 0.0f));
+      MatrixF look;
+      look.mul(getTransform(), pitch);
+      look.setPosition(nmat.getPosition());
+      *mat = look;
+      return;
+   }
+
    *mat = nmat;
 }
 
@@ -5726,23 +6141,19 @@ void Player::getMuzzleVector(U32 imageSlot,VectorF* vec)
    MatrixF mat;
    getMuzzleTransform(imageSlot,&mat);
 
+   // HH: Modified for Tribes 2 compatibility.
+   // Aim is corrected for any player a client controls from its eyes,
+   // whatever the image says (ShapeBase::getMuzzleVector, 0x005f72be).
    GameConnection * gc = getControllingClient();
-   if (gc && !gc->isAIControlled())
+   if (gc && !gc->isAIControlled() && gc->isFirstPerson())
    {
-      MountedImage& image = mMountedImageList[imageSlot];
-
-      bool fp = gc->isFirstPerson();
-      if ((fp && image.dataBlock->correctMuzzleVector) ||
-         (!fp && image.dataBlock->correctMuzzleVectorTP))
+      disableHeadZCalc();
+      if (getCorrectedAim(mat, vec))
       {
-         disableHeadZCalc();
-         if (getCorrectedAim(mat, vec))
-         {
-            enableHeadZCalc();
-            return;
-         }
          enableHeadZCalc();
+         return;
       }
+      enableHeadZCalc();
    }
 
    mat.getColumn(1,vec);
@@ -5889,21 +6300,18 @@ void Player::applyImpulse(const Point3F&,const VectorF& vec)
 {
 	AssertFatal( !mIsNaN( vec ), "Player::applyImpulse() - The vector is NaN!" );
 
-   // Players ignore angular velocity
-   VectorF vel;
-   vel.x = vec.x / getMass();
-   vel.y = vec.y / getMass();
-   vel.z = vec.z / getMass();
-
-   // Make sure the impulse isn't too big
-   F32 len = vel.magnitudeSafe();
-   if (len > sMaxImpulseVelocity)
-   {
-      Point3F excess = vel * ( 1.0f - (sMaxImpulseVelocity / len ) );
-      vel -= excess;
-   }
-
-   setVelocity(mVelocity + vel);
+   // HH: Modified for Tribes 2 compatibility. Retail's (0x005da190) adds the
+   // impulse over the mass to the velocity and sets no limit on it; with
+   // OT_RETAIL_X87_PHYSICS in one step on the x87, each part rounded once.
+   const F32 mass = getMass();
+#ifdef OT_RETAIL_X87_PHYSICS
+   typedef long double Real;
+   setVelocity(VectorF(F32(Real(vec.x) / mass + mVelocity.x),
+                       F32(Real(vec.y) / mass + mVelocity.y),
+                       F32(Real(vec.z) / mass + mVelocity.z)));
+#else
+   setVelocity(mVelocity + vec / mass);
+#endif
 }
 
 
@@ -5913,6 +6321,66 @@ bool Player::castRay(const Point3F &start, const Point3F &end, RayInfo* info)
 {
    if (getDamageState() != Enabled)
       return false;
+
+#ifdef OT_RETAIL_X87_PHYSICS
+   // HH: Added for Tribes 2 compatibility. Retail's box test
+   // (Player::castRay 0x005da1f0) keeps each axis's span and times on the
+   // x87 and only the nearest and furthest times as floats; the normal is
+   // the ray's reverse, normalized and turned as the player is (summed y, x,
+   // z), and the point is interpolated at the nearest time.
+   {
+      typedef long double Real;
+      F32 fst = 0.0f, fet = 1.0f;
+      for (int i = 0; i < 3; i++)
+      {
+         const F32 s = start[i], e = end[i];
+         const F32 bmin = mObjBox.minExtents[i], bmax = mObjBox.maxExtents[i];
+         Real st, et;
+         if (s < e)
+         {
+            if (s > bmax || e < bmin)
+               return false;
+            const Real di = Real(e) - s;
+            st = s < bmin ? (Real(bmin) - s) / di : Real(0.0f);
+            et = e > bmax ? (Real(bmax) - s) / di : Real(1.0f);
+         }
+         else
+         {
+            if (e > bmax || s < bmin)
+               return false;
+            const Real di = Real(e) - s;
+            st = s > bmax ? (Real(bmax) - s) / di : Real(0.0f);
+            et = e < bmin ? (Real(bmin) - s) / di : Real(1.0f);
+         }
+         if (st > fst)
+            fst = F32(st);
+         if (et < fet)
+            fet = F32(et);
+         if (fet < fst)
+            return false;
+      }
+
+      Point3F n(start.x - end.x, start.y - end.y, start.z - end.z);
+      const bool zero = Real(n.x) * n.x <= 0.0001 && Real(n.y) * n.y <= 0.0001 &&
+                        Real(n.z) * n.z <= 0.0001;
+      const F32 len = zero ? 0.0f :
+         F32(F64(sqrtl(Real(n.y) * n.y + Real(n.x) * n.x + Real(n.z) * n.z)));
+      if (len > 0.0001)
+      {
+         const F32 factor = F32(1.0 / Real(len));
+         n.set(F32(Real(n.x) * factor), F32(Real(n.y) * factor), F32(Real(n.z) * factor));
+      }
+      const F32 *m = getTransform();
+      info->normal.set(F32(Real(m[1]) * n.y + Real(m[0]) * n.x + Real(m[2]) * n.z),
+                       F32(Real(m[5]) * n.y + Real(m[4]) * n.x + Real(m[6]) * n.z),
+                       F32(Real(m[9]) * n.y + Real(m[8]) * n.x + Real(m[10]) * n.z));
+      info->t = fst;
+      info->object = this;
+      info->point.interpolate(start, end, fst);
+      info->material = 0;
+      return true;
+   }
+#endif
 
    // Collide against bounding box. Need at least this for the editor.
    F32 st,et,fst = 0.0f,fet = 1.0f;
@@ -6107,7 +6575,7 @@ void Player::writePacketData(GameConnection *connection, BitStream *stream)
       stream->writeFlag(false);
 
    stream->writeFlag(mMoveDisabled);
-   stream->writeFlag(mT2ControlFlagB);
+   stream->writeFlag(mPilot);
 }
 
 
@@ -6157,7 +6625,7 @@ void Player::readPacketData(GameConnection *connection, BitStream *stream)
       setControlObject(0);
 
    mMoveDisabled = stream->readFlag();
-   mT2ControlFlagB = stream->readFlag();
+   mPilot = stream->readFlag();
 }
 
 
@@ -6470,6 +6938,14 @@ DefineEngineMethod( Player, clearControlObject, void, (),,
    object->setControlObject(0);
 }
 
+DefineEngineMethod( Player, setPilot, void, ( bool pilot ),,
+   "@brief Mark the player as a vehicle's pilot, for the client's HUD.\n\n"
+   "@internal")
+{
+   // 0x5dc220.
+   object->setPilot( pilot );
+}
+
 DefineEngineMethod( Player, checkDismountPoint, bool, ( Point3F oldPos, Point3F pos ),,
    "@brief Check if it is safe to dismount at this position.\n\n"
 
@@ -6539,10 +7015,6 @@ void Player::consoleInit()
 	   "@ingroup GameObjects\n");
    Con::addVariable("$player::maxPredictionTicks",TypeS32,&sMaxPredictionTicks, 
       "@brief Maximum number of ticks to predict on the client from the last known move obtained from the server.\n\n"
-	   "@ingroup GameObjects\n");
-
-   Con::addVariable("$player::maxImpulseVelocity", TypeF32, &sMaxImpulseVelocity, 
-      "@brief The maximum velocity allowed due to a single impulse.\n\n"
 	   "@ingroup GameObjects\n");
 
    // Move triggers

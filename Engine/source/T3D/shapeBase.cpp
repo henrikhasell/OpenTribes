@@ -22,6 +22,8 @@
 
 #include "platform/platform.h"
 #include "T3D/shapeBase.h"
+#include "T3D/vehicles/retailX87.h"   // HH: Added for Tribes 2 compatibility.
+#include "T3D/player.h"   // HH: Added for Tribes 2 compatibility.
 #include "T3D/gameBase/targetsT2.h"
 
 #include "core/dnet.h"
@@ -103,12 +105,16 @@ IMPLEMENT_CALLBACK( ShapeBaseData, onImpact, void, ( ShapeBase* obj, SceneObject
    "@param vec Collision impact vector\n"
    "@param len Length of the impact vector\n" );
 
-IMPLEMENT_CALLBACK( ShapeBaseData, onCollision, void, ( ShapeBase* obj, SceneObject *collObj, VectorF vec, F32 len ), ( obj, collObj, vec, len ),
+// HH: Modified for Tribes 2 compatibility. Tribes 2 raises this with the two
+// objects and nothing else: every one of its scripts takes
+// `(%data, %obj, %col)`, and `Armor::onCollision` has a fourth of its own --
+// a vehicle node another script forces -- which it reads as "mount whatever
+// was hit" when it is not empty. Passing the impact vector there mounted a
+// player on the first thing it touched, which on open ground is the terrain.
+IMPLEMENT_CALLBACK( ShapeBaseData, onCollision, void, ( ShapeBase* obj, SceneObject *collObj ), ( obj, collObj ),
    "@brief Called when we collide with another object.\n\n"
    "@param obj The ShapeBase object\n"
-   "@param collObj The object we collided with\n"
-   "@param vec Collision impact vector\n"
-   "@param len Length of the impact vector\n" );
+   "@param collObj The object we collided with\n" );
 
 IMPLEMENT_CALLBACK( ShapeBaseData, onDamage, void, ( ShapeBase* obj, F32 delta ), ( obj, delta ),
    "@brief Called when the object is damaged.\n\n"
@@ -168,6 +174,7 @@ ShapeBaseData::ShapeBaseData()
    shadowNode( -1 ),
    shapeName( StringTable->insert("") ),
    cloakTexName( StringTable->insert("") ),
+   heatSignature( 1.0f ),
    mass( 1.0f ),
    drag( 0.0f ),
    density( 1.0f ),
@@ -446,6 +453,179 @@ bool ShapeBaseData::unpackData(BitStream *stream, U32 classId)
    }
 
    return true;
+}
+
+// HH: Added for Tribes 2 compatibility. unpackData's fields the other way
+// round. Every shape datablock opens with these, whatever its class adds, so
+// this is what puts a shape, a mass and a hud image on all of them.
+//
+// A value goes out whenever this datablock holds one rather than only when it
+// differs from the prototype, which is what retail elides against: the end
+// state of the reader is the same either way, and sending it does not rest on
+// the other end's prototype matching ours. What is still conditional is what
+// a clear flag means something by -- an id retail keeps as -1 for "none", and
+// a hud block with no image, where sending an empty one would claim there is
+// one.
+void ShapeBaseData::publishT2Data()
+{
+   Parent::publishT2Data();
+
+   T2Layout::publishDataBlockFlag(T2Layout::T2DbComputeCRC, computeCRC);
+   if (computeCRC)
+      T2Layout::publishDataBlockWord(T2Layout::T2DbShapeCRC, mCRC);
+
+   static const struct { U32 field; StringTableEntry ShapeBaseData::*member; }
+      sStrings[] =
+   {
+      { T2Layout::T2DbShapeFile,       &ShapeBaseData::shapeName       },
+      { T2Layout::T2DbDebrisShapeName, &ShapeBaseData::debrisShapeName },
+      { T2Layout::T2DbCmdCategory,     &ShapeBaseData::cmdCategory     },
+      { T2Layout::T2DbCmdMiniIconName, &ShapeBaseData::cmdMiniIconName },
+   };
+
+   for (U32 i = 0; i < sizeof(sStrings) / sizeof(sStrings[0]); i++)
+   {
+      const StringTableEntry str = this->*sStrings[i].member;
+      T2Layout::publishDataBlockString(sStrings[i].field, str ? str : "");
+   }
+
+   static const struct { U32 field; F32 ShapeBaseData::*member; } sFields[] =
+   {
+      { T2Layout::T2DbMass,             &ShapeBaseData::mass             },
+      { T2Layout::T2DbDrag,             &ShapeBaseData::drag             },
+      { T2Layout::T2DbDensity,          &ShapeBaseData::density          },
+      { T2Layout::T2DbMaxEnergy,        &ShapeBaseData::maxEnergy        },
+      { T2Layout::T2DbCameraMaxDist,    &ShapeBaseData::cameraMaxDist    },
+      { T2Layout::T2DbCameraMinDist,    &ShapeBaseData::cameraMinDist    },
+      { T2Layout::T2DbCameraDefaultFov, &ShapeBaseData::cameraDefaultFov },
+      { T2Layout::T2DbCameraMinFov,     &ShapeBaseData::cameraMinFov     },
+      { T2Layout::T2DbCameraMaxFov,     &ShapeBaseData::cameraMaxFov     },
+   };
+
+   // Each of these is behind a flag of its own and goes out only where it
+   // differs from the same field of a default-made object of this class,
+   // which is what retail's packData compares against (0x005e5d5e compares
+   // mass against the one at 0x840454, a ShapeBaseData of its own at
+   // 0x8403e0). A body that sends them all is not the body retail sends: an
+   // item's carries its shape and little else.
+   const ShapeBaseData &proto = T2Layout::t2DefaultOf<ShapeBaseData>();
+
+   for (U32 i = 0; i < sizeof(sFields) / sizeof(sFields[0]); i++)
+   {
+      const F32 value = this->*sFields[i].member;
+      if (value == proto.*sFields[i].member)
+         continue;
+
+      T2Layout::publishDataBlockWhole(sFields[i].field, value);
+   }
+
+   // An id of -1 is none, and none is the flag left clear. A server's scripts
+   // name the datablock and a client is handed the id instead, so whichever
+   // this end has is the one that goes out.
+   static const struct
+   {
+      U32 field;
+      S32 ShapeBaseData::*id;
+      SimObjectPtr<GameBaseData> ShapeBaseData::*named;
+   }
+   sIds[] =
+   {
+      { T2Layout::T2DbCmdIcon,        &ShapeBaseData::cmdIconID,   NULL },
+      { T2Layout::T2DbShapeExplosion, &ShapeBaseData::explosionID, NULL },
+      { T2Layout::T2DbShapeUnderwaterExplosion,
+                                &ShapeBaseData::underwaterExplosionID, NULL },
+      { T2Layout::T2DbShapeDebris,    &ShapeBaseData::debrisID,    NULL },
+   };
+
+   const SimObject *named[] = { cmdIcon, explosion, underwaterExplosion,
+                                debris };
+
+   for (U32 i = 0; i < sizeof(sIds) / sizeof(sIds[0]); i++)
+   {
+      const S32 id = named[i] ? S32(named[i]->getId())
+                              : this->*sIds[i].id;
+      if (id != -1 && id != 0)
+         T2Layout::publishDataBlockWord(sIds[i].field,
+                                        U32(id) - DataBlockObjectIdFirst);
+   }
+
+   // What a sensor sees it as, which is one and not nought unless a script
+   // says so.
+   if (heatSignature != proto.heatSignature)
+      T2Layout::publishDataBlockWhole(T2Layout::T2DbHeatSignature,
+                                      heatSignature);
+
+   static const struct { U32 field; bool ShapeBaseData::*member; } sFlags[] =
+   {
+      { T2Layout::T2DbObserveThroughObject,
+                                       &ShapeBaseData::observeThroughObject   },
+      { T2Layout::T2DbEmap,                 &ShapeBaseData::emap                },
+      { T2Layout::T2DbIsInvincible,         &ShapeBaseData::isInvincible        },
+      { T2Layout::T2DbRenderWhenDestroyed,  &ShapeBaseData::renderWhenDestroyed },
+      { T2Layout::T2DbInheritEnergyFromMount,
+                                       &ShapeBaseData::inheritEnergyFromMount },
+      { T2Layout::T2DbFirstPersonOnly,      &ShapeBaseData::firstPersonOnly     },
+      { T2Layout::T2DbUseEyePoint,          &ShapeBaseData::useEyePoint         },
+      { T2Layout::T2DbCanControl,           &ShapeBaseData::canControl          },
+      { T2Layout::T2DbCanObserve,           &ShapeBaseData::canObserve          },
+   };
+
+   for (U32 i = 0; i < sizeof(sFlags) / sizeof(sFlags[0]); i++)
+      T2Layout::publishDataBlockFlag(sFlags[i].field, this->*sFlags[i].member);
+
+   // The colour comes with the radius or not at all.
+   if (sensorRadius)
+   {
+      T2Layout::publishDataBlockWord(T2Layout::T2DbSensorRadius,
+                                     U32(sensorRadius));
+      const U8 rgba[] = { sensorColor.red, sensorColor.green,
+                          sensorColor.blue, sensorColor.alpha };
+      for (U32 i = 0; i < 4; i++)
+         T2Layout::publishDataBlockWord(T2Layout::T2DbSensorColorR + i, rgba[i]);
+   }
+
+   // Not behind a flag: every body carries it, which is why a retail
+   // server's items all say 300.
+   T2Layout::publishDataBlockWord(T2Layout::T2DbShieldEffectLifetimeMS,
+                                  U32(shieldEffectLifetimeMS));
+
+   if (shieldEffectScale != proto.shieldEffectScale)
+   {
+      T2Layout::publishDataBlockWhole(T2Layout::T2DbShieldEffectScaleX,
+                                      shieldEffectScale.x);
+      T2Layout::publishDataBlockWhole(T2Layout::T2DbShieldEffectScaleY,
+                                      shieldEffectScale.y);
+      T2Layout::publishDataBlockWhole(T2Layout::T2DbShieldEffectScaleZ,
+                                      shieldEffectScale.z);
+   }
+
+   for (U32 i = 0; i < NumHudRenderImages; i++)
+   {
+      const StringTableEntry friendly = hudImageNameFriendly[i];
+      if (!friendly || !friendly[0])
+         continue;
+
+      T2Layout::publishDataBlockString(T2Layout::T2DbHudImageFriendly + i,
+                                       friendly);
+      const StringTableEntry enemy = hudImageNameEnemy[i];
+      if (enemy && enemy[0])
+         T2Layout::publishDataBlockString(T2Layout::T2DbHudImageEnemy + i,
+                                          enemy);
+
+      static const struct { U32 field; bool (ShapeBaseData::*member)[NumHudRenderImages]; }
+         sHudFlags[] =
+      {
+         { T2Layout::T2DbHudRenderCenter,    &ShapeBaseData::hudRenderCenter    },
+         { T2Layout::T2DbHudRenderModulated, &ShapeBaseData::hudRenderModulated },
+         { T2Layout::T2DbHudRenderAlways,    &ShapeBaseData::hudRenderAlways    },
+         { T2Layout::T2DbHudRenderDistance,  &ShapeBaseData::hudRenderDistance  },
+         { T2Layout::T2DbHudRenderName,      &ShapeBaseData::hudRenderName      },
+      };
+
+      for (U32 f = 0; f < sizeof(sHudFlags) / sizeof(sHudFlags[0]); f++)
+         T2Layout::publishDataBlockFlag(sHudFlags[f].field + i,
+                                        (this->*sHudFlags[f].member)[i]);
+   }
 }
 
 bool ShapeBaseData::preload(bool server, String &errorStr)
@@ -810,6 +990,8 @@ void ShapeBaseData::initPersistFields()
 
       addField( "cmdCategory", TypeString, Offset(cmdCategory, ShapeBaseData),
          "The commander map's category for this shape." );
+      addField( "heatSignature", TypeF32, Offset(heatSignature, ShapeBaseData),
+         "What a sensor and a seeking missile read this shape by." );
       addField( "cmdIcon", TYPEID< GameBaseData >(), Offset(cmdIcon, ShapeBaseData),
          "The CommanderIconData the commander map draws this shape with." );
       addField( "cmdMiniIconName", TypeString, Offset(cmdMiniIconName, ShapeBaseData),
@@ -862,6 +1044,27 @@ void ShapeBaseData::initPersistFields()
    Parent::initPersistFields();
 }
 
+// HH: Added for Tribes 2 compatibility. A radius explosion asks the target's
+// datablock whether its impulse reaches the object (projectiles.cs, RadiusExplosion).
+// Only the armour and the flag say no in the stock scripts, and each defines its
+// own, so everything else is pushed: without this every blast logged an unknown
+// command.
+// The object comes in as its id. Registered on ShapeBaseData, the datablock
+// class the stock vehicles and armour inherit; on GameBaseData the call
+// answered nothing at all.
+DefineEngineMethod( ShapeBaseData, shouldApplyImpulse, bool, ( S32 objId ),,
+   "@brief Whether a radius explosion pushes this object.\n\n"
+
+   "@param objId The id of the object the explosion reached.\n"
+   "@return True unless a script's own override says otherwise.\n")
+{
+   return true;
+}
+
+// HH: Modified for Tribes 2 compatibility. ShapeBaseData::checkDeployPos as
+// Tribes 2 has it (0x005e5050): the shape's bounds shrunk to 0.8 about their
+// centre, at the transform, against interiors and Tribes 2's StaticShapes.
+// (Torque shrank them to 0.9 and took everything static, the ground too.)
 DefineEngineMethod( ShapeBaseData, checkDeployPos, bool, ( TransformF txfm ),,
    "@brief Check if there is the space at the given transform is free to spawn into.\n\n"
 
@@ -879,10 +1082,14 @@ DefineEngineMethod( ShapeBaseData, checkDeployPos, bool, ( TransformF txfm ),,
 
    MatrixF mat = txfm.getMatrix();
 
-   Box3F objBox = object->mShape->bounds;
-   Point3F boxCenter = (objBox.minExtents + objBox.maxExtents) * 0.5f;
-   objBox.minExtents = boxCenter + (objBox.minExtents - boxCenter) * 0.9f;
-   objBox.maxExtents = boxCenter + (objBox.maxExtents - boxCenter) * 0.9f;
+   const Box3F &bounds = object->mShape->bounds;
+   Box3F objBox;
+   for (U32 i = 0; i < 3; i++)
+   {
+      const F64 centre = (F64(bounds.minExtents[i]) + bounds.maxExtents[i]) * 0.5f;
+      objBox.minExtents[i] = F32((bounds.minExtents[i] - centre) * 0.8f + centre);
+      objBox.maxExtents[i] = F32((bounds.maxExtents[i] - centre) * 0.8f + centre);
+   }
 
    Box3F wBox = objBox;
    mat.mul(wBox);
@@ -905,8 +1112,59 @@ DefineEngineMethod( ShapeBaseData, checkDeployPos, bool, ( TransformF txfm ),,
       polyList.mPlaneList[i] = temp;
    }
 
-   if (gServerContainer.buildPolyList(PLC_Collision, wBox, InteriorObjectType | StaticShapeObjectType, &polyList))
+   if (gServerContainer.buildPolyList(PLC_Collision, wBox, InteriorObjectType | T2StaticShapeObjectType, &polyList))
       return false;
+   return true;
+}
+
+// HH: Added for Tribes 2 compatibility. ShapeBaseData::checkDeployPurchase
+// (0x005e5550): whether a shape deployed at the transform has something to
+// clamp to all round. Eight rays run through the footprint's rim, every
+// eighth of a turn at `radius` from its centre, from 0.2 m above the surface
+// to 0.2 m below; each must hit `mask` (interiors by default), where the
+// surface is, within 0.13 radius of its plane. A radius under 0.01 always
+// has purchase.
+DefineEngineMethod( ShapeBaseData, checkDeployPurchase, bool,
+                    ( TransformF txfm, F32 radius, S32 mask ), ( InteriorObjectType ),
+   "@internal" )
+{
+   if (radius < 0.01)
+      return true;
+
+   MatrixF mat = txfm.getMatrix();
+   const F32 *m = mat;
+   const Point3F pos = mat.getPosition();
+   const Point3F up(m[2], m[6], m[10]);
+
+   for (U32 i = 0; i < 8; i++)
+   {
+      const F32 angle = F32(F64(i) * 6.283185307179586 * 0.125);
+      const F32 s = F32(mSin(angle));
+      const F32 c = F32(mCos(angle));
+      const Point3F local(F32(radius * c), F32(radius * s), 0.0f);
+
+      Point3F top, bottom;
+      for (S32 end = 0; end < 2; end++)
+      {
+         const F32 z = end == 0 ? 0.2f : -0.2f;
+         Point3F &out = end == 0 ? top : bottom;
+         out.x = F32(F64(m[1]) * local.y + F64(m[0]) * local.x + F64(m[2]) * z + m[3]);
+         out.y = F32(F64(m[5]) * local.y + F64(m[4]) * local.x + F64(m[6]) * z + m[7]);
+         out.z = F32(F64(m[9]) * local.y + F64(m[8]) * local.x + F64(m[10]) * z + m[11]);
+      }
+
+      RayInfo ray;
+      if (!gServerContainer.castRay(top, bottom, U32(mask), &ray))
+         return false;
+
+      const F64 inv = 1.0f / F64(radius);
+      const Point3F off(F32(F32(ray.point.x - pos.x) * inv),
+                        F32(F32(ray.point.y - pos.y) * inv),
+                        F32(F32(ray.point.z - pos.z) * inv));
+      const F32 away = F32(mFabs(F64(off.y) * up.y + F64(off.x) * up.x + F64(off.z) * up.z));
+      if (away > 0.13)
+         return false;
+   }
    return true;
 }
 
@@ -1375,10 +1633,20 @@ void ShapeBase::onImpact(SceneObject* obj, VectorF vec)
       mDataBlock->onImpact_callback( this, obj, vec, vec.len() );
 }
 
+// HH: Modified for Tribes 2 compatibility.
+// Retail's (0x5e7f40) hands the scripts "0" for the object hit and prints
+// the vector and its length with "%f", six decimals, where a console float
+// would keep six significant digits; VehicleData::onImpact turns the length
+// into damage.
 void ShapeBase::onImpact(VectorF vec)
 {
-   if (!isGhost())
-      mDataBlock->onImpact_callback( this, NULL, vec, vec.len() );
+   if (isGhost())
+      return;
+
+   char vecStr[256], lenStr[32];
+   dSprintf(vecStr, sizeof(vecStr), "%f %f %f", vec.x, vec.y, vec.z);
+   dSprintf(lenStr, sizeof(lenStr), "%f", vec.len());
+   Con::executef(mDataBlock, "onImpact", getIdString(), "0", vecStr, lenStr);
 }
 
 
@@ -1477,9 +1745,16 @@ void ShapeBase::processTick(const Move* move)
    // Call script on trigger state changes
    if (move && mDataBlock && isServerObject()) 
    {
+      // HH: Modified for Tribes 2 compatibility.
+      // A player standing in a force field that is not open does not tell
+      // the scripts of a trigger it presses or lets go, so it can throw no
+      // grenade or mine there; the change is told once it has left the
+      // field (0x005e85c3).
+      Player *player = dynamic_cast<Player *>(this);
       for (S32 i = 0; i < MaxTriggerKeys; i++) 
       {
-         if (move->trigger[i] != mTrigger[i]) 
+         if (move->trigger[i] != mTrigger[i] &&
+             !(player && player->isInForceField())) 
          {
             mTrigger[i] = move->trigger[i];
             mDataBlock->onTrigger_callback( this, i, move->trigger[i] );
@@ -1703,6 +1978,24 @@ F32 ShapeBase::getEnergyLevel()
    if ( mDataBlock && mDataBlock->inheritEnergyFromMount && mShapeBaseMount )
       return mShapeBaseMount->getEnergyLevel();
    return mEnergy; 
+}
+
+// HH: Added for Tribes 2 compatibility. Retail's getEnergyLevel (0x5ea1f0):
+// the share of maxEnergy left, unclamped, or the mount's share for a shape
+// that inherits its mount's energy, and nothing for one with no mount.
+F32 ShapeBase::getT2EnergyLevel() const
+{
+   if (!mDataBlock)
+      return 0.0f;
+   const ShapeBase *source = this;
+   if (mDataBlock->inheritEnergyFromMount)
+   {
+      source = mShapeBaseMount;
+      if (!source || !source->mDataBlock)
+         return 0.0f;
+   }
+   const F32 maxEnergy = source->mDataBlock->maxEnergy;
+   return maxEnergy > 0.0f ? source->mEnergy / maxEnergy : 0.0f;
 }
 
 F32 ShapeBase::getEnergyValue()
@@ -2016,6 +2309,186 @@ void ShapeBase::readT2Sounds(const T2Layout::Body &body)
    }
 }
 
+// HH: Added for Tribes 2 compatibility.
+// The server's half of the readers above. A part goes out when its bit is in
+// the mask, or whole on a first body, so a reader that applies a part on
+// every body only ever sees a change it was sent. An image slot is the
+// exception: it always goes out whole, because setImage leaves a slot that
+// already holds its datablock alone.
+void ShapeBase::getT2Body(T2Layout::Body *body, bool isInitial, U32 mask,
+                          NetConnection *conn) const
+{
+   Parent::getT2Body(body, isInitial, mask, conn);
+
+   // The damage block goes out on a first body and whenever the damage
+   // changes. The level is a share of maxDamage, which the ghost scales back
+   // up, and it drives the health bar and the armour decals (the damage
+   // sequence's position, in updateDamageLevel).
+   if (mDataBlock && (isInitial || (mask & DamageMask)))
+   {
+      const F32 maxDamage = mDataBlock->maxDamage;
+      body->hasDamage = true;
+      body->damage = maxDamage > 0.0f ? mClampF(mDamage / maxDamage, 0.0f, 1.0f)
+                                      : 0.0f;
+      body->hasDamageState = true;
+      body->damageState = U32(mDamageState);
+      body->blowApart = mBlowApart;
+      body->hasDamageDir = true;
+      body->damageDir = damageDir;
+   }
+
+   // HH: Modified for Tribes 2 compatibility. The shield block goes out on a
+   // first body and on the body after the shield turned a hit away, as
+   // retail's packUpdate writes it (0x5eef77): the last normal, then the
+   // energy as getEnergyLevel (0x5ea1f0) has it, which the ghost reads as the
+   // flash's strength.
+   if (mDataBlock && (isInitial || (mask & ShieldMask)))
+   {
+      body->hasShield = true;
+      body->shieldNormal = mShieldNormal;
+      body->shieldEnergy = getT2EnergyLevel();
+   }
+
+   // The cloak block, as retail's packUpdate writes it (0x5eeeb2): whether
+   // the shape is cloaked, then a fade once its delay is up (its direction
+   // and length), or else whether the shape shows at all.
+   // HH: Modified for Tribes 2 compatibility. Retail's first body always
+   // carries it, even for a shape that is uncloaked and shown.
+   if (isInitial || (mask & CloakMask))
+   {
+      body->hasCloaked = true;
+      body->cloaked = mCloaked;
+      body->cloakControlled = getControllingClient() != NULL;
+      body->hasFade = true;
+      body->fading = mFading && mFadeElapsedTime >= mFadeDelay;
+      body->fadeOut = mFadeOut;
+      body->fadeTime = mFadeTime;
+      body->fadeVisible = mFadeVal == 1.0f;
+   }
+
+   const U32 imageSlots = getMin((U32)MaxMountedImages, (U32)T2Layout::MaxImages);
+   // The invincibility block, behind the same flag as the cloak and shield
+   // (0x5eeff6): the effect's time and speed as raw floats.
+   if (isInitial || (mask & InvincibleMask))
+   {
+      body->hasInvincible = true;
+      body->invincibleTime = mInvincibleTime;
+      body->invincibleSpeed = mInvincibleSpeed;
+   }
+
+   if (isInitial || (mask & ImageMask))
+   {
+      for (U32 i = 0; i < imageSlots; i++)
+      {
+         const MountedImage &image = mMountedImageList[i];
+         // HH: Modified for Tribes 2 compatibility. A first body leaves out
+         // an empty slot, as retail's packUpdate clears its mask bit when the
+         // slot has no datablock (0x5eeb46).
+         if (isInitial && !image.dataBlock)
+            continue;
+
+         T2Layout::Body::Image &slot = body->images[i];
+
+         slot.present = true;
+         // No datablock is an emptied slot, which the reader takes as a
+         // change of its own.
+         slot.hasDataBlock = image.dataBlock != NULL;
+         if (slot.hasDataBlock)
+            slot.dataBlockId = image.dataBlock->getId() - DataBlockObjectIdFirst;
+
+         slot.hasSkinName = image.skinNameHandle.isValidString();
+         if (slot.hasSkinName)
+            slot.skinName = image.skinNameHandle.getString();
+
+         slot.triggerDown = image.triggerDown;
+         slot.loaded = image.loaded;
+         slot.ammo = image.ammo;
+         slot.wet = image.wet;
+         slot.target = image.target;
+
+         // The network keeps three bits of the count (MountedImage::fireCount),
+         // and a ghost compares what it last read against the same three bits.
+         slot.fireCount = image.fireCount & 7;
+
+         // A ghost's first body fires a slot only when the server is mid-shot.
+         slot.fireOnInitial = isInitial && image.dataBlock && image.state &&
+                              image.state->fire;
+      }
+   }
+
+   const U32 threadSlots = getMin((U32)MaxScriptThreads, (U32)T2Layout::MaxThreads);
+   for (U32 i = 0; i < threadSlots; i++)
+   {
+      if (!isInitial && !(mask & (ThreadMaskN << i)))
+         continue;
+
+      const Thread &st = mScriptThread[i];
+      // A slot with no sequence has nothing for a ghost to play.
+      if (st.sequence < 0)
+         continue;
+
+      T2Layout::Body::Thread &slot = body->threads[i];
+      slot.present = true;
+      slot.sequence = U32(st.sequence);
+      slot.state = st.state;
+      slot.forward = st.timescale >= 0.0f;
+      slot.atEnd = st.atEnd;
+   }
+
+   const U32 soundSlots = getMin((U32)MaxSoundThreads, (U32)T2Layout::MaxSounds);
+   for (U32 i = 0; i < soundSlots; i++)
+   {
+      if (!isInitial && !(mask & (SoundMaskN << i)))
+         continue;
+
+      const Sound &st = mSoundThread[i];
+      // HH: Modified for Tribes 2 compatibility. A first body leaves out a
+      // slot that is not playing, as a retail server's does: Firestorm's
+      // waypoints and items arrive with no sound block at all.
+      if (isInitial && !st.play)
+         continue;
+
+      T2Layout::Body::Sound &slot = body->sounds[i];
+      slot.present = true;
+      slot.play = st.play;
+      // HH: Modified for Tribes 2 compatibility. A profile goes out as its id
+      // less DataBlockObjectIdFirst, as an image slot's datablock does; the
+      // whole id named the datablock after it, so a retail client played the
+      // next profile along (ELFGunFireSound came out as ElfFireWetSound). A
+      // stopped slot parks at -1, as retail does (0x5ef375).
+      slot.profile = (st.play && st.profile)
+                        ? S32(st.profile->getId() - DataBlockObjectIdFirst)
+                        : -1;
+   }
+
+   // Sent on a first body and whenever the mount changes, which the rider's
+   // MountedMask says (SceneObject::onMount and onUnmount). Until the
+   // connection has ghosted the mount, every body carries it: the reader
+   // cannot name an unghosted mount, and a bit sent meanwhile is spent.
+   if (conn && (isInitial || (mask & MountedMask) ||
+                (mMount.object && conn->getGhostIndex(mMount.object) < 0)))
+   {
+      // HH: Modified for Tribes 2 compatibility. A first body says nothing
+      // about a mount the shape does not have, as retail's packUpdate leaves
+      // the flag clear then (0x5ef0a6); only a later body says "got off".
+      if (!mMount.object && !isInitial)
+      {
+         body->hasMount = true;
+         body->mountGhost = -1;
+      }
+      else if (mMount.object)
+      {
+         const S32 ghost = conn->getGhostIndex(mMount.object);
+         if (ghost >= 0)
+         {
+            body->hasMount = true;
+            body->mountGhost = ghost;
+            body->mountNode = U32(mMount.node);
+         }
+      }
+   }
+}
+
 void ShapeBase::onT2BodyRead(const T2Layout::Body &body)
 {
    readT2Damage(body);
@@ -2168,6 +2641,27 @@ void ShapeBase::readT2Images(const T2Layout::Body &body)
                         getId(), i, state ? state : "nothing");
       }
    }
+}
+
+// HH: Added for Tribes 2 compatibility.
+// A body carries the mount only once the connection has ghosted the mount
+// object (getT2Body), so until then the mount bit stays pending and the next
+// packet tries again. Nothing else sets it again when the mount's ghost
+// arrives, so a turret ghosted before its vehicle would never learn of it and
+// would stay where it was first sent. The mount is only waited for while it is
+// in scope, since that is when its ghost is due; a mount out of scope is not
+// retried, so the bit cannot stay pending indefinitely.
+U32 ShapeBase::packUpdate(NetConnection *conn, U32 mask, BitStream *stream,
+                          bool isInitial)
+{
+   U32 retMask = Parent::packUpdate(conn, mask, stream, isInitial);
+
+   if (conn && mMount.object && (mask & MountedMask) &&
+       conn->getGhostIndex(mMount.object) < 0 &&
+       conn->isInScope(mMount.object))
+      retMask |= MountedMask;
+
+   return retMask;
 }
 
 bool ShapeBase::unpackUpdate(BitStream *stream, bool isInitial)
@@ -2945,7 +3439,11 @@ void ShapeBase::updateThread(Thread& st)
 					mShapeInstance->setPos( st.thread, ( st.timescale > 0.f ) ? 1.0f : 0.0f );
 					mShapeInstance->setTimeScale(st.thread,0);
 					stopThreadSound(st);
-               st.state = Thread::Stop;
+					// HH: Modified for Tribes 2 compatibility. A thread that
+					// ran to its end stays in Play with atEnd set, as a retail
+					// server sends a flag stand's "activate" thread. Torque 3D
+					// moved it to Stop, which sent state 1 and made a later
+					// setThreadDir snap it back to its first frame.
 				}
 				else
 				{
@@ -3848,7 +4346,10 @@ void ShapeBase::buildConvex(const Box3F& box, Convex* convex)
          cp->hullId     = i;
          cp->box        = mDataBlock->collisionBounds[i];
          cp->transform = 0;
-         cp->findNodeTransform();
+         // HH: Modified for Tribes 2 compatibility.
+         // Retail's convex carries no node transform: it builds a hull's
+         // accelerator with an identity matrix (0x6b2b00) and transforms the
+         // hull's vertices by the object's matrix alone (0x5f0700).
    }
 }
 
@@ -3856,6 +4357,16 @@ void ShapeBase::buildConvex(const Box3F& box, Convex* convex)
 //----------------------------------------------------------------------------
 
 void ShapeBase::queueCollision( SceneObject *obj, const VectorF &vec)
+{
+   queueCollisionEntry(obj, vec, NULL);
+}
+
+void ShapeBase::queueCollision( SceneObject *obj, F32 speed )
+{
+   queueCollisionEntry(obj, VectorF(0.0f, 0.0f, 0.0f), &speed);
+}
+
+void ShapeBase::queueCollisionEntry( SceneObject *obj, const VectorF &vec, const F32 *speed )
 {
    // Add object to list of collisions.
    SimTime time = Sim::getCurrentTime();
@@ -3901,6 +4412,8 @@ void ShapeBase::queueCollision( SceneObject *obj, const VectorF &vec)
    ptr->object = obj;
    ptr->objectNumber = obj->getId();
    ptr->vector = vec;
+   ptr->hasSpeed = speed && *speed != -1e9f;
+   ptr->speed = ptr->hasSpeed ? *speed : 0.0f;
    ptr->expireTime = time + CollisionTimeoutValue;
    ptr->next = mTimeoutList;
 
@@ -3936,7 +4449,7 @@ void ShapeBase::notifyCollision()
 void ShapeBase::onCollision( SceneObject *object, const VectorF &vec )
 {
    if (!isGhost())
-      mDataBlock->onCollision_callback( this, object, vec, vec.len() );
+      mDataBlock->onCollision_callback( this, object );
 }
 
 //--------------------------------------------------------------------------
@@ -4106,6 +4619,11 @@ Point3F ShapeBaseConvex::support(const VectorF& v) const
       pShapeBase->mShapeInstance->getShape()->getAccelerator(pShapeBase->mDataBlock->collisionDetails[hullId]);
    AssertFatal(pAccel != NULL, "Error, no accel!");
 
+#ifdef OT_RETAIL_X87_PHYSICS
+   // HH: Added for Tribes 2 compatibility (troubleshooting build only).
+   // Retail's (0x5f0610) compares the dot products in extended precision.
+   return pAccel->vertexList[retailX87::supportIndex(pAccel->vertexList, pAccel->numVerts, v)];
+#endif
    F32 currMaxDP = mDot(pAccel->vertexList[0], v);
    U32 index = 0;
    for (U32 i = 1; i < pAccel->numVerts; i++) {
@@ -4129,9 +4647,14 @@ void ShapeBaseConvex::getFeatures(const MatrixF& mat, const VectorF& n, ConvexFe
       pShapeBase->mShapeInstance->getShape()->getAccelerator(pShapeBase->mDataBlock->collisionDetails[hullId]);
    AssertFatal(pAccel != NULL, "Error, no accel!");
 
-   F32 currMaxDP = mDot(pAccel->vertexList[0], n);
    U32 index = 0;
    U32 i;
+#ifdef OT_RETAIL_X87_PHYSICS
+   // HH: Added for Tribes 2 compatibility (troubleshooting build only).
+   // Retail's (0x5f0762) compares the dot products in extended precision.
+   index = retailX87::supportIndex(pAccel->vertexList, pAccel->numVerts, n);
+#else
+   F32 currMaxDP = mDot(pAccel->vertexList[0], n);
    for (i = 1; i < pAccel->numVerts; i++) {
       F32 dp = mDot(pAccel->vertexList[i], n);
       if (dp > currMaxDP) {
@@ -4139,6 +4662,7 @@ void ShapeBaseConvex::getFeatures(const MatrixF& mat, const VectorF& n, ConvexFe
          index = i;
       }
    }
+#endif
 
    const U8* emitString = pAccel->emitStrings[index];
    U32 currPos = 0;
@@ -4146,7 +4670,11 @@ void ShapeBaseConvex::getFeatures(const MatrixF& mat, const VectorF& n, ConvexFe
    for (i = 0; i < numVerts; i++) {
       cf->mVertexList.increment();
       U32 index = emitString[currPos++];
+#ifdef OT_RETAIL_X87_PHYSICS
+      retailX87::mulP(mat, pAccel->vertexList[index], &cf->mVertexList.last());
+#else
       mat.mulP(pAccel->vertexList[index], &cf->mVertexList.last());
+#endif
    }
 
    U32 numEdges = emitString[currPos++];
@@ -4162,7 +4690,11 @@ void ShapeBaseConvex::getFeatures(const MatrixF& mat, const VectorF& n, ConvexFe
    for (i = 0; i < numFaces; i++) {
       cf->mFaceList.increment();
       U32 plane = emitString[currPos++];
+#ifdef OT_RETAIL_X87_PHYSICS
+      retailX87::mulV(mat, pAccel->normalList[plane], &cf->mFaceList.last().normal);
+#else
       mat.mulV(pAccel->normalList[plane], &cf->mFaceList.last().normal);
+#endif
       for (U32 j = 0; j < 3; j++)
          cf->mFaceList.last().vertex[j] = emitString[currPos++];
    }
@@ -4300,6 +4832,17 @@ DefineEngineMethod( ShapeBase, setHidden, void, ( bool show ),,
    "@param show False to hide the object, true to re-show it\n\n" )
 {
    object->setHidden( show );
+}
+
+// HH: Added for Tribes 2 compatibility. Retail's scripts hide a shape with
+// hide(bool): cleanNonType hides the objects of other mission types, and CTF
+// hides a flag while it is carried. Retail's hide (0x5f0b70) calls the virtual
+// setHidden with its argument.
+DefineEngineMethod( ShapeBase, hide, void, ( bool hide ),,
+   "@brief Hide or show this shape, as setHidden does.\n\n"
+   "@param hide True to hide the shape, false to show it again\n\n" )
+{
+   object->setHidden( hide );
 }
 
 DefineEngineMethod( ShapeBase, isHidden, bool, (),,
@@ -5105,6 +5648,29 @@ DefineEngineMethod( ShapeBase, getDamagePercent, F32, (),,
    return object->getDamageValue();
 }
 
+// HH: Added for Tribes 2 compatibility.
+// Tribes 2's, at 0x005f25c0. VehicleData::onDestroyed and the player's death
+// set the way the debris and explosion are thrown; it is kept and sent with
+// the next damage update, and sets no mask bit itself.
+DefineEngineMethod( ShapeBase, setMomentumVector, void, ( const char* momentum ),,
+   "@brief Set the direction a destroyed object's explosion is thrown.\n\n"
+   "@internal")
+{
+   Point3F dir( 0.0f, 0.0f, 0.0f );
+   dSscanf( momentum, "%g %g %g", &dir.x, &dir.y, &dir.z );
+   object->setMomentumVector( dir );
+}
+
+// HH: Added for Tribes 2 compatibility.
+// Tribes 2's, at 0x005f25a0: the flag, and the damage update that carries it.
+DefineEngineMethod( ShapeBase, blowup, void, (),,
+   "@brief Mark the object to burst into its explosion and debris.\n\n"
+   "@internal")
+{
+   object->setBlowApart();
+   object->setMaskBits( ShapeBase::DamageMask );
+}
+
 DefineEngineMethod( ShapeBase, setDamageState, bool, ( const char* state ),,
    "@brief Set the object's damage state.\n\n"
 
@@ -5254,13 +5820,16 @@ DefineEngineMethod( ShapeBase, getControllingObject, S32, (),,
    return 0;
 }
 
-DefineEngineMethod( ShapeBase, canCloak, bool, (),,
+// HH: Modified for Tribes 2 compatibility. Retail's canCloak (0x005f1cc0)
+// returns the string "true", or "jammed" when the object's sensor target is
+// jammed, and cloakingpack.cs compares it with $= "true". A bool came back as
+// "1", so the pack always took the jammed path and switched itself off. This
+// engine keeps no jamming state on a target yet, so the answer is "true".
+DefineEngineMethod( ShapeBase, canCloak, const char*, (),,
    "@brief Check if this object can cloak.\n\n"
-   "@return true\n"
-   
-   "@note Not implemented as it always returns true.")
+   "@return \"true\", or the reason it cannot (\"jammed\").\n")
 {
-   return true;
+   return "true";
 }
 
 DefineEngineMethod( ShapeBase, setCloaked, void, ( bool cloak ),,

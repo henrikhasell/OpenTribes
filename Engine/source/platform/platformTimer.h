@@ -55,16 +55,12 @@ public:
 /// events (for instance, allowing no events with delta=0) tends to be platform
 /// specific. This class provides an abstraction around this platform mojo.
 ///
-/// In addition, a well behaved application may want to alter how frequently
-/// it processes time advancement depending on its execution state. For instance,
-/// a game running in the background can significantly reduce CPU usage
-/// by only updating every 100ms, instead of trying to maintain a 1ms update
-/// update rate.
+/// HH: Modified for Tribes 2 compatibility. Events follow retail's main loop
+/// whether or not the window has focus (see _updateTime).
 class TimeManager
 {
-   PlatformTimer *mTimer;
-   S32 mForegroundThreshold, mBackgroundThreshold;
-   bool mBackground;
+   /// SDL_GetTicks() when the last event was posted.
+   U64 mLastMs;
    
    void _updateTime();
 
@@ -74,16 +70,6 @@ public:
    
    TimeManager();   
    ~TimeManager();
-   
-   void setForegroundThreshold(const S32 msInterval);
-   const S32 getForegroundThreshold() const;
-   
-   void setBackgroundThreshold(const S32 msInterval);
-   const S32 getBackgroundThreshold() const;
-
-   void setBackground(const bool isBackground) { mBackground = isBackground; };
-   const bool getBackground() const { return mBackground; };
-
 };
 
 class DefaultPlatformTimer : public PlatformTimer

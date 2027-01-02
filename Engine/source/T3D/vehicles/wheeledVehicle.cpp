@@ -339,6 +339,44 @@ bool WheeledVehicleData::unpackData(BitStream *stream, U32 classId)
    return true;
 }
 
+// HH: Added for Tribes 2 compatibility. The fields WheeledVehicleData::unpackData
+// reads after VehicleData's, with the tire emitter and sounds they name.
+void WheeledVehicleData::publishT2Data()
+{
+   Parent::publishT2Data();
+
+   static const struct { U32 field; F32 WheeledVehicleData::*member; } sFields[] =
+   {
+      { T2Layout::T2DbTireFriction,               &WheeledVehicleData::tireFriction               },
+      { T2Layout::T2DbTireRestitution,            &WheeledVehicleData::tireRestitution            },
+      { T2Layout::T2DbTireRadius,                 &WheeledVehicleData::tireRadius                 },
+      { T2Layout::T2DbTireLateralForce,           &WheeledVehicleData::tireLateralForce           },
+      { T2Layout::T2DbTireLateralDamping,         &WheeledVehicleData::tireLateralDamping         },
+      { T2Layout::T2DbTireLateralRelaxation,      &WheeledVehicleData::tireLateralRelaxation      },
+      { T2Layout::T2DbTireLongitudinalForce,      &WheeledVehicleData::tireLongitudinalForce      },
+      { T2Layout::T2DbTireLongitudinalDamping,    &WheeledVehicleData::tireLongitudinalDamping    },
+      { T2Layout::T2DbTireLongitudinalRelaxation, &WheeledVehicleData::tireLongitudinalRelaxation },
+      { T2Layout::T2DbSpringForce,                &WheeledVehicleData::springForce                },
+      { T2Layout::T2DbSpringDamping,              &WheeledVehicleData::springDamping              },
+      { T2Layout::T2DbAntiSwayForce,              &WheeledVehicleData::antiSwayForce              },
+      { T2Layout::T2DbAntiRockForce,              &WheeledVehicleData::antiRockForce              },
+      { T2Layout::T2DbMaxWheelSpeed,              &WheeledVehicleData::maxWheelSpeed              },
+      { T2Layout::T2DbEngineTorque,               &WheeledVehicleData::engineTorque               },
+      { T2Layout::T2DbBrakeTorque,                &WheeledVehicleData::brakeTorque                },
+      { T2Layout::T2DbStaticLoadScale,            &WheeledVehicleData::staticLoadScale            },
+      { T2Layout::T2DbStabilizerForce,            &WheeledVehicleData::stabilizerForce            },
+      { T2Layout::T2DbGyroForce,                  &WheeledVehicleData::gyroForce                  },
+      { T2Layout::T2DbGyroDamping,                &WheeledVehicleData::gyroDamping                },
+   };
+
+   for (U32 i = 0; i < sizeof(sFields) / sizeof(sFields[0]); i++)
+      T2Layout::publishDataBlockWhole(sFields[i].field, this->*sFields[i].member);
+
+   publishDataBlockId(T2Layout::T2DbTireEmitter, tireEmitter, tireEmitterID);
+   for (U32 i = 0; i < MaxSounds; i++)
+      publishDataBlockId(T2Layout::T2DbVehicleSound + i, sound[i], soundID[i]);
+}
+
 
 //----------------------------------------------------------------------------
 
@@ -544,6 +582,8 @@ void WheeledVehicle::processTick(const Move* move)
 {
    Parent::processTick(move);
 
+
+
    // HH: Added for Tribes 2 compatibility.
    // Retail's server (0x613a65) drowns a wheeled vehicle that is more than
    // half under water, through the scripts' damageObject, every tick it
@@ -686,6 +726,7 @@ void WheeledVehicle::updateForces(F32 dt)
    // Drag, and the anti-rock force damps the spin
    Point3F force  = -(mRigid.linVelocity * mDataBlock->minDrag) * mOneOverMass;
    Point3F torque = -(mRigid.angMomentum * mDataBlock->antiRockForce) * mOneOverMass;
+
 
    // Steering angles from current steering wheel position
    F32 quadraticSteering = -(mSteering.x * mFabs(mSteering.x));
@@ -1493,6 +1534,31 @@ void WheeledVehicle::onT2BodyRead(const T2Layout::Body &body)
       dMemcpy(&mWheel[i].avel, &tail.wheels[i][0], sizeof(F32));
       dMemcpy(&mWheel[i].Dy,   &tail.wheels[i][1], sizeof(F32));
       dMemcpy(&mWheel[i].Dx,   &tail.wheels[i][2], sizeof(F32));
+   }
+}
+
+// HH: Added for Tribes 2 compatibility. The brake and the wheels' spin and
+// tire deflection, which a body sends to everyone but its controller. The
+// wheels are the datablock's, as the body's subject names them.
+void WheeledVehicle::getT2Body(T2Layout::Body *body, bool isInitial, U32 mask,
+                               NetConnection *conn) const
+{
+   Parent::getT2Body(body, isInitial, mask, conn);
+
+   if (!mDataBlock)
+      return;
+
+   T2Layout::Body::VehicleTail &tail = body->vehicle;
+   tail.hasBraking = true;
+   tail.braking = mBraking;
+   tail.hasWheels = true;
+   tail.wheelCount = getMin(U32(mDataBlock->wheelCount),
+                            U32(T2Layout::MaxWheels));
+   for (U32 i = 0; i < tail.wheelCount; i++)
+   {
+      tail.wheels[i][0] = T2Layout::t2WholeWord(mWheel[i].avel);
+      tail.wheels[i][1] = T2Layout::t2WholeWord(mWheel[i].Dy);
+      tail.wheels[i][2] = T2Layout::t2WholeWord(mWheel[i].Dx);
    }
 }
 

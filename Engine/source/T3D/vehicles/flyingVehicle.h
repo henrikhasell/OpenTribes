@@ -113,6 +113,7 @@ struct FlyingVehicleData: public VehicleData {
    bool preload(bool server, String &errorStr);
    // HH: Added for Tribes 2 compatibility.
    bool unpackData(BitStream *stream, U32 classId) override;
+   void publishT2Data() override;
 };
 
 
@@ -172,6 +173,9 @@ class FlyingVehicle: public Vehicle
    bool onNewDataBlock(GameBaseData* dptr,bool reload);
    void updateMove(const Move *move);
    void updateForces(F32);
+#ifdef OT_RETAIL_X87_PHYSICS
+   void updateForcesRetailX87();   // HH: Added for Tribes 2 compatibility.
+#endif
 //   bool collideBody(const MatrixF& mat,Collision* info);
    F32 getHeight();
 
@@ -196,6 +200,8 @@ class FlyingVehicle: public Vehicle
    void readPacketData(GameConnection *conn, BitStream *stream);
    // HH: Added for Tribes 2 compatibility.
    void onT2BodyRead(const T2Layout::Body &body) override;
+   void getT2Body(T2Layout::Body *body, bool isInitial, U32 mask,
+                  NetConnection *conn) const override;
    void useCreateHeight(bool val);
 };
 

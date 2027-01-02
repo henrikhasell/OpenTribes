@@ -102,8 +102,6 @@ set(_engine_dirs
     core/ogg
     gui/theora)
 
-# T3D/gameBase/hifi is off by default ($TORQUE_HIFI_NET in project.conf).
-
 if(TORQUE_TOOLS)
     list(APPEND _engine_dirs
         environment/editors

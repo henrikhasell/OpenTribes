@@ -27,6 +27,77 @@
 #include "math/mPolyhedron.h"
 #include "collision/collision.h"
 
+// HH: Modified for Tribes 2 compatibility.
+// Retail's ExtrudedPolyList is Torque's first one (0x0041f410..0x00420a10):
+// a face's time is the polygon's nearest point over the extrusion, with no
+// back-off, a vertex is behind a plane pair unless FaceEpsilon in front of
+// it, and an edge collision takes the extruded face's plane as its normal.
+// With OT_RETAIL_X87_PHYSICS the sums are kept on the x87 in retail's order
+// (y, x, z, then d) and rounded where retail stores a float.
+namespace
+{
+#ifdef OT_RETAIL_X87_PHYSICS
+typedef long double EplReal;
+
+inline EplReal eplDist(const PlaneF &plane, const Point3F &p)
+{
+   return EplReal(plane.y) * p.y + EplReal(plane.x) * p.x + EplReal(plane.z) * p.z + plane.d;
+}
+
+inline EplReal eplDot(const Point3F &a, const Point3F &b)
+{
+   return EplReal(a.y) * b.y + EplReal(a.x) * b.x + EplReal(a.z) * b.z;
+}
+#else
+typedef F32 EplReal;
+
+inline F32 eplDist(const PlaneF &plane, const Point3F &p)
+{
+   return plane.distToPlane(p);
+}
+
+inline F32 eplDot(const Point3F &a, const Point3F &b)
+{
+   return mDot(a, b);
+}
+#endif
+
+/// The plane through k, j and l as retail inlines PlaneF::set (0x0041f6ca,
+/// 0x0041fb30): the cross product of k - j and l - j, normalized once
+/// (straight up when it has no length), d from j.
+void eplSetPlane(PlaneF &plane, const Point3F &k, const Point3F &j, const Point3F &l)
+{
+#ifdef OT_RETAIL_X87_PHYSICS
+   // The products on the x87, the length's square rounded for mSqrt, the
+   // factor 1 / length a float.
+   const F32 ax = k.x - j.x;
+   const EplReal ay = EplReal(k.y) - j.y;
+   const EplReal az = EplReal(k.z) - j.z;
+   const EplReal bx = EplReal(l.x) - j.x;
+   const EplReal by = EplReal(l.y) - j.y;
+   const EplReal bz = EplReal(l.z) - j.z;
+   plane.x = F32(ay * bz - az * by);
+   plane.y = F32(az * bx - ax * bz);
+   plane.z = F32(ax * by - ay * bx);
+   const EplReal sq = EplReal(plane.y) * plane.y + EplReal(plane.x) * plane.x +
+                      EplReal(plane.z) * plane.z;
+   if (sq == 0.0f)
+      plane.set(0.0f, 0.0f, 1.0f);
+   else
+   {
+      // mSqrt (0x0041d950) roots the float in a double.
+      const F32 inv = F32(EplReal(1.0f) / EplReal(sqrt(F64(F32(sq)))));
+      plane.x *= inv;
+      plane.y *= inv;
+      plane.z *= inv;
+   }
+   plane.d = F32(-eplDot(j, plane));
+#else
+   plane.set(k, j, l);
+#endif
+}
+}
+
 // Minimum distance from a face
 F32 ExtrudedPolyList::FaceEpsilon = 0.01f;
 
@@ -78,12 +149,13 @@ void ExtrudedPolyList::extrude(const Polyhedron& pt, const VectorF& vector)
    {
       const PlaneF& face = pt.planeList[f];
       ExtrudedFace& eface = mExtrudedList[f];
-      F32 dot = mDot(face,vector);
+      const EplReal dot = eplDot(face,vector);
       eface.active = dot > EqualEpsilon;
       
       if (eface.active) 
       {
-         eface.maxDistance = dot;
+         eface.faceShift = F32(EplReal(FaceEpsilon) / dot);
+         eface.maxDistance = F32(dot);
          eface.plane = face;
          eface.planeMask = BIT(mPlaneList.size());
 
@@ -112,7 +184,7 @@ void ExtrudedPolyList::extrude(const Polyhedron& pt, const VectorF& vector)
 
          mPlaneList.increment(2);
          PlaneF* plane = mPlaneList.end() - 2;
-         plane[0].set(p3,p2,p1);
+         eplSetPlane(plane[0],p3,p2,p1);
          plane[1] = plane[0];
          plane[1].invert();
 
@@ -154,13 +226,25 @@ U32 ExtrudedPolyList::addPoint(const Point3F& p)
    v.point.x = p.x * mScale.x;
    v.point.y = p.y * mScale.y;
    v.point.z = p.z * mScale.z;
+#ifdef OT_RETAIL_X87_PHYSICS
+   // mulP with each row summed y, x, z, then the translation (0x0041f9b6).
+   const Point3F s = v.point;
+   const F32 *m = mMatrix;
+   v.point.y = F32(EplReal(m[5]) * s.y + EplReal(m[4]) * s.x + EplReal(m[6]) * s.z + m[7]);
+   v.point.z = F32(EplReal(m[9]) * s.y + EplReal(m[8]) * s.x + EplReal(m[10]) * s.z + m[11]);
+   v.point.x = F32(EplReal(m[1]) * s.y + EplReal(m[0]) * s.x + EplReal(m[2]) * s.z + m[3]);
+#else
    mMatrix.mulP(v.point);
+#endif
 
-   // Build the plane mask, planes come in pairs
+   // Build the plane mask, planes come in pairs: the point is in front of
+   // the first of a pair only when FaceEpsilon in front of it (0x0041fa21).
    v.mask = 0;
-   for (U32 i = 0; i < mPlaneList.size(); i ++)
-      if (mPlaneList[i].distToPlane(v.point) >= 0.f)
+   for (U32 i = 0; i < mPlaneList.size(); i += 2)
+      if (eplDist(mPlaneList[i], v.point) >= FaceEpsilon)
          v.mask |= BIT(i);
+      else
+         v.mask |= BIT(i + 1);
 
    return mVertexList.size() - 1;
 }
@@ -186,12 +270,10 @@ void ExtrudedPolyList::begin(BaseMatInstance* material, U32 /*surfaceKey*/)
 
 void ExtrudedPolyList::plane(U32 v1, U32 v2, U32 v3)
 {
-   mPoly.plane.set(mVertexList[v1].point,
-                   mVertexList[v2].point,
-                   mVertexList[v3].point);
-                   
-   // We hope this isn't needed but we're leaving it in anyway -- BJG/EGH
-   mPoly.plane.normalizeSafe();
+   eplSetPlane(mPoly.plane,
+               mVertexList[v1].point,
+               mVertexList[v2].point,
+               mVertexList[v3].point);
 }
 
 void ExtrudedPolyList::plane(const PlaneF& p)
@@ -221,8 +303,8 @@ void ExtrudedPolyList::end()
 {
    // Anything facing away from the mVelocity is rejected  (and also
    // cap to max collisions)
-   if (mDot(mPoly.plane, mNormalVelocity) > 0.f ||
-      mCollisionList->getCount() >= CollisionList::MaxCollisions)
+   if (mCollisionList->getCount() >= CollisionList::MaxCollisions ||
+      eplDot(mPoly.plane, mNormalVelocity) > 0.f)
       return;
 
    // Test the built up poly (stored in mPoly) against all our extruded
@@ -240,7 +322,7 @@ void ExtrudedPolyList::end()
          continue;
 
       // Update the dot product.
-      face->faceDot = -mDot(face->plane,mPoly.plane);
+      face->faceDot = F32(-eplDot(face->plane,mPoly.plane));
       
       // Skip it if we're facing towards...
       if(face->faceDot <= 0.f)
@@ -261,10 +343,9 @@ void ExtrudedPolyList::end()
       end  = mExtrudedList.end();
       for (; face != end; face++)
       {
-         // Don't need to do dot product second time, so just check if it's
-         // active (we already did the dot product in the previous loop).
          if (!face->active)
             continue;
+         face->faceDot = F32(-eplDot(face->plane,mPoly.plane));
 
          // Skip it if we're facing away...
          if(face->faceDot > 0.f)
@@ -300,14 +381,16 @@ void ExtrudedPolyList::end()
    // Add it to the collision list if it's better and/or equal
    // to our current best.
 
-   // Don't add it to the collision list if it's too far away.
-   if (face->time > mCollisionList->getTime() + EqualEpsilon || face->time >= 1.0)
+   // Don't add it to the collision list if it's too far away. Retail keeps
+   // a time past the move's end too (0x0041ff80).
+   if (face->time > EplReal(mCollisionList->getTime()) + EqualEpsilon)
       return;
 
-   if (face->time < mCollisionList->getTime() - EqualEpsilon) 
+   if (face->time < EplReal(mCollisionList->getTime()) - EqualEpsilon) 
    {
       // If this is significantly closer than before, then clear out the
       // list, as it's a better match than the old stuff.
+      mFaceShift = face->faceShift;
       mCollisionList->clear();
       mCollisionList->setTime( face->time );
       mCollisionList->setMaxHeight( face->height );
@@ -317,6 +400,8 @@ void ExtrudedPolyList::end()
       // Otherwise, just update some book-keeping stuff.
       if ( face->height > mCollisionList->getMaxHeight() )
          mCollisionList->setMaxHeight( face->height );
+      if ( face->faceShift > mFaceShift )
+         mFaceShift = face->faceShift;
    }
 
    // Note the collision in our collision list.
@@ -325,7 +410,11 @@ void ExtrudedPolyList::end()
    collision.faceDot  = face->faceDot;
    collision.face     = face - mExtrudedList.begin();
    collision.object   = mPoly.object;
-   collision.normal   = mPoly.plane;
+   // An edge collision's normal is the extruded face's, reversed (0x00420092).
+   if (edge)
+      collision.normal.set(-face->plane.x, -face->plane.y, -face->plane.z);
+   else
+      collision.normal = mPoly.plane;
    collision.material = mPoly.material;
 }
 
@@ -383,20 +472,24 @@ bool ExtrudedPolyList::testPoly(ExtrudedFace& face)
                VectorF& v1 = mVertexList[mIndexList[i1]].point;
                VectorF& v2 = mVertexList[mIndexList[i2]].point;
                VectorF vv = v2 - v1;
-               F32 t = -mPlaneList[p].distToPlane(v1) / mDot(mPlaneList[p],vv);
+               F32 t = F32(-eplDist(mPlaneList[p],v1) / eplDot(mPlaneList[p],vv));
 
                mIndexList.push_back(mVertexList.size() - 1);
                Vertex& iv = mVertexList.last();
-               iv.point.x = v1.x + vv.x * t;
-               iv.point.y = v1.y + vv.y * t;
-               iv.point.z = v1.z + vv.z * t;
+               iv.point.x = F32(EplReal(vv.x) * t + v1.x);
+               iv.point.y = F32(EplReal(vv.y) * t + v1.y);
+               iv.point.z = F32(EplReal(vv.z) * t + v1.z);
                iv.mask = 0;
 
-               // Test against the remaining planes
+               // The first of the face's remaining planes it is in front of
+               // is the only one it is noted as in front of (0x00420516).
                for (U32 i = p+1; i < mPlaneList.size(); i ++)
                {
-                  if (mPlaneList[i].distToPlane(iv.point) > 0.f)
-                     iv.mask |= BIT(i);
+                  if ((face.planeMask & BIT(i)) && eplDist(mPlaneList[i], iv.point) > 0.f)
+                  {
+                     iv.mask = BIT(i);
+                     break;
+                  }
                }
             }
 
@@ -429,10 +522,10 @@ bool ExtrudedPolyList::testPoly(ExtrudedFace& face)
    for (U32 b = indexStart; b < indexEnd; b++) 
    {
       Vertex& vertex = mVertexList[mIndexList[b]];
-      F32 dist = face.plane.distToPlane(vertex.point);
+      const EplReal dist = eplDist(face.plane, vertex.point);
       if (dist <= bd) 
       {
-         bd = (dist < 0)? 0: dist;
+         bd = (dist < 0)? 0: F32(dist);
          bp = vertex.point;
       }
       
@@ -441,55 +534,22 @@ bool ExtrudedPolyList::testPoly(ExtrudedFace& face)
       if (vertex.point.z > height && dist < face.maxDistance)
          height = vertex.point.z;
    }
-   
-   // hack for not jetting up through the cieling
-   F32 fudge = 0.01f;
-   F32 fudgeB = 0.2f;
-   if(mNormalVelocity.z > 0.0)
-   {
-      fudge = 0.01f; //0.015;
-      fudgeB = 0.2f;
-   }
-   
-   // Do extruded points for back-off.
-   F32 oldBd=bd;
-   for (U32 b = indexStart; b < indexEnd; b++) 
-   {
-      Vertex& vertex = mVertexList[mIndexList[b]];
-      
-      // Extrude out just a tad to make sure we don't end up getting too close to the
-      // geometry and getting stuck - but cap it so we don't introduce error into long
-      // sweeps.
-      F32 dist = face.plane.distToPlane( vertex.point 
-                          + Point3F(mPoly.plane) * getMin(face.maxDistance * fudgeB, fudge));
-
-      if (dist <= bd)
-      {
-         bd = (dist < 0)? 0: dist;
-         bp = vertex.point;
-      }
-   }
 
    // Remove temporary data
    mVertexList.setSize(oVertexSize);
    mIndexList.setSize(oIndexSize);
 
-   // Don't add it to the collision list if it's worse then our current best.
-   if (oldBd >= face.maxDistance)
-      return false;
-
-   // Update our info and indicate we should add to the model.
-   F32 oldT = oldBd / face.maxDistance;
-   F32 pushBackT = bd / face.maxDistance;
-   
-   if(oldT - pushBackT > 0.1)
-      face.time = oldT - fudge;
-   else
-      face.time = pushBackT;
-      
-   face.height = height;
-   face.point  = bp;
-   return true;
+   // HH: Modified for Tribes 2 compatibility.
+   // The time is the nearest point's, with no back-off, and a point up to
+   // FaceEpsilon past the extrusion's end still counts (0x004207ec).
+   if (EplReal(face.maxDistance) + FaceEpsilon > bd)
+   {
+      face.time = bd / face.maxDistance;
+      face.height = height;
+      face.point  = bp;
+      return true;
+   }
+   return false;
 }
 
 //--------------------------------------------------------------------------

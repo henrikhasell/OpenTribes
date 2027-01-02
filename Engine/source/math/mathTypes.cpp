@@ -21,6 +21,7 @@
 //-----------------------------------------------------------------------------
 
 #include "core/strings/stringFunctions.h"
+#include <cmath>
 #include "console/consoleTypes.h"
 #include "console/console.h"
 #include "console/engineAPI.h"
@@ -432,11 +433,20 @@ ConsoleSetType( TypeTransformF )
    TransformF* aa = ( TransformF* ) dptr;
    if( argc == 1 )
    {
-      U32 count = dSscanf( argv[ 0 ], "%g %g %g %g %g %g %g",
+      S32 count = dSscanf( argv[ 0 ], "%g %g %g %g %g %g %g",
                &aa->mPosition.x, &aa->mPosition.y, &aa->mPosition.z,
                &aa->mOrientation.axis.x, &aa->mOrientation.axis.y, &aa->mOrientation.axis.z, &aa->mOrientation.angle );
 
+      // dSscanf returns -1 for an empty string, which names no components.
+      if( count < 0 )
+         count = 0;
+
       aa->mHasRotation = ( count == 7 );
+
+      // Only the position components the string named are set; the rest keep
+      // the object's own position.
+      for( S32 i = 0; i < 3; i++ )
+         aa->mHasPosition[i] = ( count > i );
    }
    else if( argc == 7 )
    {
@@ -447,6 +457,7 @@ ConsoleSetType( TypeTransformF )
       aa->mOrientation.axis.y = dAtof( argv[ 4 ] );
       aa->mOrientation.axis.z = dAtof( argv[ 5 ] );
       aa->mOrientation.angle = dAtof( argv[ 6 ] );
+      aa->mHasPosition[0] = aa->mHasPosition[1] = aa->mHasPosition[2] = true;
    }
    else
       Con::errorf( "TransformF must be set as { px, py, pz, x, y, z, angle } or \"px py pz x y z angle\"");
@@ -641,7 +652,18 @@ DefineConsoleFunction( VectorNormalize, VectorF, ( VectorF v ),,
    "@ingroup Vectors" )
 {
    VectorF n( v );
-   n.normalizeSafe();
+   // HH: Modified for Tribes 2 compatibility. Retail's (0x00550820) takes
+   // the length from the squares summed y, x, z, as a float from a double
+   // root, and normalizes anything whose length is not zero.
+#ifdef OT_RETAIL_X87_PHYSICS
+   typedef long double Real;
+   const Real squared = Real( n.y ) * n.y + Real( n.x ) * n.x + Real( n.z ) * n.z;
+   if ( F32( F64( std::sqrt( squared ) ) ) != 0.0f )
+      n.normalize();
+#else
+   if ( n.len() != 0.0f )
+      n.normalize();
+#endif
    return n;
 }
 
@@ -771,12 +793,17 @@ DefineConsoleFunction( VectorLen, F32, ( VectorF v ),,
 
 //-----------------------------------------------------------------------------
 
-DefineConsoleFunction( VectorOrthoBasis, MatrixF, ( AngAxisF aa ),,
-   "Create an orthogonal basis from the given vector.\n"
-   "@param aaf The vector to create the orthogonal basis from.\n"
+DefineConsoleFunction( VectorOrthoBasis, MatrixF, ( const char* aaString ),,
+   "Create an orthogonal basis from the given axis and angle.\n"
+   "@param aaString The axis and angle, the angle in radians.\n"
    "@return A matrix representing the orthogonal basis.\n"
    "@ingroup Vectors" )
 {
+   // Tribes 2's scripts pass the rotation words of a transform, whose angle
+   // is in radians (serverCmdBuyVehicle places a bought vehicle with it).
+   // The AngAxisF console type would read the angle as degrees.
+   AngAxisF aa( Point3F( 0.0f, 0.0f, 1.0f ), 0.0f );
+   dSscanf( aaString, "%g %g %g %g", &aa.axis.x, &aa.axis.y, &aa.axis.z, &aa.angle );
    MatrixF mat;
    aa.setMatrix(&mat);
    return mat;

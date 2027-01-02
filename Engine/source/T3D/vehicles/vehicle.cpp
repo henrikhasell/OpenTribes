@@ -48,6 +48,29 @@
 #include "materials/materialDefinition.h"
 #include "T3D/gameBase/t2Layout.h"   // HH: Added for Tribes 2 compatibility.
 
+#include "T3D/vehicles/retailX87.h"
+
+#ifdef OT_RETAIL_X87_PHYSICS
+// HH: Added for Tribes 2 compatibility (troubleshooting build only).
+// Retail's physics runs on the x87, under Wine at the default 64-bit
+// (extended) precision. This build compiles the vehicle and collision code
+// for the x87 and makes sure of that precision for a vehicle's tick.
+namespace {
+struct RetailX87Precision
+{
+   unsigned short saved;
+   RetailX87Precision()
+   {
+      unsigned short cw;
+      __asm__ volatile ("fnstcw %0" : "=m"(saved));
+      cw = saved | 0x300;
+      __asm__ volatile ("fldcw %0" : : "m"(cw));
+   }
+   ~RetailX87Precision() { __asm__ volatile ("fldcw %0" : : "m"(saved)); }
+};
+}
+#endif
+
 
 namespace {
 
@@ -56,18 +79,8 @@ const U32 sMoveRetryCount = 3;
 // Client prediction
 const S32 sMaxWarpTicks = 3;           // Max warp duration in ticks
 const S32 sMaxPredictionTicks = 30;    // Number of ticks to predict
-const F32 sVehicleGravity = -20;
-
-// Physics and collision constants
-static F32 sRestTol = 0.5;             // % of gravity energy to be at rest
-static int sRestCount = 10;            // Consecutive ticks before comming to rest
 
 } // namespace {}
-
-// Trigger objects that are not normally collided with.
-static U32 sTriggerMask = ItemObjectType     |
-                          TriggerObjectType  |
-                          CorpseObjectType;
 
 IMPLEMENT_CONOBJECT(VehicleData);
 
@@ -174,6 +187,7 @@ VehicleData::VehicleData()
    // HH: Added for Tribes 2 compatibility.
    stuckTimerTicks = 1;
    stuckTimerAngle = 180;
+   stuckTimerCos = mCos(stuckTimerAngle);
 
    // HH: Modified for Tribes 2 compatibility.
    // Retail's none is -1, as id 0 is a datablock here.
@@ -226,6 +240,21 @@ bool VehicleData::preload(bool server, String &errorStr)
    {
       Con::errorf("VehicleData::preload failed: Vehicle models must define a collision-1 detail");
       return false;
+   }
+
+   // HH: Added for Tribes 2 compatibility.
+   // Retail's server checks the stuck timer here (0x608f5d), and every
+   // preload takes the angle's cosine as if it were in radians.
+   if (server) {
+      if (stuckTimerTicks <= 0) {
+         Con::errorf("VehicleData::preload: stuck timer ticks must be >= 1");
+         stuckTimerTicks = 1;
+      }
+      if (stuckTimerAngle < 0.0f || stuckTimerAngle > 180.0f) {
+         Con::errorf("VehicleData::preload: stuck timer angle must be in range [0, 180]");
+         stuckTimerAngle = (stuckTimerAngle < 0.0f) ? 0.0f : 180.0f;
+      }
+      stuckTimerCos = mCos(stuckTimerAngle);
    }
 
    // HH: Modified for Tribes 2 compatibility.
@@ -369,6 +398,90 @@ bool VehicleData::unpackData(BitStream *stream, U32 classId)
          sentDataBlockId(T2Layout::T2DbSplashEmitter + i);
 
    return true;
+}
+
+// HH: Added for Tribes 2 compatibility.
+// The id a datablock field goes out as: the object's own where the script
+// named one, else the id it was sent, and no field at all where neither is.
+void VehicleData::publishDataBlockId(U32 field, const SimObject *object,
+                                     S32 sentId)
+{
+   const S32 id = object ? S32(object->getId()) : sentId;
+   if (id != -1 && id != 0)
+      T2Layout::publishDataBlockWord(field, U32(id) - DataBlockObjectIdFirst);
+}
+
+// HH: Added for Tribes 2 compatibility.
+// The fields VehicleData::unpackData (0x609450) reads after ShapeBaseData's.
+// Every vehicle datablock carries them, so each subclass publishes on top.
+void VehicleData::publishT2Data()
+{
+   Parent::publishT2Data();
+
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbBodyRestitution,
+                                   body.restitution);
+   T2Layout::publishDataBlockWhole(T2Layout::T2DbBodyFriction,
+                                   body.friction);
+
+   for (U32 i = 0; i < Body::MaxSounds; i++)
+      publishDataBlockId(T2Layout::T2DbBodySound + i, body.sound[i],
+                         bodySoundID[i]);
+
+   static const struct { U32 field; F32 VehicleData::*member; } sFields[] =
+   {
+      { T2Layout::T2DbMinImpactSpeed,         &VehicleData::minImpactSpeed         },
+      { T2Layout::T2DbSoftImpactSpeed,        &VehicleData::softImpactSpeed        },
+      { T2Layout::T2DbHardImpactSpeed,        &VehicleData::hardImpactSpeed        },
+      { T2Layout::T2DbMinRollSpeed,           &VehicleData::minRollSpeed           },
+      { T2Layout::T2DbMaxSteerinAngle,        &VehicleData::maxSteeringAngle       },
+      { T2Layout::T2DbMaxDrag,                &VehicleData::maxDrag                },
+      { T2Layout::T2DbMinDrag,                &VehicleData::minDrag                },
+      { T2Layout::T2DbJetForce,               &VehicleData::jetForce               },
+      { T2Layout::T2DbJetEnergyDrain,         &VehicleData::jetEnergyDrain         },
+      { T2Layout::T2DbMinJetEnergy,           &VehicleData::minJetEnergy           },
+      { T2Layout::T2DbCameraOffset,           &VehicleData::cameraOffset           },
+      { T2Layout::T2DbCameraLag,              &VehicleData::cameraLag              },
+      { T2Layout::T2DbTriggerDustHeight,      &VehicleData::triggerDustHeight      },
+      { T2Layout::T2DbDustHeight,             &VehicleData::dustHeight             },
+      { T2Layout::T2DbNumDmgEmitterAreas,     &VehicleData::numDmgEmitterAreas     },
+      { T2Layout::T2DbExitSplashSoundVel,     &VehicleData::exitSplashSoundVel     },
+      { T2Layout::T2DbSoftSplashSoundVel,     &VehicleData::softSplashSoundVel     },
+      { T2Layout::T2DbMedSplashSoundVel,      &VehicleData::medSplashSoundVel      },
+      { T2Layout::T2DbHardSplashSoundVel,     &VehicleData::hardSplashSoundVel     },
+      { T2Layout::T2DbSplashFreqMod,          &VehicleData::splashFreqMod          },
+      { T2Layout::T2DbSplashVelEpsilon,       &VehicleData::splashVelEpsilon       },
+      { T2Layout::T2DbCollDamageThresholdVel, &VehicleData::collDamageThresholdVel },
+      { T2Layout::T2DbCollDamageMultiplier,   &VehicleData::collDamageMultiplier   },
+   };
+
+   for (U32 i = 0; i < sizeof(sFields) / sizeof(sFields[0]); i++)
+      T2Layout::publishDataBlockWhole(sFields[i].field, this->*sFields[i].member);
+
+   for (U32 i = 0; i < VC_NUM_DAMAGE_EMITTER_AREAS; i++)
+   {
+      const U32 at = T2Layout::T2DbDamageEmitterOffset + i * 3;
+      T2Layout::publishDataBlockWhole(at,     damageEmitterOffset[i].x);
+      T2Layout::publishDataBlockWhole(at + 1, damageEmitterOffset[i].y);
+      T2Layout::publishDataBlockWhole(at + 2, damageEmitterOffset[i].z);
+   }
+
+   for (U32 i = 0; i < VC_NUM_DAMAGE_LEVELS; i++)
+      T2Layout::publishDataBlockWhole(T2Layout::T2DbDamageLevelTolerance + i,
+                                      damageLevelTolerance[i]);
+
+   for (U32 i = 0; i < MaxSounds; i++)
+      publishDataBlockId(T2Layout::T2DbWaterSound + i, waterSound[i],
+                         waterSoundID[i]);
+
+   publishDataBlockId(T2Layout::T2DbDustEmitter, dustEmitter, dustID);
+
+   for (U32 i = 0; i < VC_NUM_DAMAGE_EMITTERS; i++)
+      publishDataBlockId(T2Layout::T2DbDamageEmitter + i,
+                         damageEmitterList[i], damageEmitterIDList[i]);
+
+   for (U32 i = 0; i < VC_NUM_SPLASH_EMITTERS; i++)
+      publishDataBlockId(T2Layout::T2DbSplashEmitter + i,
+                         splashEmitterList[i], splashEmitterIDList[i]);
 }
 
 
@@ -565,6 +678,11 @@ Vehicle::Vehicle()
    mDataBlock = 0;
    mTypeMask |= VehicleObjectType | DynamicShapeObjectType;
 
+   // Retail's vehicles are at full heat from the start (a fresh hover reads
+   // 1); ShapeBase's default of 0 would hide them from heat seekers and
+   // turrets until they had been in water.
+   mHeat = 1.0f;
+
    mDelta.pos = Point3F(0,0,0);
    mDelta.posVec = Point3F(0,0,0);
    mDelta.warpTicks = mDelta.warpCount = 0;
@@ -582,7 +700,6 @@ Vehicle::Vehicle()
    mRigid.angVelocity.set(0, 0, 0);
    mRigid.linMomentum.set(0, 0, 0);
    mRigid.angMomentum.set(0, 0, 0);
-   mContacts.clear();
 
    mSteering.set(0,0);
    mThrottle = 0;
@@ -594,7 +711,7 @@ Vehicle::Vehicle()
 
    mDisableMove = false;
    mFrozen = false;   // HH: Added for Tribes 2 compatibility.
-   restCount = 0;
+   mStuckTicks = 0;   // HH: Added for Tribes 2 compatibility.
 
    inLiquid = false;
    mWakeSound = NULL;
@@ -700,7 +817,8 @@ bool Vehicle::onAdd()
    mConvex.box        = mObjBox;
    mConvex.box.minExtents.convolve(mObjScale);
    mConvex.box.maxExtents.convolve(mObjScale);
-   mConvex.findNodeTransform();
+   // HH: Modified for Tribes 2 compatibility.
+   // No node transform: retail's convex has none (0x6b2b00, 0x5f0700).
 
    return true;
 }
@@ -744,6 +862,10 @@ void Vehicle::onRemove()
 void Vehicle::processTick(const Move* move)
 {
    PROFILE_SCOPE( Vehicle_ProcessTick );
+
+#ifdef OT_RETAIL_X87_PHYSICS
+   RetailX87Precision x87Precision;
+#endif
 
    Parent::processTick(move);
 
@@ -1013,7 +1135,11 @@ void Vehicle::updateMove(const Move* move)
 void Vehicle::setPosition(const Point3F& pos,const QuatF& rot)
 {
    MatrixF mat;
+#ifdef OT_RETAIL_X87_PHYSICS
+   retailX87::quatSetMatrix(rot, &mat);
+#else
    rot.setMatrix(&mat);
+#endif
    mat.setColumn(3,pos);
    Parent::setTransform(mat);
 }
@@ -1031,7 +1157,6 @@ void Vehicle::setTransform(const MatrixF& newMat)
    mRigid.setTransform(newMat);
    Parent::setTransform(newMat);
    mRigid.atRest = false;
-   mContacts.clear();
 }
 
 
@@ -1053,87 +1178,442 @@ void Vehicle::enableCollision()
 
 
 //----------------------------------------------------------------------------
-/** Update the physics
-*/
+// HH: Modified for Tribes 2 compatibility.
+// Tribes 2's rigid body steps (0x5c54b0, 0x5c5930, 0x5c5b40, 0x5c5820,
+// 0x5c57a0). Each takes the body being stepped (state) apart from the one
+// whose constants it uses (body): the vehicle's solver steps a copy of its
+// rigid body, while the mass, restitution, friction and object inertia come
+// from the body itself. The integration takes its angle from the body's spin
+// but its axis from the copy's.
 
-void Vehicle::updatePos(F32 dt)
+namespace {
+
+void stepUpdateVelocity(const Rigid& body, Rigid& state)
+{
+   state.linVelocity = state.linMomentum * body.oneOverMass;
+   state.invWorldInertia.mulV(state.angMomentum, &state.angVelocity);
+}
+
+F32 stepZeroImpulse(const Rigid& body, const Rigid& state, const Point3F& r, const Point3F& normal)
+{
+   Point3F a, b, c;
+   mCross(r, normal, &a);
+   state.invWorldInertia.mulV(a, &b);
+   mCross(b, r, &c);
+   return 1.0f / (body.oneOverMass + mDot(c, normal));
+}
+
+void stepApplyImpulse(Rigid& body, Rigid& state, const Point3F& r, const Point3F& impulse)
+{
+   body.atRest = false;
+   state.linMomentum += impulse;
+   state.linVelocity = state.linMomentum * body.oneOverMass;
+   Point3F tv;
+   mCross(r, impulse, &tv);
+   state.angMomentum += tv;
+   state.invWorldInertia.mulV(state.angMomentum, &state.angVelocity);
+}
+
+// The impulse that stops the copy moving into the surface at p, with
+// friction that is the normal impulse's share of what would stop it sliding.
+void stepResolveCollision(Rigid& body, Rigid& state, const Point3F& p, const Point3F& normal)
+{
+   body.atRest = false;
+   Point3F r = p - state.linPosition;
+   Point3F v;
+   state.getVelocity(r, &v);
+   const F32 n = -mDot(v, normal);
+   if (!(n >= 0.0f))
+      return;
+
+   const F32 zi = stepZeroImpulse(body, state, r, normal);
+   Point3F impulse = normal * ((1.0f + body.restitution) * n * zi);
+   Point3F uv = v + normal * n;
+   const F32 ul = uv.len();
+   if (ul != 0.0f) {
+      uv *= 1.0f / -ul;
+      const F32 zt = stepZeroImpulse(body, state, r, uv);
+      impulse += uv * (n * zi * body.friction * zt);
+   }
+   stepApplyImpulse(body, state, r, impulse);
+}
+
+#ifdef OT_RETAIL_X87_PHYSICS
+// HH: Added for Tribes 2 compatibility (troubleshooting build only).
+// The rigid body's contact maths with retail's x87 rounding.
+using retailX87::D;
+
+// Rigid::getVelocity (0x5c5c50): the spin's cross product is stored as a
+// float before the linear velocity is added.
+void x87GetVelocity(const Rigid& state, const Point3F& r, Point3F* v)
+{
+   const Point3F& w = state.angVelocity;
+   const F32 cx = F32(D(w.y) * r.z - D(w.z) * r.y);
+   const F32 cy = F32(D(w.z) * r.x - D(w.x) * r.z);
+   const F32 cz = F32(D(w.x) * r.y - D(w.y) * r.x);
+   v->set(F32(D(cx) + state.linVelocity.x), F32(D(cy) + state.linVelocity.y), F32(D(cz) + state.linVelocity.z));
+}
+
+F32 x87Dot(const Point3F& a, const Point3F& b)
+{
+   return F32(D(a.y) * b.y + D(a.x) * b.x + D(a.z) * b.z);
+}
+
+// Rigid::getZeroImpulse (0x5c5b40), returned unrounded.
+D x87ZeroImpulse(const Rigid& body, const Rigid& state, const Point3F& r, const Point3F& n)
+{
+   const D ax = D(r.y) * n.z - D(r.z) * n.y;
+   const F32 ay = F32(D(r.z) * n.x - D(r.x) * n.z);
+   const F32 az = F32(D(r.x) * n.y - D(r.y) * n.x);
+   const F32* I = state.invWorldInertia;
+   const F32 bx = F32(D(I[1]) * ay + D(I[0]) * ax + D(I[2]) * az);
+   const F32 by = F32(D(I[5]) * ay + D(I[4]) * ax + D(I[6]) * az);
+   const D bz = D(I[9]) * ay + D(I[8]) * ax + D(I[10]) * az;
+   const D cx = D(by) * r.z - bz * r.y;
+   const D cy = bz * r.x - D(bx) * r.z;
+   const D cz = D(bx) * r.y - D(by) * r.x;
+   return 1.0 / ((cy * n.y + cx * n.x) + cz * n.z + body.oneOverMass);
+}
+
+// Rigid::updateVelocity (0x5c57a0).
+void x87UpdateVelocity(const Rigid& body, Rigid& state)
+{
+   const Point3F& L = state.linMomentum;
+   state.linVelocity.set(F32(D(L.x) * body.oneOverMass), F32(D(L.y) * body.oneOverMass),
+                         F32(D(L.z) * body.oneOverMass));
+   retailX87::mulV(state.invWorldInertia, state.angMomentum, &state.angVelocity);
+}
+
+// Rigid::applyImpulse (0x5c5820): the y of the torque is stored as a float.
+void x87ApplyImpulse(Rigid& body, Rigid& state, const Point3F& r, const Point3F& imp)
+{
+   body.atRest = false;
+   Point3F& L = state.linMomentum;
+   L.set(F32(D(L.x) + imp.x), F32(D(L.y) + imp.y), F32(D(L.z) + imp.z));
+   state.linVelocity.set(F32(D(L.x) * body.oneOverMass), F32(D(L.y) * body.oneOverMass),
+                         F32(D(L.z) * body.oneOverMass));
+   const D tx = D(r.y) * imp.z - D(r.z) * imp.y;
+   const F32 ty = F32(D(r.z) * imp.x - D(r.x) * imp.z);
+   const D tz = D(r.x) * imp.y - D(r.y) * imp.x;
+   Point3F& A = state.angMomentum;
+   A.set(F32(tx + A.x), F32(D(A.y) + ty), F32(tz + A.z));
+   retailX87::mulV(state.invWorldInertia, A, &state.angVelocity);
+}
+
+// Rigid::resolveCollision (0x5c5930).
+void x87ResolveCollision(Rigid& body, Rigid& state, const Point3F& p, const Point3F& normal)
+{
+   body.atRest = false;
+   const Point3F r = p - state.linPosition;
+   Point3F v;
+   x87GetVelocity(state, r, &v);
+   const F32 n = F32(-(D(v.y) * normal.y + D(v.x) * normal.x + D(v.z) * normal.z));
+   if (!(n >= 0.0f))
+      return;
+   const F32 zi = F32(x87ZeroImpulse(body, state, r, normal));
+   const F32 k = F32((1.0 + body.restitution) * n * zi);
+   Point3F impulse(F32(D(normal.x) * k), F32(D(normal.y) * k), F32(D(normal.z) * k));
+   Point3F uv(F32(D(normal.x) * n + v.x), F32(D(normal.y) * n + v.y), F32(D(normal.z) * n + v.z));
+   const F32 ul = retailX87::length(uv);
+   if (ul != 0.0f) {
+      const D f = 1.0 / -D(ul);
+      uv.set(F32(uv.x * f), F32(uv.y * f), F32(uv.z * f));
+      const D zt = x87ZeroImpulse(body, state, r, uv);
+      const F32 fr = F32(D(n) * zi * body.friction * zt);
+      impulse.set(F32(D(uv.x) * fr + impulse.x), F32(D(uv.y) * fr + impulse.y), F32(D(uv.z) * fr + impulse.z));
+   }
+   x87ApplyImpulse(body, state, r, impulse);
+}
+#endif
+
+void stepIntegrate(Rigid& body, Rigid& state, F32 dt)
+{
+#ifdef OT_RETAIL_X87_PHYSICS
+   {
+      // Rigid::integrate (0x5c54b0) with retail's rounding.
+      using namespace retailX87;
+      Point3F& p = state.linPosition;
+      const Point3F& v = state.linVelocity;
+      p.set(F32(D(v.x) * dt + p.x), F32(D(v.y) * dt + p.y), F32(D(v.z) * dt + p.z));
+      Point3F& L = state.linMomentum;
+      L.set(F32(D(state.force.x) * dt + L.x), F32(D(state.force.y) * dt + L.y), F32(D(state.force.z) * dt + L.z));
+      state.linVelocity.set(F32(D(L.x) * body.oneOverMass), F32(D(L.y) * body.oneOverMass),
+                            F32(D(L.z) * body.oneOverMass));
+
+      const F32 angle = length(body.angVelocity);
+      if (angle != 0.0f) {
+         const F32 half = F32(D(angle) * dt * -0.5);
+         const F32 s = F32(std::sin(D(half)));
+         const F32 c = F32(std::cos(D(half)));
+         const D k = (1.0 / angle) * s;
+         QuatF dq;
+         dq.x = F32(state.angVelocity.x * k);
+         dq.y = F32(state.angVelocity.y * k);
+         dq.z = F32(state.angVelocity.z * k);
+         dq.w = c;
+         const QuatF tmp = state.angPosition;
+         quatMul(state.angPosition, tmp, dq);
+         quatNormalize(state.angPosition);
+      }
+      Point3F& A = state.angMomentum;
+      A.set(F32(D(state.torque.x) * dt + A.x), F32(D(state.torque.y) * dt + A.y), F32(D(state.torque.z) * dt + A.z));
+      worldInertia(state.angPosition, body.invObjectInertia, &state.invWorldInertia);
+      mulV(state.invWorldInertia, A, &state.angVelocity);
+      return;
+   }
+#endif
+   state.linPosition += state.linVelocity * dt;
+   state.linMomentum += state.force * dt;
+   state.linVelocity = state.linMomentum * body.oneOverMass;
+
+   const F32 angle = body.angVelocity.len();
+   if (angle != 0.0f) {
+      const F32 half = F32(angle * dt * -0.5);
+      QuatF dq;
+      const F32 k = (1.0f / angle) * mSin(half);
+      dq.x = state.angVelocity.x * k;
+      dq.y = state.angVelocity.y * k;
+      dq.z = state.angVelocity.z * k;
+      dq.w = mCos(half);
+      QuatF tmp = state.angPosition;
+      state.angPosition.mul(tmp, dq);
+      state.angPosition.normalize();
+   }
+   state.angMomentum += state.torque * dt;
+
+   MatrixF iv, qmat;
+   state.angPosition.setMatrix(&qmat);
+   iv.mul(qmat, body.invObjectInertia);
+   qmat.transpose();
+   state.invWorldInertia.mul(iv, qmat);
+   state.invWorldInertia.mulV(state.angMomentum, &state.angVelocity);
+}
+
+// Retail's solver works to fixed tolerances: the datablock's collisionTol
+// and contactTol are not fields it has.
+const F32 sCollisionTol = 0.07f;         // 0x7a541c
+const F32 sCollisionInfoTol = 0.0875f;   // 0x7a5440
+const F32 sPenetrationTol = 0.01f;       // 0x7a5444
+const F32 sContactVel = -0.5f;           // 0x7a54b8
+const F32 sMinStep = 0.0001f;            // 0x7a5450
+
+} // namespace {}
+
+//----------------------------------------------------------------------------
+// HH: Modified for Tribes 2 compatibility.
+// Tribes 2's body step (0x60b730). It moves a copy of the rigid body in
+// steps of half the tick at most. A step that ends deeper than 1 cm into
+// something, and no shallower than it began, is undone and retried at a
+// quarter of the length; a step that passes grows by a fifth, up to half the
+// tick, until the tick is used up. Steps shorter than 0.1 ms stop the
+// vehicle dead. Once anything has been hit, the tick's forces no longer act.
+// Returns false when it stopped the vehicle that way.
+bool Vehicle::updatePos(F32 dt)
 {
    PROFILE_SCOPE( Vehicle_UpdatePos );
 
-   Point3F origVelocity = mRigid.linVelocity;
+   const Point3F origVelocity = mRigid.linVelocity;
+   Rigid ns = mRigid;
 
-   // HH: Modified for Tribes 2 compatibility.
-   // processTick has already summed the forces. Retail's body (0x60b730)
-   // moves in steps of half the tick, which only a contact shortens, so a
-   // vehicle touching nothing integrates twice a tick, at dt / 2 each time.
-   // Torque's collision response runs in each step until the solver is
-   // retail's.
-   const F32 step = dt * 0.5f;
+   MatrixF mat;
+   mConvex.transform = &mat;
+#ifdef OT_RETAIL_X87_PHYSICS
+   retailX87::rigidTransform(mRigid, &mat);
+#else
+   mRigid.getTransform(&mat);
+#endif
+   CollisionState* state = mConvex.findClosestState(mConvex.getTransform(), getScale(), sCollisionTol);
+
+   const F32 halfDt = F32(dt * 0.5);
+   F32 step = halfDt;
+   F32 elapsed = 0.0f;
    bool collided = false;
-   for (U32 i = 0; i < 2; i++)
-   {
-      // Update collision information based on our current pos.
-      if (!mRigid.atRest) {
-         collided |= updateCollision(step);
+   bool displaced = false;
+   bool moved = true;
 
-         // Now that all the forces have been processed, lets
-         // see if we're at rest.  Basically, if the kinetic energy of
-         // the vehicles is less than some percentage of the energy added
-         // by gravity for a short period, we're considered at rest.
-         // This should really be part of the rigid class...
-         if (mCollisionList.getCount())
-         {
-            F32 k = mRigid.getKineticEnergy();
-            F32 G = sVehicleGravity * step;
-            F32 Kg = 0.5 * mRigid.mass * G * G;
-            if (k < sRestTol * Kg && ++restCount > sRestCount)
-               mRigid.setAtRest();
+   do {
+      const F32 lastDist = state ? state->dist : 1e7f;
+      mCollisionList.clear();
+
+      // Contacts are only looked for once the closest point is within
+      // reach; until then the copy simply moves.
+      if (state && state->dist < sCollisionTol) {
+         if (resolveDisplacement(ns, state, halfDt)) {
+            displaced = true;
+            state = NULL;
+            continue;
          }
-         else
-            restCount = 0;
-      }
 
-      // Integrate forward
-      if (!mRigid.atRest)
-         mRigid.integrate(step);
+         mConvex.getCollisionInfo(mConvex.getTransform(), getScale(), &mCollisionList, sCollisionInfoTol);
+         collided |= resolveCollision(ns, mCollisionList);
+         resolveContacts(ns, mCollisionList, step);
+         if (collided) {
+            ns.force.set(0.0f, 0.0f, 0.0f);
+            ns.torque.set(0.0f, 0.0f, 0.0f);
+         }
+      }
+      stepIntegrate(mRigid, ns, step);
+
+#ifdef OT_RETAIL_X87_PHYSICS
+      retailX87::rigidTransform(ns, &mat);
+#else
+      ns.getTransform(&mat);
+#endif
+      state = mConvex.findClosestState(mConvex.getTransform(), getScale(), sCollisionTol);
+      if (state && state->dist <= sPenetrationTol && state->dist <= lastDist) {
+         step *= 0.25f;
+         if (step < sMinStep) {
+            moved = false;
+            collided = true;
+            mRigid.linVelocity.set(0.0f, 0.0f, 0.0f);
+            mRigid.linMomentum.set(0.0f, 0.0f, 0.0f);
+            mRigid.angVelocity.set(0.0f, 0.0f, 0.0f);
+            mRigid.angMomentum.set(0.0f, 0.0f, 0.0f);
+            break;
+         }
+         ns = mRigid;
+         state = NULL;
+      }
+      else {
+         mRigid = ns;
+         elapsed += step;
+         if (step < halfDt)
+            step *= 1.2f;
+         const F32 remaining = dt - elapsed;
+         if (step > remaining)
+            step = remaining;
+      }
+   } while (elapsed < dt);
+
+   mConvex.transform = NULL;
+   mRigid.worldCenterOfMass = mRigid.linPosition;
+
+   if (!collided && !displaced) {
+      if (isServerObject())
+         mStuckTicks = 0;
+      return moved;
    }
 
-   // Deal with client and server scripting, sounds, etc.
-   if (isServerObject()) {
+   // The impact runs from the velocity after the tick to the one before it.
+   Point3F collVec = origVelocity - mRigid.linVelocity;
+   const F32 collSpeed = collVec.len();
+   if (collVec.x * collVec.x <= POINT_EPSILON && collVec.y * collVec.y <= POINT_EPSILON &&
+       collVec.z * collVec.z <= POINT_EPSILON)
+      collVec.set(0.0f, 0.0f, 1.0f);
+   else
+      collVec.normalize();
 
-      // Check triggers and other objects that we normally don't
-      // collide with.  This function must be called before notifyCollision
-      // as it will queue collision.
-      checkTriggers();
+   if (isGhost()) {
+      // Impact sounds on the client.
+      S32 impactSound = -1;
+      if (collSpeed >= mDataBlock->hardImpactSpeed)
+         impactSound = VehicleData::Body::HardImpactSound;
+      else if (collSpeed >= mDataBlock->softImpactSpeed)
+         impactSound = VehicleData::Body::SoftImpactSound;
 
-      // Invoke the onCollision notify callback for all the objects
-      // we've just hit.
-      notifyCollision();
-
-      // Server side impact script callback
-      if (collided) {
-         VectorF collVec = mRigid.linVelocity - origVelocity;
-         F32 collSpeed = collVec.len();
-         if (collSpeed > mDataBlock->minImpactSpeed)
-            onImpact(collVec);
-      }
+      if (impactSound != -1 && mDataBlock->body.sound[impactSound] != NULL)
+         SFX->playOnce( mDataBlock->body.sound[impactSound], &getTransform() );
+      return moved;
    }
-   else {
 
-      // Play impact sounds on the client.
-      if (collided) {
-         F32 collSpeed = (mRigid.linVelocity - origVelocity).len();
-         S32 impactSound = -1;
-         if (collSpeed >= mDataBlock->hardImpactSpeed)
-            impactSound = VehicleData::Body::HardImpactSound;
-         else
-            if (collSpeed >= mDataBlock->softImpactSpeed)
-               impactSound = VehicleData::Body::SoftImpactSound;
+   if (collSpeed > mDataBlock->minImpactSpeed)
+      onImpact(collVec * collSpeed);
+   notifyCollisionDamage(collSpeed);
+   checkStuck();
+   return moved;
+}
 
-         if (impactSound != -1 && mDataBlock->body.sound[impactSound] != NULL)
-            SFX->playOnce( mDataBlock->body.sound[impactSound], &getTransform() );
+//----------------------------------------------------------------------------
+// HH: Added for Tribes 2 compatibility.
+// Retail's collision notice for a vehicle (0x60c7d0). Each object queued
+// this tick hears of the collision, and is damaged through its datablock's
+// damageObject with $DamageType::Impact: by the tick's impact speed, or by
+// the speed it was queued with when it has one, above
+// collDamageThresholdVel and scaled by collDamageMultiplier. The queue is
+// emptied, timeouts and all.
+void Vehicle::notifyCollisionDamage(F32 collSpeed)
+{
+   F32 damage = (collSpeed - mDataBlock->collDamageThresholdVel) * mDataBlock->collDamageMultiplier;
+   if (damage < 0.0f)
+      damage = 0.0f;
+
+   char type[16];
+   dSprintf(type, sizeof(type), "%d", Con::getIntVariable("$DamageType::Impact"));
+
+   for (CollisionTimeout* ptr = mTimeoutList; ptr; ptr = ptr->next) {
+      SimObjectPtr<SceneObject> safePtr(ptr->object);
+      SimObjectPtr<ShapeBase> safeThis(this);
+      onCollision(ptr->object, ptr->vector);
+      ptr->object = 0;
+      if (!bool(safeThis))
+         return;
+
+      if (bool(safePtr)) {
+         F32 amount = 0.0f;
+         if (!ptr->hasSpeed && damage != 0.0f)
+            amount = damage;
+         else if (ptr->speed > mDataBlock->collDamageThresholdVel)
+            amount = (ptr->speed - mDataBlock->collDamageThresholdVel) * mDataBlock->collDamageMultiplier;
+
+         ShapeBase* col = dynamic_cast<ShapeBase*>((SceneObject*)safePtr);
+         if (amount != 0.0f && col && col->getDataBlock()) {
+            char pos[256], amt[64];
+            dSprintf(pos, sizeof(pos), "%f %f %f",
+                     mRigid.linPosition.x, mRigid.linPosition.y, mRigid.linPosition.z);
+            dSprintf(amt, sizeof(amt), "%f", amount);
+            Con::executef(col->getDataBlock(), "damageObject", col->getIdString(), getIdString(),
+                          pos, amt, type);
+         }
       }
+
+      if (bool(safeThis) && bool(safePtr))
+         safePtr->onCollision(this, ptr->vector);
+      if (!bool(safeThis))
+         return;
    }
+
+   CollisionTimeout* ptr = mTimeoutList;
+   mTimeoutList = NULL;
+   while (ptr) {
+      CollisionTimeout* next = ptr->next;
+      ptr->next = sFreeTimeoutList;
+      sFreeTimeoutList = ptr;
+      ptr = next;
+   }
+}
+
+//----------------------------------------------------------------------------
+// HH: Added for Tribes 2 compatibility.
+// Retail's stuck timer (0x60c59b), run on the server after each tick that
+// hit something. A vehicle tipped more than 104.5 degrees, or for
+// stuckTimerTicks such ticks past stuckTimerAngle, is destroyed through
+// damageObject with $DamageType::Ground.
+void Vehicle::checkStuck()
+{
+   MatrixF mat;
+#ifdef OT_RETAIL_X87_PHYSICS
+   retailX87::rigidTransform(mRigid, &mat);
+#else
+   mRigid.getTransform(&mat);
+#endif
+   const F32 upZ = mat(2, 2);
+
+   bool stuck = upZ < -0.25f;
+   if (!stuck) {
+      if (upZ <= mDataBlock->stuckTimerCos)
+         mStuckTicks++;
+      else
+         mStuckTicks = 0;
+      stuck = mStuckTicks >= mDataBlock->stuckTimerTicks;
+   }
+   if (!stuck)
+      return;
+
+   char pos[256], type[16];
+   dSprintf(pos, sizeof(pos), "%f %f %f",
+            mRigid.linPosition.x, mRigid.linPosition.y, mRigid.linPosition.z);
+   dSprintf(type, sizeof(type), "%d", Con::getIntVariable("$DamageType::Ground"));
+   Con::executef(mDataBlock, "damageObject", getIdString(), "0", pos, "1000", type);
 }
 
 
@@ -1145,153 +1625,126 @@ void Vehicle::updateForces(F32 /*dt*/)
 }
 
 
-//-----------------------------------------------------------------------------
-/** Update collision information
-   Update the convex state and check for collisions. If the object is in
-   collision, impact and contact forces are generated.
-*/
-
-bool Vehicle::updateCollision(F32 dt)
-{
-   PROFILE_SCOPE( Vehicle_UpdateCollision );
-
-   // Update collision information
-   MatrixF mat,cmat;
-   mConvex.transform = &mat;
-   mRigid.getTransform(&mat);
-   cmat = mConvex.getTransform();
-
-   mCollisionList.clear();
-   CollisionState *state = mConvex.findClosestState(cmat, getScale(), mDataBlock->collisionTol);
-   if (state && state->dist <= mDataBlock->collisionTol) 
-   {
-      //resolveDisplacement(ns,state,dt);
-      mConvex.getCollisionInfo(cmat, getScale(), &mCollisionList, mDataBlock->collisionTol);
-   }
-
-   // Resolve collisions
-   bool collided = resolveCollision(mRigid,mCollisionList);
-   resolveContacts(mRigid,mCollisionList,dt);
-   return collided;
-}
-
-
 //----------------------------------------------------------------------------
-/** Resolve collision impacts
-   Handle collision impacts, as opposed to contacts. Impulses are calculated based
-   on standard collision resolution formulas.
-*/
-bool Vehicle::resolveCollision(Rigid&  ns,CollisionList& cList)
+// HH: Modified for Tribes 2 compatibility.
+// Retail's (0x60cc10) applies the impulses again and again until a whole
+// pass over the contacts finds none still closing faster than 0.5 m/s.
+bool Vehicle::resolveCollision(Rigid& ns, CollisionList& cList)
 {
    PROFILE_SCOPE( Vehicle_ResolveCollision );
 
-   // Apply impulses to resolve collision
    bool collided = false;
-   for (S32 i = 0; i < cList.getCount(); i++) 
-   {
-      Collision& c = cList[i];
-      if (c.distance < mDataBlock->collisionTol) 
-      {
-         // Velocity into surface
-         Point3F v,r;
-         ns.getOriginVector(c.point,&r);
-         ns.getVelocity(r,&v);
-         F32 vn = mDot(v,c.normal);
+   bool again;
+   // Retail has no limit; this one only stops a pass count no stock
+   // contact set comes near from hanging the server.
+   U32 passes = 0;
+   do {
+      again = false;
+      for (S32 i = 0; i < cList.getCount(); i++) {
+         Collision& c = cList[i];
+         if (!(c.distance < sCollisionTol))
+            continue;
 
-         // Only interested in velocities greater than sContactTol,
-         // velocities less than that will be dealt with as contacts
-         // "constraints".
-         if (vn < -mDataBlock->contactTol) 
-         {
+         Point3F v;
+         Point3F r = c.point - ns.linPosition;
+#ifdef OT_RETAIL_X87_PHYSICS
+         x87GetVelocity(ns, r, &v);
+         if (x87Dot(v, c.normal) < sContactVel) {
+            x87ResolveCollision(mRigid, ns, c.point, c.normal);
+#else
+         ns.getVelocity(r, &v);
+         if (mDot(v, c.normal) < sContactVel) {
+            stepResolveCollision(mRigid, ns, c.point, c.normal);
+#endif
+            again = collided = true;
 
-            // Apply impulses to the rigid body to keep it from
-            // penetrating the surface.
-            ns.resolveCollision(cList[i].point,
-               cList[i].normal);
-            collided  = true;
-
-            // Keep track of objects we collide with
-            if (!isGhost() && c.object->getTypeMask() & ShapeBaseObjectType) 
-            {
-               ShapeBase* col = static_cast<ShapeBase*>(c.object);
-               queueCollision(col,v - col->getVelocity());
-            }
+            if (!isGhost() && c.object->getTypeMask() & ShapeBaseObjectType)
+               queueCollision(c.object, -1e9f);
          }
       }
-   }
+   } while (again && ++passes < 1000);
 
    return collided;
 }
 
 //----------------------------------------------------------------------------
-/** Resolve contact forces
-   Resolve contact forces using the "penalty" method. Forces are generated based
-   on the depth of penetration and the moment of inertia at the point of contact.
-*/
-bool Vehicle::resolveContacts(Rigid& ns,CollisionList& cList,F32 dt)
+// HH: Modified for Tribes 2 compatibility.
+// Retail's (0x60cd90) pushes out of each contact with a spring on the square
+// of the depth, damped by twice the speed into it, and drags along it by the
+// spring's share of the body's friction. The sum is one momentum change.
+void Vehicle::resolveContacts(Rigid& ns, CollisionList& cList, F32 dt)
 {
    PROFILE_SCOPE( Vehicle_ResolveContacts );
 
-   // Use spring forces to manage contact constraints.
-   bool collided = false;
-   Point3F t,p(0,0,0),l(0,0,0);
-   for (S32 i = 0; i < cList.getCount(); i++) 
-   {
+   Point3F p(0, 0, 0), l(0, 0, 0);
+   for (S32 i = 0; i < cList.getCount(); i++) {
       const Collision& c = cList[i];
-      if (c.distance < mDataBlock->collisionTol) 
+      if (!(c.distance < sCollisionTol))
+         continue;
+
+      Point3F v;
+      Point3F r = c.point - ns.linPosition;
+#ifdef OT_RETAIL_X87_PHYSICS
       {
-
-         // Velocity into the surface
-         Point3F v,r;
-         ns.getOriginVector(c.point,&r);
-         ns.getVelocity(r,&v);
-         F32 vn = mDot(v,c.normal);
-
-         // Only interested in velocities less than mDataBlock->contactTol,
-         // velocities greater than that are dealt with as collisions.
-         if (mFabs(vn) < mDataBlock->contactTol) 
-         {
-            collided = true;
-
-            // Penetration force. This is actually a spring which
-            // will seperate the body from the collision surface.
-            F32 zi = 2 * mFabs(mRigid.getZeroImpulse(r,c.normal));
-            F32 s = (mDataBlock->collisionTol - c.distance) * zi - ((vn / mDataBlock->contactTol) * zi);
-            Point3F f = c.normal * s;
-
-            // Friction impulse, calculated as a function of the
-            // amount of force it would take to stop the motion
-            // perpendicular to the normal.
-            Point3F uv = v - (c.normal * vn);
-            F32 ul = uv.len();
-            if (s > 0 && ul) 
-            {
-               uv /= -ul;
-               F32 u = ul * ns.getZeroImpulse(r,uv);
-               s *= mRigid.friction;
-               if (u > s)
-                  u = s;
-               f += uv * u;
-            }
-
-            // Accumulate forces
-            p += f;
-            mCross(r,f,&t);
-            l += t;
+         // resolveContacts (0x60cdf9) with retail's x87 rounding.
+         x87GetVelocity(ns, r, &v);
+         const F32 vn = x87Dot(v, c.normal);
+         if (!(vn > sContactVel))
+            continue;
+         const F32 zi = F32(x87ZeroImpulse(mRigid, mRigid, r, c.normal));
+         const F32 depth = F32((D(sCollisionTol) - c.distance) * D(F32(1.0 / 0.07)));
+         const F32 s = F32(D(depth) * depth * zi * 400.0 - 2.0 * vn);
+         const F32 sdt = F32(D(s) * dt);
+         Point3F f(F32(D(c.normal.x) * sdt), F32(D(c.normal.y) * sdt), F32(D(c.normal.z) * sdt));
+         const Point3F uv(F32(D(v.x) - D(c.normal.x) * vn), F32(D(v.y) - D(c.normal.y) * vn),
+                          F32(D(v.z) - D(c.normal.z) * vn));
+         const F32 ul = retailX87::length(uv);
+         if (s > 0.0f && ul != 0.0f) {
+            const D k = D(s) * mRigid.friction * dt / ul;
+            f.set(F32(f.x - uv.x * k), F32(f.y - uv.y * k), F32(f.z - uv.z * k));
          }
+         p.set(F32(D(p.x) + f.x), F32(D(p.y) + f.y), F32(D(p.z) + f.z));
+         l.set(F32((D(r.y) * f.z - D(r.z) * f.y) + l.x), F32((D(r.z) * f.x - D(r.x) * f.z) + l.y),
+               F32((D(r.x) * f.y - D(r.y) * f.x) + l.z));
+         continue;
       }
+#endif
+      ns.getVelocity(r, &v);
+      const F32 vn = mDot(v, c.normal);
+      if (!(vn > sContactVel))
+         continue;
+
+      const F32 zi = stepZeroImpulse(mRigid, mRigid, r, c.normal);
+      const F32 depth = (sCollisionTol - c.distance) * F32(1.0 / 0.07);
+      const F32 s = depth * depth * zi * 400.0f - 2.0f * vn;
+      Point3F f = c.normal * (s * dt);
+
+      Point3F uv = v - c.normal * vn;
+      const F32 ul = uv.len();
+      if (s > 0.0f && ul != 0.0f)
+         f -= uv * (s * mRigid.friction * dt / ul);
+
+      p += f;
+      Point3F t;
+      mCross(r, f, &t);
+      l += t;
    }
 
-   // Contact constraint forces act over time...
-   ns.linMomentum += p * dt;
-   ns.angMomentum += l * dt;
-   ns.updateVelocity();
-   return true;
+   ns.linMomentum += p;
+   ns.angMomentum += l;
+#ifdef OT_RETAIL_X87_PHYSICS
+   x87UpdateVelocity(mRigid, ns);
+#else
+   stepUpdateVelocity(mRigid, ns);
+#endif
 }
 
 
 //----------------------------------------------------------------------------
-
+// HH: Modified for Tribes 2 compatibility.
+// Retail's solver (0x60ba33) pushes a displaceable shape out of the way when
+// it is within reach, with the vehicle's momentum and a tenth more, and
+// queues it with the speed it lost.
 bool Vehicle::resolveDisplacement(Rigid& ns,CollisionState *state, F32 dt)
 {
    PROFILE_SCOPE( Vehicle_ResolveDisplacement );
@@ -1304,7 +1757,7 @@ bool Vehicle::resolveDisplacement(Rigid& ns,CollisionState *state, F32 dt)
       // Try to displace the object by the amount we're trying to move
       Point3F objNewMom = ns.linVelocity * obj->getMass() * 1.1f;
       Point3F objOldMom = obj->getMomentum();
-      Point3F objNewVel = objNewMom / obj->getMass();
+      Point3F objNewVel = objNewMom * (1.0f / obj->getMass());
 
       Point3F myCenter;
       Point3F theirCenter;
@@ -1314,16 +1767,16 @@ bool Vehicle::resolveDisplacement(Rigid& ns,CollisionState *state, F32 dt)
       {
          objNewMom = (theirCenter - myCenter);
          objNewMom.normalize();
-         objNewMom *= 1.0f * obj->getMass();
-         objNewVel = objNewMom / obj->getMass();
+         objNewMom *= obj->getMass();
+         objNewVel = objNewMom * (1.0f / obj->getMass());
       }
 
       obj->setMomentum(objNewMom);
       if (obj->displaceObject(objNewVel * 1.1f * dt) == true)
       {
          // Queue collision and change in velocity
-         VectorF dv = (objOldMom - objNewMom) / obj->getMass();
-         queueCollision(static_cast<ShapeBase*>(obj), dv);
+         VectorF dv = objOldMom * (1.0f / obj->getMass()) - objNewMom * (1.0f / obj->getMass());
+         queueCollision(static_cast<ShapeBase*>(obj), dv.len());
          return true;
       }
    }
@@ -1351,45 +1804,6 @@ void Vehicle::updateWorkingCollisionSet(const U32 mask)
    disableCollision();
    mConvex.updateWorkingList(convexBox, mask);
    enableCollision();
-}
-
-
-//----------------------------------------------------------------------------
-/** Check collisions with trigger and items
-   Perform a container search using the current bounding box
-   of the main body, wheels are not included.  This method should
-   only be called on the server.
-*/
-void Vehicle::checkTriggers()
-{
-   Box3F bbox = mConvex.getBoundingBox(getTransform(), getScale());
-   gServerContainer.findObjects(bbox,sTriggerMask,findCallback,this);
-}
-
-/** The callback used in by the checkTriggers() method.
-   The checkTriggers method uses a container search which will
-   invoke this callback on each obj that matches.
-*/
-void Vehicle::findCallback(SceneObject* obj,void *key)
-{
-   Vehicle* vehicle = reinterpret_cast<Vehicle*>(key);
-   U32 objectMask = obj->getTypeMask();
-
-   // Check: triggers, corpses and items, basically the same things
-   // that the player class checks for
-   if (objectMask & TriggerObjectType) {
-      Trigger* pTrigger = static_cast<Trigger*>(obj);
-      pTrigger->potentialEnterObject(vehicle);
-   }
-   else if (objectMask & CorpseObjectType) {
-      ShapeBase* col = static_cast<ShapeBase*>(obj);
-      vehicle->queueCollision(col,vehicle->getVelocity() - col->getVelocity());
-   }
-   else if (objectMask & ItemObjectType) {
-      Item* item = static_cast<Item*>(obj);
-      if (vehicle != item->getCollisionObject())
-         vehicle->queueCollision(item,vehicle->getVelocity() - item->getVelocity());
-   }
 }
 
 
@@ -1563,6 +1977,67 @@ void Vehicle::onT2BodyRead(const T2Layout::Body &body)
                   tail.hasPosition, tail.position.x, tail.position.y,
                   tail.position.z, mDelta.warpTicks, mSteering.x,
                   mSteering.y, tail.hasEnergy, tail.energy);
+}
+
+// HH: Added for Tribes 2 compatibility.
+// What Vehicle::unpackUpdate (0x60dc30) reads for the tail, as this vehicle
+// has it: the steering as a share of its range, no Move, the frozen state and
+// the position with the momenta. The position and the energy go out on a
+// first body and whenever their mask bits are set, as the damage block does.
+// The body the caller passes holds whatever it held, so the tail is reset
+// first; a part this class does not send must read as clear.
+void Vehicle::getT2Body(T2Layout::Body *body, bool isInitial, U32 mask,
+                        NetConnection *conn) const
+{
+   Parent::getT2Body(body, isInitial, mask, conn);
+
+   T2Layout::Body::VehicleTail &tail = body->vehicle;
+   tail = T2Layout::Body::VehicleTail();
+   tail.present = true;
+   body->hasJetting = true;
+   body->jetting = mJetting;
+
+   if (mDataBlock && mDataBlock->maxSteeringAngle != 0.0f)
+   {
+      const F32 max = mDataBlock->maxSteeringAngle;
+      tail.steering[0] = (mSteering.x + max) / (2.0f * max);
+      tail.steering[1] = (mSteering.y + max) / (2.0f * max);
+   }
+   else
+   {
+      tail.steering[0] = 0.5f;
+      tail.steering[1] = 0.5f;
+   }
+
+   // A Move of nothing: each axis is 16, which Move::unclamp reads as zero.
+   for (U32 i = 0; i < 3; i++)
+      tail.moveAxis[i] = 16;
+
+   tail.frozen = mFrozen;
+
+   if (isInitial || (mask & PositionMask))
+   {
+      tail.hasPosition = true;
+      tail.position = mRigid.linPosition;
+      const QuatF &rot = mRigid.angPosition;
+      tail.words[0] = T2Layout::t2WholeWord(rot.x);
+      tail.words[1] = T2Layout::t2WholeWord(rot.y);
+      tail.words[2] = T2Layout::t2WholeWord(rot.z);
+      tail.words[3] = T2Layout::t2WholeWord(rot.w);
+      tail.words[4] = T2Layout::t2WholeWord(mRigid.linMomentum.x);
+      tail.words[5] = T2Layout::t2WholeWord(mRigid.linMomentum.y);
+      tail.words[6] = T2Layout::t2WholeWord(mRigid.linMomentum.z);
+      tail.words[7] = T2Layout::t2WholeWord(mRigid.angMomentum.x);
+      tail.words[8] = T2Layout::t2WholeWord(mRigid.angMomentum.y);
+      tail.words[9] = T2Layout::t2WholeWord(mRigid.angMomentum.z);
+   }
+
+   if (mDataBlock && (isInitial || (mask & EnergyMask)))
+   {
+      tail.hasEnergy = true;
+      const F32 max = mDataBlock->maxEnergy;
+      tail.energy = max > 0.0f ? mClampF(mEnergy / max, 0.0f, 1.0f) : 0.0f;
+   }
 }
 
 

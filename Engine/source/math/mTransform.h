@@ -43,6 +43,11 @@ class TransformF
       AngAxisF mOrientation;
       bool mHasRotation;
 
+      /// Which position components were given. A string with fewer than three
+      /// numbers names only some of them; the others are not set, and the object
+      /// keeps its own (retail's behaviour, see SceneObject::setTransform).
+      bool mHasPosition[3] = { true, true, true };
+
       static const TransformF Identity;
 
       TransformF()
@@ -65,6 +70,8 @@ class TransformF
       }
 
       bool hasRotation() const { return mHasRotation; }
+
+      bool hasPosition( U32 axis ) const { return mHasPosition[axis]; }
 
       void set( const Point3F& position, const AngAxisF& orientation )
       {
