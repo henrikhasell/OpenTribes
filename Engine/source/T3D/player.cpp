@@ -60,6 +60,7 @@
 #include "materials/materialPropertyMap.h"
 #include "T3D/gameBase/gravityT2.h"   // HH: Added for Tribes 2 compatibility.
 #include "T3D/gameBase/forceFieldBareT2.h"   // HH: Added for Tribes 2 compatibility.
+#include "T3D/gameBase/retailMathT2.h"   // HH: Added for Tribes 2 compatibility.
 
 // Amount of time if takes to transition to a new action sequence.
 static F32 sAnimationTransitionTime = 0.25f;
@@ -80,10 +81,9 @@ static const S32 sContactTickTime = 10;
 // Movement constants
 static F32 sVerticalStepDot = 0.173f;   // 80
 static F32 sMinFaceDistance = 0.01f;
-static F32 sTractionDistance = 0.04f;
+static F32 sTractionDistance = 0.03f;   // HH: Modified for Tribes 2 compatibility (0x0079b3f4).
 static F32 sNormalElasticity = 0.01f;
 static U32 sMoveRetryCount = 5;
-static F32 sMaxImpulseVelocity = 200.0f;
 
 // Move triggers
 static S32 sJumpTrigger = 2;
@@ -2777,13 +2777,15 @@ void Player::updateMove(const Move* move)
    if ( jumpSurface )
       mJumpSurfaceNormal = contactNormal;
    
-   // If we don't have a runSurface but we do have a contactNormal,
-   // then we are standing on something that is too steep.
-   // Deflect the force of gravity by the normal so we slide.
-   // We could also try aligning it to the runSurface instead,
-   // but this seems to work well.
-   if ( !runSurface && !contactNormal.isZero() )  
-      acc = ( acc - 2 * contactNormal * mDot( acc, contactNormal ) );   
+   // HH: Modified for Tribes 2 compatibility. Retail leaves gravity as it
+   // is on a surface too steep to run on (0x005d34ce).
+
+   // With OT_RETAIL_X87_PHYSICS the run surface's sums stay on the x87.
+#ifdef OT_RETAIL_X87_PHYSICS
+   typedef long double RunReal;
+#else
+   typedef F32 RunReal;
+#endif
 
    // Acceleration on run surface
    if (runSurface && !mSwimming) {
@@ -2796,11 +2798,27 @@ void Player::updateMove(const Move* move)
       // It will take care of itself.
       if (!mPhysicsRep)
       {
-         F32 vd = -mDot(acc,contactNormal);
+         // HH: Modified for Tribes 2 compatibility. Retail's margin and
+         // floor are doubles, the margin rounded once (0x005d34e2).
+#ifdef OT_RETAIL_X87_PHYSICS
+         const RunReal vd = -(RunReal(acc.y) * contactNormal.y + RunReal(acc.x) * contactNormal.x +
+                              RunReal(acc.z) * contactNormal.z);
+#else
+         const F32 vd = -mDot(acc,contactNormal);
+#endif
          if (vd > 0.0f) {
-            VectorF dv = contactNormal * (vd + 0.002f);
-            acc += dv;
-            if (acc.len() < 0.0001f)
+            const F32 k = F32(vd + 0.002);
+#ifdef OT_RETAIL_X87_PHYSICS
+            acc.x = F32(RunReal(k) * contactNormal.x + acc.x);
+            acc.y = F32(RunReal(k) * contactNormal.y + acc.y);
+            acc.z = F32(acc.z + RunReal(k) * contactNormal.z);
+            const F32 accLen = F32(F64(sqrtl(RunReal(acc.y) * acc.y + RunReal(acc.x) * acc.x +
+                                             RunReal(acc.z) * acc.z)));
+#else
+            acc += contactNormal * k;
+            const F32 accLen = acc.len();
+#endif
+            if (accLen < 0.0001)
                acc.set(0.0f, 0.0f, 0.0f);
          }
       }
@@ -2876,17 +2894,39 @@ void Player::updateMove(const Move* move)
             runAcc.set(0.0f, 0.0f, 0.0f);
       }
       else
+#ifdef OT_RETAIL_X87_PHYSICS
+         // Each part rounded once (0x005d3ab0).
+         runAcc.set(F32(pv.x - (RunReal(mVelocity.x) + acc.x)),
+                    F32(pv.y - (RunReal(mVelocity.y) + acc.y)),
+                    F32(pv.z - (RunReal(mVelocity.z) + acc.z)));
+#else
          runAcc = pv - (mVelocity + acc);
-
-      F32 runSpeed = runAcc.len();
+#endif
 
       // Clamp acceleration, player also accelerates faster when
       // in his hard landing recover state.
+#ifdef OT_RETAIL_X87_PHYSICS
+      // The speed a float from a double root; the limit and the factor kept
+      // on the x87 (0x005d3af8).
+      const F32 runSpeed = F32(F64(sqrtl(RunReal(runAcc.y) * runAcc.y +
+                                         RunReal(runAcc.x) * runAcc.x +
+                                         RunReal(runAcc.z) * runAcc.z)));
+      RunReal maxAcc = RunReal(mDataBlock->runForce) / getMass() * TickSec;
+      if (mState == RecoverState)
+         maxAcc *= mDataBlock->recoverRunForceScale;
+      if (runSpeed > maxAcc)
+      {
+         const RunReal f = maxAcc / runSpeed;
+         runAcc.set(F32(runAcc.x * f), F32(runAcc.y * f), F32(runAcc.z * f));
+      }
+#else
+      F32 runSpeed = runAcc.len();
       F32 maxAcc = (mDataBlock->runForce / getMass()) * TickSec;
       if (mState == RecoverState)
          maxAcc *= mDataBlock->recoverRunForceScale;
       if (runSpeed > maxAcc)
          runAcc *= maxAcc / runSpeed;
+#endif
       acc += runAcc;
 
       // If we are running on the ground, then we're not jumping
@@ -3052,10 +3092,21 @@ void Player::updateMove(const Move* move)
 
       // Tribes 2 raises heat in updateMove (0x005d3ce9) and lowers it in the tick
       // behind it (0x005d21f0); nothing on the wire carries it.
+   // HH: Modified for Tribes 2 compatibility. Full heat cools to 0.99999
+   // in one tick, whatever the armor's rate; anything less cools at the
+   // rate, down to zero (0x005d21c1).
    if (mJetting)
       setHeat(getHeat() + TickSec * mDataBlock->heatIncreasePerSec);
-   else if (getHeat() > 0.0f)
-      setHeat(getHeat() - TickSec * mDataBlock->heatDecayPerSec);
+   else if (getHeat() == 1.0f)
+      setHeat(0.99999f);
+   else if (getHeat() != 0.0f)
+#ifdef OT_RETAIL_X87_PHYSICS
+      setHeat(getMax(F32(retailMathT2::Real(getHeat()) -
+                         retailMathT2::Real(TickSec) * mDataBlock->heatDecayPerSec),
+                     0.0f));
+#else
+      setHeat(getMax(getHeat() - TickSec * mDataBlock->heatDecayPerSec, 0.0f));
+#endif
 
    // Acceleration from Jumping
    if (move->trigger[sJumpTrigger] && canJump())// !isMounted() &&
@@ -4774,7 +4825,6 @@ Point3F Player::_move( const F32 travelTime, Collision *outCol )
    MatrixF collisionMatrix(true);
    collisionMatrix.setColumn(3, start);
 
-   VectorF firstNormal(0.0f, 0.0f, 0.0f);
    F32 maxStep = mDataBlock->maxStepHeight;
    F32 time = travelTime;
    U32 count = 0;
@@ -4806,7 +4856,9 @@ Point3F Player::_move( const F32 travelTime, Collision *outCol )
       {
          // We can potentially early out of this.  If there are no polys in the clipped polylist at our
          //  end position, then we can bail, and just set start = end;
-         Box3F wBox = mScaledBox;
+         // HH: Modified for Tribes 2 compatibility. Retail's box here and
+         // below is the object box, unscaled (0x005d78ca, 0x005d7dcc).
+         Box3F wBox = mObjBox;
          wBox.minExtents += end;
          wBox.maxExtents += end;
 
@@ -4849,10 +4901,10 @@ Point3F Player::_move( const F32 travelTime, Collision *outCol )
       }
 
       collisionMatrix.setColumn(3, start);
-      sBoxPolyhedron.buildBox(collisionMatrix, mScaledBox, true);
+      sBoxPolyhedron.buildBox(collisionMatrix, mObjBox, true);
 
       // Setup the bounding box for the extrudedPolyList
-      Box3F plistBox = mScaledBox;
+      Box3F plistBox = mObjBox;
       collisionMatrix.mul(plistBox);
       Point3F oldMin = plistBox.minExtents;
       Point3F oldMax = plistBox.maxExtents;
@@ -4899,27 +4951,43 @@ Point3F Player::_move( const F32 travelTime, Collision *outCol )
 
       if (collisionList.getCount() != 0 && collisionList.getTime() < 1.0f) 
       {
+         // HH: Modified for Tribes 2 compatibility.
+         // Retail's response (0x005d8287..0x005d88f7): the step to the
+         // collision kept extended, no re-orienting along a crease, and each
+         // pass's shape reported as it is hit. With OT_RETAIL_X87_PHYSICS the
+         // rounding is retail's too.
          // Set to collision point
          F32 velLen = mVelocity.len();
+#ifdef OT_RETAIL_X87_PHYSICS
+         typedef long double MoveReal;
+#else
+         typedef F32 MoveReal;
+#endif
+         const MoveReal dt = MoveReal(time) * getMin(collisionList.getTime(), 1.0f);
+         start.x = F32(mVelocity.x * dt + start.x);
+         start.y = F32(mVelocity.y * dt + start.y);
+         start.z = F32(mVelocity.z * dt + start.z);
+         time = F32(time - dt);
 
-         F32 dt = time * getMin(collisionList.getTime(), 1.0f);
-         start += mVelocity * dt;
-         time -= dt;
-
-         totalMotion += velLen * dt;
+         totalMotion = F32(velLen * dt + totalMotion);
 
          bool wasFalling = mFalling;
          mFalling = false;
 
          // Back off...
          if ( velLen > 0.f ) {
-            F32 newT = getMin(0.01f / velLen, dt);
-            start -= mVelocity * newT;
-            totalMotion -= velLen * newT;
+            MoveReal newT = MoveReal(0.01f) / velLen;
+            if (newT > dt)
+               newT = dt;
+            start.x = F32(start.x - mVelocity.x * newT);
+            start.y = F32(start.y - mVelocity.y * newT);
+            start.z = F32(start.z - mVelocity.z * newT);
+            totalMotion = F32(totalMotion - velLen * newT);
          }
 
-         // Try stepping if there is a vertical surface
-         if (collisionList.getMaxHeight() < start.z + mDataBlock->maxStepHeight * scale.z) 
+         // Try stepping if there is a vertical surface; retail's step height
+         // is the datablock's, unscaled (0x005d845d).
+         if (collisionList.getMaxHeight() < MoveReal(start.z) + mDataBlock->maxStepHeight)
          {
             bool stepped = false;
             for (U32 c = 0; c < collisionList.getCount(); c++) 
@@ -4957,33 +5025,17 @@ Point3F Player::_move( const F32 travelTime, Collision *outCol )
          *outCol = *collision;
 
          // Subtract out velocity
-         VectorF dv = collision->normal * (bd + sNormalElasticity);
-         mVelocity += dv;
-         if (count == 0)
-         {
-            firstNormal = collision->normal;
-         }
-         else
-         {
-            if (count == 1)
-            {
-               // Re-orient velocity along the crease.
-               if (mDot(dv,firstNormal) < 0.0f &&
-                   mDot(collision->normal,firstNormal) < 0.0f)
-               {
-                  VectorF nv;
-                  mCross(collision->normal,firstNormal,&nv);
-                  F32 nvl = nv.len();
-                  if (nvl)
-                  {
-                     if (mDot(nv,mVelocity) < 0.0f)
-                        nvl = -nvl;
-                     nv *= mVelocity.len() / nvl;
-                     mVelocity = nv;
-                  }
-               }
-            }
-         }
+         const MoveReal k = MoveReal(bd) + sNormalElasticity;
+         mVelocity.x = F32(collision->normal.x * k + mVelocity.x);
+         mVelocity.y = F32(collision->normal.y * k + mVelocity.y);
+         mVelocity.z = F32(collision->normal.z * k + mVelocity.z);
+
+         // A shape is told of every pass that hits it (0x005d88d1): Tribes 2
+         // boards a player who lands on a vehicle (Armor::onCollision finds
+         // the seat).
+         if (!isGhost() && collision->object &&
+             (collision->object->getTypeMask() & ShapeBaseObjectType))
+            queueCollision(collision->object, -1e9f);
       }
       else
       {
@@ -5005,7 +5057,16 @@ Point3F Player::_move( const F32 travelTime, Collision *outCol )
 
 F32 Player::_doCollisionImpact( const Collision *collision, bool fallingCollision)
 {
+#ifdef OT_RETAIL_X87_PHYSICS
+   typedef long double ImpactReal;
+   // Summed y, x, z on the x87 (0x005d852a).
+   F32 bd = F32(-(ImpactReal(mVelocity.y) * collision->normal.y +
+                  ImpactReal(mVelocity.x) * collision->normal.x +
+                  ImpactReal(mVelocity.z) * collision->normal.z));
+#else
+   typedef F32 ImpactReal;
    F32 bd = -mDot( mVelocity, collision->normal);
+#endif
 
    // shake camera on ground impact
    if( bd > mDataBlock->groundImpactMinSpeed && isControlObject() )
@@ -5023,8 +5084,10 @@ F32 Player::_doCollisionImpact( const Collision *collision, bool fallingCollisio
       gCamFXMgr.addFX( groundImpactShake );
    }
 
-   if ( ((bd > mDataBlock->minImpactSpeed && fallingCollision) || bd > mDataBlock->minLateralImpactSpeed) 
-      && !mMountPending )
+   // HH: Modified for Tribes 2 compatibility.
+   // Retail's impact is any hit faster than minImpactSpeed, falling or not,
+   // with no lateral speed of its own (0x005d8698).
+   if ( bd > mDataBlock->minImpactSpeed && !mMountPending )
    {
       if ( !isGhost() )
          onImpact( collision->object, collision->normal * bd );
@@ -5033,29 +5096,24 @@ F32 Player::_doCollisionImpact( const Collision *collision, bool fallingCollisio
       // A landing does not knock down a player held still (0x005d872f).
       if (mDamageState == Enabled && mState != RecoverState && !mMoveDisabled)
       {
-         // Scale how long we're down for
-         if (mDataBlock->landSequenceTime > 0.0f)
-         {
-            // Recover time is based on the land sequence
-            setState(RecoverState);
-         }
-         else
-         {
-            // Legacy recover system
-            F32   value = (bd - mDataBlock->minImpactSpeed);
-            F32   range = (mDataBlock->minImpactSpeed * 0.9f);
-            U32   recover = mDataBlock->recoverDelay;
-            if (value < range)
-               recover = 1 + S32(mFloor( F32(recover) * value / range) );
-            //Con::printf("Used %d recover ticks", recover);
-            //Con::printf("  minImpact = %g, this one = %g", mDataBlock->minImpactSpeed, bd);
-            setState(RecoverState, recover);
-         }
+         // Scale how long we're down for: retail has no land sequence time,
+         // and its range is 0.9 in a double, rounded (0x005d873c).
+         const ImpactReal value = ImpactReal(bd) - mDataBlock->minImpactSpeed;
+         const F32 range = F32(mDataBlock->minImpactSpeed * 0.9);
+         U32   recover = mDataBlock->recoverDelay;
+         if (value < range)
+#ifdef OT_RETAIL_X87_PHYSICS
+            recover = 1 + S32(F32(floorl( ImpactReal(recover) * value / range) ));
+#else
+            recover = 1 + S32(mFloor( F32(recover) * value / range) );
+#endif
+         setState(RecoverState, recover);
       }
    }
 
+   // A third of minImpactSpeed sounds an impact (0x005d881a).
    if ( isServerObject() && 
-      (bd > (mDataBlock->minImpactSpeed / 3.0f) || bd > (mDataBlock->minLateralImpactSpeed / 3.0f )) ) 
+      ImpactReal(mDataBlock->minImpactSpeed) * 0.33333334f < bd )
    {
       mImpactSound = PlayerData::ImpactNormal;
       setMaskBits(ImpactMask);
@@ -5182,8 +5240,6 @@ bool Player::updatePos(const F32 travelTime)
       }
       else
          newPos = _move( travelTime, &col );
-   
-      _handleCollision( col );
    }
 
    // DEBUG:
@@ -5233,12 +5289,26 @@ void Player::_findContact( SceneObject **contactObject,
    Point3F pos;
    getTransform().getColumn(3,&pos);
 
+   // HH: Modified for Tribes 2 compatibility. Retail's box is the object
+   // box, unscaled, with the foot's height kept on the x87 for the
+   // traction reach below and above it (Player::findContact 0x005d8cf5).
    Box3F wBox;
+#ifdef OT_RETAIL_X87_PHYSICS
+   typedef long double Real;
+   const Real foot = Real(pos.z) + mObjBox.minExtents.z;
+   wBox.minExtents.set(F32(Real(pos.x) + mObjBox.minExtents.x - 0.0f),
+                       F32(Real(pos.y) + mObjBox.minExtents.y - 0.0f),
+                       F32(foot - sTractionDistance));
+   wBox.maxExtents.x = F32(Real(pos.x) + mObjBox.maxExtents.x);
+   wBox.maxExtents.y = F32(Real(pos.y) + mObjBox.maxExtents.y);
+   wBox.maxExtents.z = F32(Real(sTractionDistance) + foot);
+#else
    Point3F exp(0,0,sTractionDistance);
-   wBox.minExtents = pos + mScaledBox.minExtents - exp;
-   wBox.maxExtents.x = pos.x + mScaledBox.maxExtents.x;
-   wBox.maxExtents.y = pos.y + mScaledBox.maxExtents.y;
-   wBox.maxExtents.z = pos.z + mScaledBox.minExtents.z + sTractionDistance;
+   wBox.minExtents = pos + mObjBox.minExtents - exp;
+   wBox.maxExtents.x = pos.x + mObjBox.maxExtents.x;
+   wBox.maxExtents.y = pos.y + mObjBox.maxExtents.y;
+   wBox.maxExtents.z = pos.z + mObjBox.minExtents.z + sTractionDistance;
+#endif
 
    static ClippedPolyList polyList;
    polyList.clear();
@@ -6230,21 +6300,18 @@ void Player::applyImpulse(const Point3F&,const VectorF& vec)
 {
 	AssertFatal( !mIsNaN( vec ), "Player::applyImpulse() - The vector is NaN!" );
 
-   // Players ignore angular velocity
-   VectorF vel;
-   vel.x = vec.x / getMass();
-   vel.y = vec.y / getMass();
-   vel.z = vec.z / getMass();
-
-   // Make sure the impulse isn't too big
-   F32 len = vel.magnitudeSafe();
-   if (len > sMaxImpulseVelocity)
-   {
-      Point3F excess = vel * ( 1.0f - (sMaxImpulseVelocity / len ) );
-      vel -= excess;
-   }
-
-   setVelocity(mVelocity + vel);
+   // HH: Modified for Tribes 2 compatibility. Retail's (0x005da190) adds the
+   // impulse over the mass to the velocity and sets no limit on it; with
+   // OT_RETAIL_X87_PHYSICS in one step on the x87, each part rounded once.
+   const F32 mass = getMass();
+#ifdef OT_RETAIL_X87_PHYSICS
+   typedef long double Real;
+   setVelocity(VectorF(F32(Real(vec.x) / mass + mVelocity.x),
+                       F32(Real(vec.y) / mass + mVelocity.y),
+                       F32(Real(vec.z) / mass + mVelocity.z)));
+#else
+   setVelocity(mVelocity + vec / mass);
+#endif
 }
 
 
@@ -6254,6 +6321,66 @@ bool Player::castRay(const Point3F &start, const Point3F &end, RayInfo* info)
 {
    if (getDamageState() != Enabled)
       return false;
+
+#ifdef OT_RETAIL_X87_PHYSICS
+   // HH: Added for Tribes 2 compatibility. Retail's box test
+   // (Player::castRay 0x005da1f0) keeps each axis's span and times on the
+   // x87 and only the nearest and furthest times as floats; the normal is
+   // the ray's reverse, normalized and turned as the player is (summed y, x,
+   // z), and the point is interpolated at the nearest time.
+   {
+      typedef long double Real;
+      F32 fst = 0.0f, fet = 1.0f;
+      for (int i = 0; i < 3; i++)
+      {
+         const F32 s = start[i], e = end[i];
+         const F32 bmin = mObjBox.minExtents[i], bmax = mObjBox.maxExtents[i];
+         Real st, et;
+         if (s < e)
+         {
+            if (s > bmax || e < bmin)
+               return false;
+            const Real di = Real(e) - s;
+            st = s < bmin ? (Real(bmin) - s) / di : Real(0.0f);
+            et = e > bmax ? (Real(bmax) - s) / di : Real(1.0f);
+         }
+         else
+         {
+            if (e > bmax || s < bmin)
+               return false;
+            const Real di = Real(e) - s;
+            st = s > bmax ? (Real(bmax) - s) / di : Real(0.0f);
+            et = e < bmin ? (Real(bmin) - s) / di : Real(1.0f);
+         }
+         if (st > fst)
+            fst = F32(st);
+         if (et < fet)
+            fet = F32(et);
+         if (fet < fst)
+            return false;
+      }
+
+      Point3F n(start.x - end.x, start.y - end.y, start.z - end.z);
+      const bool zero = Real(n.x) * n.x <= 0.0001 && Real(n.y) * n.y <= 0.0001 &&
+                        Real(n.z) * n.z <= 0.0001;
+      const F32 len = zero ? 0.0f :
+         F32(F64(sqrtl(Real(n.y) * n.y + Real(n.x) * n.x + Real(n.z) * n.z)));
+      if (len > 0.0001)
+      {
+         const F32 factor = F32(1.0 / Real(len));
+         n.set(F32(Real(n.x) * factor), F32(Real(n.y) * factor), F32(Real(n.z) * factor));
+      }
+      const F32 *m = getTransform();
+      info->normal.set(F32(Real(m[1]) * n.y + Real(m[0]) * n.x + Real(m[2]) * n.z),
+                       F32(Real(m[5]) * n.y + Real(m[4]) * n.x + Real(m[6]) * n.z),
+                       F32(Real(m[9]) * n.y + Real(m[8]) * n.x + Real(m[10]) * n.z));
+      info->t = fst;
+      info->object = this;
+      info->point.interpolate(start, end, fst);
+      info->material = 0;
+      return true;
+   }
+#endif
 
    // Collide against bounding box. Need at least this for the editor.
    F32 st,et,fst = 0.0f,fet = 1.0f;
@@ -6888,10 +7015,6 @@ void Player::consoleInit()
 	   "@ingroup GameObjects\n");
    Con::addVariable("$player::maxPredictionTicks",TypeS32,&sMaxPredictionTicks, 
       "@brief Maximum number of ticks to predict on the client from the last known move obtained from the server.\n\n"
-	   "@ingroup GameObjects\n");
-
-   Con::addVariable("$player::maxImpulseVelocity", TypeF32, &sMaxImpulseVelocity, 
-      "@brief The maximum velocity allowed due to a single impulse.\n\n"
 	   "@ingroup GameObjects\n");
 
    // Move triggers

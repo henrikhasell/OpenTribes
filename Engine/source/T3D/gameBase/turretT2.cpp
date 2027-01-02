@@ -1,6 +1,14 @@
 // HH: Added for Tribes 2 compatibility.
 #include "platform/platform.h"
 #include "T3D/gameBase/turretT2.h"
+#include "T3D/gameBase/retailMathT2.h"
+
+// projectilesT2.cpp: the barrel's projectile's calculateAim.
+bool projectileCalculateAimT2(GameBaseData *data,
+                              const Point3F &targetPos, const Point3F &targetVel,
+                              const Point3F &sourcePos, const Point3F &sourceVel,
+                              Point3F *outMin, F32 *outMinTime,
+                              Point3F *outMax, F32 *outMaxTime);
 
 #include "collision/collision.h"
 #include "console/consoleTypes.h"
@@ -469,6 +477,20 @@ void Turret::setAimThreads(F32 heading, F32 pitch)
       return;
 
    pitch = mClampF(pitch, mDataBlock->thetaMin, mDataBlock->thetaMax);
+#ifdef OT_RETAIL_X87_PHYSICS
+   // Retail wraps the heading on the x87 and takes each share of its
+   // sequence by the float reciprocals of 360 and 180 (0x00656110).
+   retailMathT2::Real turn = heading;
+   while(turn >= 360.0f)
+      turn -= 360.0f;
+   while(turn < 0.0f)
+      turn += 360.0f;
+
+   if(mTurnThread)
+      shape->setPos(mTurnThread, F32(turn * (1.0f / 360.0f)));
+   if(mElevateThread)
+      shape->setPos(mElevateThread, F32(pitch * (1.0f / 180.0f)));
+#else
    while(heading >= 360.0f)
       heading -= 360.0f;
    while(heading < 0.0f)
@@ -478,6 +500,7 @@ void Turret::setAimThreads(F32 heading, F32 pitch)
       shape->setPos(mTurnThread, heading / 360.0f);
    if(mElevateThread)
       shape->setPos(mElevateThread, pitch / 180.0f);
+#endif
 }
 
 /// 0x00655948, where a client that does not control the turret takes what
@@ -504,23 +527,27 @@ F32 Turret::getRestingPitch() const
 }
 
 /// 0x006562e0, 0x00656300 and 0x00656320: how far the barrel in slot 0
-/// lets it turn, pitch and open in a tick, or retail's defaults without one.
-F32 Turret::getHeadingStep()
+/// lets it turn, pitch and open in a tick, or retail's defaults without one
+/// (0x006561c0, 0x006561f0 and 0x00656220). Retail returns them on the x87,
+/// unrounded, and the opening rate 1000 / activationMS with them.
+retailMathT2::Real Turret::getHeadingStep()
 {
    TurretImageData *barrel = dynamic_cast<TurretImageData *>(getMountedImage(0));
-   return (barrel ? barrel->degPerSecPhi : 180.0f) * 0.032f;
+   return retailMathT2::Real(barrel ? barrel->degPerSecPhi : 180.0f) * 0.032f;
 }
 
-F32 Turret::getPitchStep()
+retailMathT2::Real Turret::getPitchStep()
 {
    TurretImageData *barrel = dynamic_cast<TurretImageData *>(getMountedImage(0));
-   return (barrel ? barrel->degPerSecTheta : 45.0f) * 0.032f;
+   return retailMathT2::Real(barrel ? barrel->degPerSecTheta : 45.0f) * 0.032f;
 }
 
-F32 Turret::getActivationStep()
+retailMathT2::Real Turret::getActivationStep()
 {
    TurretImageData *barrel = dynamic_cast<TurretImageData *>(getMountedImage(0));
-   return (barrel ? 1000.0f / F32(barrel->activationMS) : 1.0f) * 0.032f;
+   const retailMathT2::Real rate =
+      barrel ? retailMathT2::Real(1000.0f) / barrel->activationMS : retailMathT2::Real(1.0f);
+   return rate * 0.032f;
 }
 
 /// 0x00655040: a controlled turret opens and stays open. One left to itself
@@ -595,7 +622,7 @@ void Turret::activate()
 {
    setImageLoadedState(0, true);
 
-   mActivation += getActivationStep();
+   mActivation = F32(getActivationStep() + mActivation);
    if(mActivation >= 1.0f)
    {
       createAimThreads();
@@ -625,7 +652,7 @@ void Turret::deactivate()
    else
    {
       home = false;
-      const F32 step = getHeadingStep();
+      const F32 step = F32(getHeadingStep());
       if(mHeading > 180.0f)
       {
          mHeading += step;
@@ -646,7 +673,7 @@ void Turret::deactivate()
    else
    {
       home = false;
-      const F32 step = getPitchStep();
+      const F32 step = F32(getPitchStep());
       const F32 offset = 90.0f - mPitch;
       const F32 sign = offset / mFabs(offset);
       mPitch += sign * step;
@@ -661,9 +688,9 @@ void Turret::deactivate()
       destroyAimThreads();
       setImageLoadedState(0, false);
 
-      const F32 step = getActivationStep();
-      mActivation -= step;
-      mActivationDelta = step;
+      const retailMathT2::Real step = getActivationStep();
+      mActivation = F32(mActivation - step);
+      mActivationDelta = F32(step);
       mRenderActivation = mActivation;
       if(mActivation <= 0.0f)
       {
@@ -696,10 +723,12 @@ void Turret::aim(const Move *move, bool controlled)
          mTargetMS += TickMs;
    }
 
-   yaw = getMin(yaw, getHeadingStep());
+   if(getHeadingStep() < yaw)
+      yaw = F32(getHeadingStep());
    if(move->yaw < 0.0f)
       yaw = -yaw;
-   pitch = getMin(pitch, getPitchStep());
+   if(getPitchStep() < pitch)
+      pitch = F32(getPitchStep());
    if(move->pitch < 0.0f)
       pitch = -pitch;
 
@@ -831,19 +860,46 @@ void Turret::getMuzzleVector(U32 imageSlot, VectorF *vec)
          return;
    }
 
-   const F32 h = mDegToRad(mHeading);
-   const F32 p = mDegToRad(mPitch);
-   const F32 sh = mSin(h), ch = mCos(h);
-   const F32 sp = mSin(p), cp = mCos(p);
-   VectorF dir(0.0f, 0.0f, 0.0f);
+   // Each angle in radians, and each sine and cosine, is a float
+   // (0x0065782f); which of them go where depends on the axis.
+   using namespace retailMathT2;
+   const F32 sp = sinF(degToRad(mPitch));
+   const F32 cp = cosF(degToRad(mPitch));
+   Point3F dir(0.0f, 0.0f, 0.0f);
    switch(mDataBlock ? mDataBlock->primaryAxis : TurretData::ZAxis)
    {
-      case TurretData::YAxis:    dir.set(-sh * sp,  cp,  sp * ch); break;
-      case TurretData::RevYAxis: dir.set( sp * sh, -cp, -sp * ch); break;
-      case TurretData::ZAxis:    dir.set( sp * sh,  sp * ch,  cp); break;
-      case TurretData::RevZAxis: dir.set(-sp * sh,  sp * ch, -cp); break;
+      case TurretData::ZAxis:
+      {
+         const F32 h = degToRad(mHeading);
+         dir.set(F32(Real(sp) * sinF(h)), F32(Real(sp) * cosF(h)), cp);
+         break;
+      }
+      case TurretData::YAxis:
+      {
+         const F32 h = degToRad(mHeading);
+         dir.set(F32(-Real(sinF(h)) * sp), cp, F32(Real(sp) * cosF(h)));
+         break;
+      }
+      case TurretData::RevZAxis:
+      {
+         const F32 h = degToRad(Real(360.0f) - mHeading);
+         dir.set(F32(Real(sp) * sinF(h)), F32(Real(sp) * cosF(h)),
+                 cosF(degToRad(Real(180.0f) - mPitch)));
+         break;
+      }
+      case TurretData::RevYAxis:
+      {
+         const F32 h = degToRad(mHeading);
+         dir.set(F32(Real(sp) * sinF(h)), -cp, F32(-Real(cosF(h)) * sp));
+         break;
+      }
    }
-   getTransform().mulV(dir, vec);
+
+   // Into the world, each part summed y, x, z (0x00657bd7).
+   const F32 *m = getTransform();
+   vec->set(F32(Real(m[1]) * dir.y + Real(m[0]) * dir.x + Real(m[2]) * dir.z),
+            F32(Real(m[5]) * dir.y + Real(m[4]) * dir.x + Real(m[6]) * dir.z),
+            F32(Real(m[9]) * dir.y + Real(m[8]) * dir.x + Real(m[10]) * dir.z));
 }
 
 /// 0x00656a90: a target it can no longer have is dropped, and the scripts
@@ -889,22 +945,33 @@ Point3F Turret::getSkilledAim(const Point3F &start, const Point3F &end) const
 }
 
 /// 0x00656e80: an uncontrolled turret's own move, in degrees, toward its
-/// target, which it loses once anything stands between them.  It pulls the
-/// trigger once the aim is within the barrel's yawVariance and pitchVariance.
-/// Retail also leads the target by the barrel's projectile; this aims where
-/// the target is, so a moving target is only hit by chance.
+/// target, which it loses once anything stands between them. It aims where
+/// its barrel's projectile would meet the target (the projectile's
+/// calculateAim, from the muzzle, still) and pulls both triggers only when
+/// there is such a way and the aim is already within the barrel's
+/// yawVariance and pitchVariance; with no way it turns straight at the
+/// target and holds fire.
 void Turret::aimAtTarget(Move *move)
 {
+   using namespace retailMathT2;
+
    if(!mTarget)
+   {
+      move->trigger[0] = false;
+      move->trigger[1] = false;
       return;
+   }
 
    MatrixF muzzle;
    getMuzzleTransform(0, &muzzle);
    const Point3F start = muzzle.getPosition();
-   Point3F end = mTarget->getWorldBox().getCenter();
+   const Box3F &box = mTarget->getWorldBox();
+   Point3F end(F32((Real(box.minExtents.x) + box.maxExtents.x) * 0.5),
+               F32((Real(box.minExtents.y) + box.maxExtents.y) * 0.5),
+               F32((Real(box.minExtents.z) + box.maxExtents.z) * 0.5));
 
-   mTarget->disableCollision();
    disableCollision();
+   mTarget->disableCollision();
    if(mSkill < 1.0f)
       end = getSkilledAim(start, end);
    RayInfo ray;
@@ -918,46 +985,74 @@ void Turret::aimAtTarget(Move *move)
       return;
    }
 
-   // The way to it as the turret is mounted.
-   Point3F dir = end - start;
-   getWorldTransform().mulV(dir);
-   dir.normalizeSafe();
+   ShapeBaseImageData *image = getMountedImage(0);
+   const Point3F targetVel = mTarget->getVelocity();
+   Point3F aim, aimLatest;
+   F32 time, timeLatest;
+   const bool lead = image &&
+      projectileCalculateAimT2(image->projectile, end, targetVel, start,
+                               Point3F(0.0f, 0.0f, 0.0f), &aim, &time,
+                               &aimLatest, &timeLatest);
+   if(!lead)
+      aim.set(F32(Real(end.x) - start.x), F32(Real(end.y) - start.y),
+              F32(Real(end.z) - start.z));
 
+   // The way as the turret is mounted: through its rotation's transpose
+   // (an affine inverse of its transform, 0x0054dc80), the terms summed
+   // y, x, z.
+   const F32 *m = getTransform();
+   Point3F dir(F32(Real(m[4]) * aim.y + Real(m[0]) * aim.x + Real(m[8]) * aim.z),
+               F32(Real(m[5]) * aim.y + Real(m[1]) * aim.x + Real(m[9]) * aim.z),
+               F32(Real(m[6]) * aim.y + Real(m[2]) * aim.x + Real(m[10]) * aim.z));
+   normalize(dir);
+
+   const Real degrees = 57.29577951308232;
    F32 heading = 0.0f;
    F32 pitch = 0.0f;
    switch(mDataBlock->primaryAxis)
    {
       case TurretData::ZAxis:
-         heading = mRadToDeg(mAtan2(dir.x, dir.y));
-         pitch = 90.0f - mRadToDeg(mAtan2(dir.z, mSqrt(dir.x * dir.x + dir.y * dir.y)));
+      {
+         const F32 across = sqrtF(Real(dir.y) * dir.y + Real(dir.x) * dir.x);
+         heading = F32(F32(atan2(dir.x, dir.y)) * degrees);
+         pitch = F32(180.0 - (F32(atan2(dir.z, across)) * degrees + 90.0));
          break;
+      }
       case TurretData::RevZAxis:
-         heading = 360.0f - mRadToDeg(mAtan2(dir.x, dir.y));
-         pitch = 90.0f + mRadToDeg(mAtan2(dir.z, mSqrt(dir.x * dir.x + dir.y * dir.y)));
+      {
+         const F32 across = sqrtF(Real(dir.y) * dir.y + Real(dir.x) * dir.x);
+         heading = F32(360.0 - F32(atan2(dir.x, dir.y)) * degrees);
+         pitch = F32(F32(atan2(dir.z, across)) * degrees + 90.0);
          break;
+      }
       case TurretData::YAxis:
       case TurretData::RevYAxis:
-         heading = mRadToDeg(mAtan2(-dir.x, dir.z));
-         pitch = 90.0f - mRadToDeg(mAtan2(dir.y, mSqrt(dir.z * dir.z + dir.x * dir.x)));
+      {
+         const F32 across = sqrtF(Real(dir.z) * dir.z + Real(dir.x) * dir.x);
+         heading = F32(F32(atan2(-dir.x, dir.z)) * degrees);
+         pitch = F32(180.0 - (F32(atan2(dir.y, across)) * degrees + 90.0));
          break;
+      }
    }
 
    // The short way round from where it points.
    if(heading < 0.0f)
-      heading += 360.0f;
-   const F32 straight = mFabs(heading - mHeading);
-   if(mFabs(heading - 360.0f - mHeading) < straight)
-      heading -= 360.0f;
-   else if(mFabs(heading + 360.0f - mHeading) < straight)
-      heading += 360.0f;
+      heading = F32(heading + 360.0f);
+   const F32 straight = F32(std::fabs(Real(heading) - mHeading));
+   if(F32(std::fabs(Real(heading) - 360.0f - mHeading)) < straight)
+      heading = F32(heading - 360.0f);
+   else if(F32(std::fabs(Real(360.0f) + heading - mHeading)) < straight)
+      heading = F32(heading + 360.0f);
 
-   move->yaw = heading - mHeading;
-   move->pitch = pitch - mPitch;
+   move->yaw = F32(Real(heading) - mHeading);
+   move->pitch = F32(Real(pitch) - mPitch);
 
-   const TurretImageData *barrel = dynamic_cast<TurretImageData *>(getMountedImage(0));
-   if(barrel && mFabs(move->yaw) <= barrel->yawVariance &&
-      mFabs(move->pitch) <= barrel->pitchVariance)
-      move->trigger[0] = true;
+   const TurretImageData *barrel = dynamic_cast<TurretImageData *>(image);
+   const bool fire = lead && barrel &&
+                     F32(mFabs(move->yaw)) < barrel->yawVariance &&
+                     F32(mFabs(move->pitch)) < barrel->pitchVariance;
+   move->trigger[0] = fire;
+   move->trigger[1] = fire;
 }
 
 /// 0x00656970: once it has closed, the scripts swap the barrel for the

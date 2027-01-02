@@ -21,8 +21,8 @@ option(TORQUE_TESTS    "Build the engine's in-tree unit tests" OFF)
 # scripts.  TRIBESNEXT_QOL adds the general natives the 2025 QoL patch lists
 # under Physics/Math and Commands, and needs TRIBESNEXT.
 option(TRIBESNEXT      "Build the TribesNext login" ON)
-# Troubleshooting only: run the vehicle physics and collision code with the
-# retail exe's x87 arithmetic (extended-precision intermediates, floats rounded
+# Troubleshooting only: run the vehicle physics, collision and turret aiming
+# code with the retail exe's x87 arithmetic (extended-precision intermediates, floats rounded
 # where retail stores them), so a comparison with a retail server shows logic
 # differences rather than rounding. x86 only.
 option(OT_RETAIL_X87_PHYSICS "Reproduce retail's x87 rounding in vehicle physics (troubleshooting)" OFF)
@@ -111,6 +111,8 @@ if(OT_RETAIL_X87_PHYSICS)
         ${CMAKE_SOURCE_DIR}/Engine/source/math/mQuat.cpp
         ${CMAKE_SOURCE_DIR}/Engine/source/math/mMatrix.cpp
         ${CMAKE_SOURCE_DIR}/Engine/source/math/mMath_C.cpp
+        ${CMAKE_SOURCE_DIR}/Engine/source/T3D/gameBase/turretT2.cpp
+        ${CMAKE_SOURCE_DIR}/Engine/source/T3D/gameBase/projectilesT2.cpp
         PROPERTIES COMPILE_OPTIONS "-mfpmath=387;-ffloat-store")
 endif()
 

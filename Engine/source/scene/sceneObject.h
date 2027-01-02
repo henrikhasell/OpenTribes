@@ -546,6 +546,12 @@ class SceneObject : public NetObject, private SceneContainer::Link, public Proce
       /// @param   info   Collision information obtained (out)
       virtual bool castRay( const Point3F& start, const Point3F& end, RayInfo* info ) { return false; }
 
+      /// HH: Added for Tribes 2 compatibility. Whether castRay already gives
+      /// its normal in world space, as every object's does in retail, whose
+      /// container leaves the normal as it is (SceneContainer::castRay
+      /// 0x0058d900). The container turns the others' into world space.
+      virtual bool castRayNormalInWorld() const { return false; }
+
       /// Casts a ray against rendered geometry, returns true if RayInfo is modified.
       ///
       /// @param   start   Start point of ray

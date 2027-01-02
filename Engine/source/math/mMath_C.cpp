@@ -122,6 +122,27 @@ static void m_point3D_normalize_f_C(F64 *p, F64 val)
 //--------------------------------------
 static void m_point3F_normalize_C(F32 *p)
 {
+#ifdef OT_RETAIL_X87_PHYSICS
+   // HH: Added for Tribes 2 compatibility. Retail's (0x0054d2a0) sums the
+   // squares y, x, z on the x87, takes a float length from a double root and
+   // keeps 1 / length on the x87, each part rounded once.
+   typedef long double Real;
+   const Real squared = Real(p[1]) * p[1] + Real(p[0]) * p[0] + Real(p[2]) * p[2];
+   if (squared != 0.0)
+   {
+      const F32 len = F32(F64(sqrtl(squared)));
+      const Real factor = Real(1.0f) / len;
+      p[0] = F32(p[0] * factor);
+      p[1] = F32(p[1] * factor);
+      p[2] = F32(p[2] * factor);
+   }
+   else
+   {
+      p[0] = 0.0f;
+      p[1] = 0.0f;
+      p[2] = 1.0f;
+   }
+#else
    F32 squared = p[0]*p[0] + p[1]*p[1] + p[2]*p[2];
    // This can happen in Container::castRay -> ForceFieldBare::castRay
    //AssertFatal(squared != 0.0, "Error, zero length vector normalized!");
@@ -135,6 +156,7 @@ static void m_point3F_normalize_C(F32 *p)
       p[1] = 0.0f;
       p[2] = 1.0f;
    }
+#endif
 }
 
 //--------------------------------------
@@ -149,7 +171,19 @@ static void m_point3F_normalize_f_C(F32 *p, F32 val)
 //--------------------------------------
 static void m_point3F_interpolate_C(const F32 *from, const F32 *to, F32 factor, F32 *result )
 {
-#ifdef TORQUE_COMPILER_GCC
+#ifdef OT_RETAIL_X87_PHYSICS
+   // HH: Added for Tribes 2 compatibility. Retail's (0x0054d3e0) keeps
+   // 1 - factor on the x87 and rounds each part once: to * factor plus
+   // from * (1 - factor).
+   typedef long double Real;
+   const Real inverse = Real(1.0f) - factor;
+   const F32 from0 = from[0], from1 = from[1], from2 = from[2];
+   const F32 to0 = to[0], to1 = to[1], to2 = to[2];
+
+   result[0] = F32(Real(to0) * factor + Real(from0) * inverse);
+   result[1] = F32(Real(to1) * factor + Real(from1) * inverse);
+   result[2] = F32(Real(to2) * factor + Real(from2) * inverse);
+#elif defined(TORQUE_COMPILER_GCC)
 // remove possibility of aliases
    const F32 inverse = 1.0f - factor;
    const F32	from0 = from[0], from1 = from[1], from2 = from[2];
@@ -199,6 +233,33 @@ static void m_point3D_interpolate_C(const F64 *from, const F64 *to, F64 factor, 
 
 static void m_quatF_set_matF_C( F32 x, F32 y, F32 z, F32 w, F32* m )
 {
+#ifdef OT_RETAIL_X87_PHYSICS
+   // HH: Added for Tribes 2 compatibility. Retail's (0x0054d500) keeps the
+   // doubled parts and most products on the x87, and stores only wy, wz, xy
+   // and yz (and wx where it is used) as floats.
+   {
+      typedef long double Real;
+      const Real xs = Real(2.0f) * x, ys = Real(2.0f) * y, zs = Real(2.0f) * z;
+      const F32 wx = F32(w * xs), wy = F32(w * ys), xy = F32(x * ys), yz = F32(y * zs);
+      m[0]  = F32(Real(1.0f) - (y * ys + z * zs));
+      m[4]  = F32(Real(xy) - w * zs);
+      m[8]  = F32(x * zs + Real(wy));
+      m[12] = 0.0f;
+      m[1]  = F32(Real(xy) + w * zs);
+      m[5]  = F32(Real(1.0f) - (x * xs + z * zs));
+      m[9]  = F32(Real(yz) - wx);
+      m[13] = 0.0f;
+      m[2]  = F32(x * zs - Real(wy));
+      m[6]  = F32(Real(yz) + wx);
+      m[10] = F32(Real(1.0f) - (x * xs + y * ys));
+      m[14] = 0.0f;
+      m[3]  = 0.0f;
+      m[7]  = 0.0f;
+      m[11] = 0.0f;
+      m[15] = 1.0f;
+      return;
+   }
+#endif
 #define qidx(r,c) (r*4 + c)
       F32 xs = x * 2.0f;
       F32 ys = y * 2.0f;
@@ -646,6 +707,19 @@ static F32 m_matF_determinant_C(const F32 *m)
 // specialized SSE/AMD versions) elsewhere.
 void default_matF_x_matF_C(const F32 *a, const F32 *b, F32 *mresult)
 {
+#ifdef OT_RETAIL_X87_PHYSICS
+   // HH: Added for Tribes 2 compatibility. Retail's (0x0054df70) sums each
+   // element on the x87 (the second term first) and rounds it once.
+   typedef long double Real;
+   for (U32 r = 0; r < 4; r++)
+   {
+      const F32 *row = a + r * 4;
+      for (U32 c = 0; c < 4; c++)
+         mresult[r * 4 + c] = F32(Real(row[1]) * b[4 + c] + Real(row[0]) * b[c] +
+                                  Real(row[2]) * b[8 + c] + Real(row[3]) * b[12 + c]);
+   }
+   return;
+#endif
    mresult[0] = a[0]*b[0] + a[1]*b[4] + a[2]*b[8]  + a[3]*b[12];
    mresult[1] = a[0]*b[1] + a[1]*b[5] + a[2]*b[9]  + a[3]*b[13];
    mresult[2] = a[0]*b[2] + a[1]*b[6] + a[2]*b[10] + a[3]*b[14];

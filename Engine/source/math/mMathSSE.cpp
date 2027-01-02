@@ -376,7 +376,10 @@ void SSE_MatrixF_x_MatrixF_Aligned(const F32 *matA, const F32 *matB, F32 *result
 
 void mInstall_Library_SSE()
 {
-#if defined(ADD_SSE_FN)
+   // HH: Modified for Tribes 2 compatibility. Retail keeps its C matrix
+   // product (0x0054df70, on the x87) whatever the processor; with
+   // OT_RETAIL_X87_PHYSICS so does this.
+#if defined(ADD_SSE_FN) && !defined(OT_RETAIL_X87_PHYSICS)
    m_matF_x_matF           = SSE_MatrixF_x_MatrixF;
    m_matF_x_matF_aligned   = SSE_MatrixF_x_MatrixF_Aligned;
    // m_matF_x_point3F = Athlon_MatrixF_x_Point3F;

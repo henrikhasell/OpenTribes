@@ -122,7 +122,19 @@ QuatF & QuatF::set( const Point3F &axis, F32 angle )
    PROFILE_SCOPE( QuatF_set_AngAxisF );
 
    F32 sinHalfAngle, cosHalfAngle;
+#ifdef OT_RETAIL_X87_PHYSICS
+   // HH: Added for Tribes 2 compatibility. Retail's (0x0054f150) takes the
+   // x87's fsin and fcos of the half angle, which it keeps unrounded.
+   {
+      long double half = (long double)angle * 0.5f, s, c;
+      __asm__( "fsin" : "=t"( s ) : "0"( half ) );
+      __asm__( "fcos" : "=t"( c ) : "0"( half ) );
+      sinHalfAngle = F32( s );
+      cosHalfAngle = F32( c );
+   }
+#else
    mSinCos( angle * 0.5f, sinHalfAngle, cosHalfAngle );
+#endif
    x = axis.x * sinHalfAngle;
    y = axis.y * sinHalfAngle;
    z = axis.z * sinHalfAngle;
@@ -190,7 +202,13 @@ QuatF & QuatF::set( const MatrixF & mat )
 
 MatrixF * QuatF::setMatrix( MatrixF * mat ) const
 {
+#ifdef OT_RETAIL_X87_PHYSICS
+   // HH: Added for Tribes 2 compatibility. Retail's test (0x0054f4f9) sums
+   // y, x, z on the x87.
+   if( (long double)y*y + (long double)x*x + (long double)z*z < 10E-20f )
+#else
    if( x*x + y*y + z*z < 10E-20f) // isIdentity() -- substituted code a little more stringent but a lot faster
+#endif
       mat->identity();
    else
       m_quatF_set_matF( x, y, z, w, *mat );

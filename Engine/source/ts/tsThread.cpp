@@ -49,16 +49,27 @@ void TSThread::selectKeyframes(F32 pos, const TSSequence * seq, S32 * k1, S32 * 
 
       AssertFatal(pos>=0.0f && pos<1.0f,"TSThread::selectKeyframes");
 
+#ifdef OT_RETAIL_X87_PHYSICS
+      // HH: Added for Tribes 2 compatibility. Retail (0x006bb9d6) keeps the
+      // keyframe position on the x87 and rounds only its fraction.
+      const long double kfx = (long double)numKF * pos;
+      kf = F32(kfx);
+      const S32 kfTrunc = (S32)kfx;
+      if (kpos)
+         *kpos = F32(kfx - kfTrunc);
+#else
       kf = pos * (F32) (numKF);
+      const S32 kfTrunc = (S32) kf;
 
       // set keyPos
       if (kpos)
          *kpos = kf - (S32) kf;
+#endif
 
       // make sure compiler doing what we want...
       AssertFatal(*kpos>=0.0f && *kpos<1.0f,"TSThread::selectKeyframes");
 
-      S32 kfIdx1 = (S32) kf;
+      S32 kfIdx1 = kfTrunc;
 
       // following assert could happen if pos1<1 && pos1==1...paradoxically...
       AssertFatal(kfIdx1<=seq->numKeyframes,"TSThread::selectKeyframes");
@@ -91,13 +102,22 @@ void TSThread::selectKeyframes(F32 pos, const TSSequence * seq, S32 * k1, S32 * 
       }
       else
       {
+#ifdef OT_RETAIL_X87_PHYSICS
+         const long double kfx = (long double)(numKF-1) * pos;
+         kf = F32(kfx);
+         const S32 kfTrunc = (S32)kfx;
+         if (kpos)
+            *kpos = F32(kfx - kfTrunc);
+#else
          kf = pos * (F32) (numKF-1);
+         const S32 kfTrunc = (S32) kf;
 
          // set keyPos
          if (kpos)
             *kpos = kf - (S32) kf;
+#endif
 
-         S32 kfIdx1 = (S32) kf;
+         S32 kfIdx1 = kfTrunc;
 
          // following assert could happen if pos1<1 && pos1==1...paradoxically...
          AssertFatal(kfIdx1<seq->numKeyframes,"TSThread::selectKeyFrames: invalid keyframe!");
