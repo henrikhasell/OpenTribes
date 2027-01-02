@@ -148,6 +148,8 @@ namespace T2Protocol
       T2FieldBodyStringsHere,       ///< a flag over a run of strings the
                                     ///< class publishes in order: set when it
                                     ///< has published strings still to go
+      T2FieldInitialHere,           ///< the flag over a projectile's first
+                                    ///< body: set on the initial update only
    };
 
    inline U32 t2FieldWords(U32 field)
@@ -385,7 +387,10 @@ namespace T2Protocol
 
 #undef T2_LINEAR_PROJECTILE_FIELDS
 
+   // GrenadeProjectile::unpackUpdate and its family's. Node 35 opens the
+   // first body; a later one is a bounce (node 14) or the detonation.
 #define T2_GRENADE_PROJECTILE_FIELDS( cls )                            \
+      { cls, 35, OpFlag, 1, T2FieldInitialHere   },                    \
       { cls, 34, OpRaw, 32, T2FieldPointWords    },                    \
       { cls, 31, OpRaw, 32, T2FieldVelocityWords },                    \
       { cls, 28, OpInt, 12, T2FieldCurrTick      },                    \
@@ -413,6 +418,7 @@ namespace T2Protocol
    // chasing, then whether its motor has lit. Every later body is either the
    // detonation or the flight again, and what it is chasing can change on
    // any of them.
+      { "SeekerProjectile", 39, OpFlag,  1, T2FieldInitialHere   },
       { "SeekerProjectile", 38, OpRaw,  32, T2FieldPointWords    },
       { "SeekerProjectile", 35, OpRaw,  32, T2FieldVelocityWords },
       { "SeekerProjectile", 32, OpRaw,  32, T2FieldInheritedVel  },

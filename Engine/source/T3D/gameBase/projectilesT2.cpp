@@ -1329,32 +1329,42 @@ void ProjectileT2::getT2Body(T2Layout::Body *body, bool isInitial, U32 mask,
    body->hasScale = false;
    body->flightWords = true;
 
-   // What went off is the impact arm: where it went off, and the surface it
-   // hit. A linear projectile's reader takes that for an end, and explodes it
-   // there; a grenade's family names the same place as its explode words,
-   // which its reader takes the same way. An initial body of one that went
-   // off first says the same, so the client never flies it.
+   // What went off is the impact arm. A linear projectile's reader takes its
+   // position for the end and explodes it there; an initial body of a linear
+   // one that went off first says the same, so the client never flies it.
+   // HH: Modified for Tribes 2 compatibility. A grenade's family names the
+   // detonation as its explode words: the grenade's own position, which an
+   // armed hit moved to the hit point, and the surface it hit
+   // (GrenadeProjectile::packUpdate 0x00635fb0).
    if(mExploded)
    {
-      if(mGrenadeFamily)
-      {
-         body->hasExplodePoint = true;
-         body->explodePoint = mExplodeAt;
-      }
-      else
+      body->hasImpactNormal = true;
+      body->impactNormal = mImpactNormal;
+      if(!mGrenadeFamily)
       {
          body->hasPosition = true;
          body->position = mExplodeAt;
+         return;
       }
-      body->hasImpactNormal = true;
-      body->impactNormal = mImpactNormal;
-      return;
+      body->hasExplodePoint = true;
+      body->explodePoint = mPosition;
    }
 
    if(isInitial)
    {
+      // HH: Modified for Tribes 2 compatibility. A grenade's first body
+      // opens with where it is, how fast it goes and the ticks it has flown,
+      // as they are when the body goes out, even once it has gone off, with
+      // the detonation inside it (0x00635c93, 0x00635d1c, 0x00635d50). Only
+      // a grenade counts its ticks; the rest of its family says its launch.
+      const bool now = mGrenadeFlight || mExploded;
       body->hasPosition = true;
-      body->position = mStart;
+      body->position = now ? mPosition : mStart;
+      if(mGrenadeFlight)
+      {
+         body->hasCurrTick = true;
+         body->currTick = mTicks;
+      }
 
       // A grenade's family says its launch as a velocity, which the reader
       // flies as a bouncing body; a linear one says its direction and the
@@ -1362,7 +1372,7 @@ void ProjectileT2::getT2Body(T2Layout::Body *body, bool isInitial, U32 mask,
       if(mGrenadeFamily)
       {
          body->hasVelocity = true;
-         body->velocity = mLaunchVelocity;
+         body->velocity = now ? mVelocity : mLaunchVelocity;
 
          // HH: Added for Tribes 2 compatibility. Whether it crossed water
          // before this went out (GrenadeProjectile::packUpdate 0x00635ecf).
@@ -1388,8 +1398,8 @@ void ProjectileT2::getT2Body(T2Layout::Body *body, bool isInitial, U32 mask,
    else if(mGrenadeFamily && (mask & BounceMask))
    {
       // HH: Added for Tribes 2 compatibility. After it comes off a shape, a
-      // grenade's flight as it is now (GrenadeProjectile::packUpdate
-      // 0x00635ee7).
+      // grenade's flight as it is now, which goes out ahead of a detonation
+      // in the same update (GrenadeProjectile::packUpdate 0x00635ee7).
       body->hasPosition = true;
       body->position = mPosition;
       body->hasVelocity = true;
@@ -6585,7 +6595,6 @@ class SeekerProjectileT2 : public GameBase, public ISceneLight
    U32     mLifeTick;
    U32     mDeleteTick;
    bool    mHitWater;
-   bool    mFizzled;          ///< it stopped without going off
 
    ParticleEmitter *createEmitter(U32 dataId);
    bool motorLit() const;
@@ -6668,7 +6677,8 @@ void SeekerProjectileT2::initPersistFields()
 // HH: Added for Tribes 2 compatibility. The body the layout's seeker rows
 // read: the launch (where it started, how fast it was going, the share of its
 // source's velocity it inherited, and who fired it), then each flight (where
-// it has got to), then the detonation. Every body names what it is chasing.
+// it has got to), then the detonation. Every body but the detonation names
+// what it is chasing.
 void SeekerProjectileT2::getT2Body(T2Layout::Body *body, bool isInitial,
                                    U32 mask, NetConnection *conn) const
 {
@@ -6678,15 +6688,20 @@ void SeekerProjectileT2::getT2Body(T2Layout::Body *body, bool isInitial,
    body->hasScale = false;
    body->flightWords = true;
 
-      // What went off is the impact arm: where it went off, and the surface
-      // it hit. The reader takes an explode point for the end of the flight.
-      // One that stopped without going off says nothing of it.
-   if(mExploded && !mFizzled)
+      // The detonation goes out on a later body that carries it: where the
+      // missile is, which a hit leaves at its last step, and the way back
+      // along its flight as the normal (SeekerProjectile::packUpdate
+      // 0x0063bdb8). The reader takes an explode point for the end of the
+      // flight. One that stopped without going off never sends it.
+   if(!isInitial && (mask & ExplodeMask))
    {
+      VectorF back(F32(mVelocity.x * -1.0f), F32(mVelocity.y * -1.0f),
+                   F32(mVelocity.z * -1.0f));
+      back.normalize();
       body->hasExplodePoint = true;
       body->explodePoint = mPosition;
       body->hasImpactNormal = true;
-      body->impactNormal = mImpactNormal;
+      body->impactNormal = back;
       return;
    }
 
@@ -6695,15 +6710,25 @@ void SeekerProjectileT2::getT2Body(T2Layout::Body *body, bool isInitial,
    body->hasVelocity = true;
    body->velocity = mVelocity;
 
-      // Always named, so a body that chases nothing says so, and the client
-      // does not go on chasing whatever it had before.
+      // What it chases, looked up as the body goes out, as retail's writer
+      // does: the lookup can take a flare or go back to what it was fired at
+      // here too (0x0063bcd6). An object this connection has ghosted goes by
+      // its ghost index, anything else by the point. Always named, so a body
+      // that chases nothing says so, and the client lets its lock go.
+   Point3F at;
+   const bool chasing =
+      const_cast<SeekerProjectileT2 *>(this)->targetPosition(&at);
    body->hasSeekInfo = true;
-   if(mChasing == ChasingObject)
+   if(chasing)
    {
-      NetObject *target = conn ? dynamic_cast<NetObject *>(
-                                    Sim::findObject(mTargetId))
-                               : NULL;
-      const S32 ghost = target ? conn->getGhostIndex(target) : -1;
+      S32 ghost = -1;
+      if(mChasing == ChasingObject && conn)
+      {
+         NetObject *target =
+            dynamic_cast<NetObject *>(Sim::findObject(mTargetId));
+         if(target)
+            ghost = conn->getGhostIndex(target);
+      }
       if(ghost >= 0)
       {
          body->hasSeekObject = true;
@@ -6711,21 +6736,16 @@ void SeekerProjectileT2::getT2Body(T2Layout::Body *body, bool isInitial,
       }
       else
       {
-            // The connection has not ghosted it yet, so the point it is at
-            // stands in for it.
          body->hasSeekPoint = true;
-         body->seekPoint = mTargetPoint;
+         body->seekPoint = at;
       }
-   }
-   else if(mChasing == ChasingPoint)
-   {
-      body->hasSeekPoint = true;
-      body->seekPoint = mTargetPoint;
    }
 
    if(isInitial)
    {
-      body->seekCoasting = !motorLit();
+         // Coasting until the tick its motor lights, in whole ticks
+         // (0x0063bd92).
+      body->seekCoasting = mData && mTicks < (mData->flechetteDelayMS >> 5);
       body->hasInheritedVel = true;
       body->inheritedVel = mInherit;
 
@@ -6773,8 +6793,7 @@ SeekerProjectileT2::SeekerProjectileT2()
      mTicks(0),
      mLifeTick(0),
      mDeleteTick(~U32(0)),
-     mHitWater(false),
-     mFizzled(false)
+     mHitWater(false)
 {
    mTypeMask |= ProjectileObjectType;
 }
@@ -7701,10 +7720,10 @@ void SeekerProjectileT2::serverExplode(const Point3F &at, const VectorF &normal)
       if(flare && flare->mFlare)
          flare->safeDeleteObject();
    }
+   // The missile stays where its last step left it, which is what the
+   // detonation's body says (0x00639370 leaves the position alone).
    mExploded = true;
    mFlying = false;
-   mImpactNormal = normal;
-   mPosition = at;
    setMaskBits(ExplodeMask);
    const Point3F splash(F32(SeekReal(normal.x) * 0.01f + at.x),
                         F32(SeekReal(normal.y) * 0.01f + at.y),
@@ -7760,8 +7779,12 @@ void SeekerProjectileT2::serverTick()
          }
       }
    }
-   else
+   else if(mChasing != ChasingNothing)
+   {
+      // The lock is gone: one body says so (0x0063a850).
       mChasing = ChasingNothing;
+      setMaskBits(FlightMask);
+   }
 
    // The motor, once lit, up to maxVelocity: along the flight less what it
    // inherited, accelerating 32 ms (0x0063a872).
@@ -7798,7 +7821,10 @@ void SeekerProjectileT2::serverTick()
       MatrixF mat(true);
       mat.setPosition(mPosition);
       setTransform(mat);
-      setMaskBits(FlightMask);
+      // Only a missile chasing an object sends its flight every tick; one
+      // chasing a point or nothing is left to the client (0x0063ae1c).
+      if(mChasing == ChasingObject)
+         setMaskBits(FlightMask);
       return;
    }
 
@@ -7807,7 +7833,6 @@ void SeekerProjectileT2::serverTick()
    if(mHitWater || !lit)
    {
       mExploded = true;
-      mFizzled = true;
       mFlying = false;
    }
    else

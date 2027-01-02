@@ -2890,9 +2890,12 @@ static bool writeBodyFlag(const T2DataBlockLayout *layout, S32 at, bool *set)
       // whether it crossed water before it went out.
       case T2FieldQuickSplash:        *set = sWriteBody.quickSplash;      return true;
       // HH: Added for Tribes 2 compatibility. A missile names what it chases
-      // (its seek info) and whether its motor has lit. The reader takes the
-      // flag clear as letting a lock go, so a body with no seek info says so.
-      case T2FieldSeekHere:           *set = sWriteBody.hasSeekInfo;      return true;
+      // (its seek info) and whether its motor has lit. The flag is set when it
+      // chases an object or a point; clear lets a lock go (0x0063bce3). A body
+      // that chases nothing still names its seek info, with this flag clear.
+      case T2FieldSeekHere:
+         *set = sWriteBody.hasSeekObject || sWriteBody.hasSeekPoint;
+         return true;
       case T2FieldSeekCoasting:       *set = sWriteBody.seekCoasting;     return true;
       case T2FieldImpactHere:         *set = sWriteBody.hasImpactSound;   return true;
       case T2FieldActionHere:         *set = sWriteBody.hasAction;        return true;
@@ -2924,6 +2927,11 @@ static bool writeBodyFlag(const T2DataBlockLayout *layout, S32 at, bool *set)
       // as where it went off and the surface it hit.
       case T2FieldExploded:           *set = sWriteBody.flightWords &&
                                              sWriteBody.hasImpactNormal;  return true;
+      // HH: Added for Tribes 2 compatibility. A grenade's or a missile's first
+      // body sits behind this flag, and only the initial update sets it. A
+      // later body carries a position too, and read as a first body it never
+      // moved the client's copy.
+      case T2FieldInitialHere:        *set = sWriteInitial;               return true;
       case T2FieldBeamInitial:        *set = sWriteBody.beamInitial;      return true;
       case T2FieldBeamHit:            *set = sWriteBody.beamHit;          return true;
       case T2FieldBeamWet:            *set = sWriteBody.beamWet;          return true;
@@ -3248,6 +3256,14 @@ static bool writeBodyWord(const T2DataBlockLayout *layout, S32 at, U32 *word)
       case T2FieldSourceSlot:
          *word = sWriteBody.sourceSlot;
          return true;
+      // HH: Added for Tribes 2 compatibility. The ticks a grenade has flown
+      // when its first body goes out (GrenadeProjectile::packUpdate
+      // 0x00635d1c). A body that does not count them leaves the word alone.
+      case T2FieldCurrTick:
+         if(!sWriteBody.hasCurrTick)
+            return false;
+         *word = sWriteBody.currTick;
+         return true;
       // A field's state, the fade an opening or closing one is in, and the
       // team it lets through (nine bits, the target manager's id).
       case T2FieldFieldState:
@@ -3407,6 +3423,15 @@ static bool ghostFlagAt(S32 at, bool *set)
                if(!sWriteBody.flightWords)
                   break;
                *set = sWriteBody.hasSourceObject;
+               return true;
+            // HH: Added for Tribes 2 compatibility. A missile's target is a
+            // ghost index behind this flag, or a point in the world when it
+            // is clear (0x0063bd1c). Without this arm the flag went out clear,
+            // and a retail client chased the point 0 0 0.
+            case T2FieldSeekObject:
+               if(!sWriteBody.flightWords)
+                  break;
+               *set = sWriteBody.hasSeekObject;
                return true;
             // A field's state flag goes out set when the body has a state; the
             // team flag goes out set when it has a team, and leads into the
