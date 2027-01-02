@@ -10,6 +10,9 @@ install without TribesNext (vehicle_test.RETAIL_GAMEDATA).
     python3 scripts/turret_test.py run --case sentry_engage --server retail --out DIR
     python3 scripts/turret_test.py phase0 --server retail --out DIR      # 5 fresh runs per case
     python3 scripts/turret_test.py check DIR [--against RETAILDIR]
+    python3 scripts/turret_test.py record --server retail --out DIR [--cases a,b]  # filmed runs
+    python3 scripts/turret_test.py sidebyside --out DIR     # retail and OpenTribes takes side by side
+    python3 scripts/turret_test.py plot --out DIR [--against DEFAULTDIR]  # their logs, tick by tick
     python3 scripts/turret_test.py down
 
 Everything the test does to the game happens on the server's ticks, so the
@@ -877,8 +880,95 @@ def setup(pair: vt.Pair) -> None:
         sys.exit(f"the clock skips ticks: {gaps}")
 
 
-def run_case(pair: vt.Pair, case: str, out: Path) -> tuple[Path, str]:
+# Where a recording's camera stands, and what it looks at: the outdoor site
+# from behind the turret (nearer for the small turrets), or the bunker room
+# from its south-west corner (looking up for the ceiling).
+CAMERAS = {
+    "outdoor": ((-318.0, 128.0, 111.0), (-296.0, 185.0, 101.0)),
+    "near": ((-308.0, 140.0, 104.5), (-297.0, 160.0, 101.5)),
+    "room": ((-299.0, 395.0, 105.5), (-291.0, 405.0, 101.5)),
+    "room_up": ((-299.5, 394.0, 103.0), (-293.0, 403.0, 104.5)),
+}
+
+
+def camera_for(case: str) -> tuple:
+    if case == "clamp_ceiling_deploy":
+        return CAMERAS["room_up"]
+    if case.startswith("clamp_") and case.endswith("_deploy"):
+        return CAMERAS["room"]
+    if case.startswith(("sentry_", "landspike_", "clamp_")):
+        return CAMERAS["near"]
+    return CAMERAS["outdoor"]
+
+
+def look_at(eye, target) -> str:
+    """A transform at `eye` facing `target`: a turn about z, then a pitch.
+    The engine builds the transposed matrix from an axis and angle, so the
+    axis goes out negated."""
+    dx, dy, dz = (t - e for t, e in zip(target, eye))
+    yaw = math.atan2(dx, dy)
+    pitch = math.atan2(dz, math.hypot(dx, dy))
+    cz, sz = math.cos(-yaw / 2), math.sin(-yaw / 2)
+    cx, sx = math.cos(pitch / 2), math.sin(pitch / 2)
+    w, x, y, z = cz * cx, cz * sx, sz * sx, sz * cx
+    ang = 2 * math.acos(max(-1.0, min(1.0, w)))
+    sn = math.sqrt(max(1e-12, 1 - w * w))
+    ax, ay, az = (x / sn, y / sn, z / sn) if sn > 1e-6 else (0.0, 0.0, 1.0)
+    return f"{eye[0]:g} {eye[1]:g} {eye[2]:g} {-ax:.6f} {-ay:.6f} {-az:.6f} {ang:.6f}"
+
+
+def place_camera(pair: vt.Pair, case: str) -> None:
+    """Give the client an observer camera where it sees the case. The
+    client never joins the game, so it has no camera of its own to move:
+    the server makes one and hands it control. The game hands the client
+    its own camera about 10 s after it connects and starts the match soon
+    after; wait for both, or the client's camera takes control back.
+
+    Each telnet line is short and stands alone: a %local at the top level
+    of a line kills the retail server, and the OpenTribes server leaves
+    what comes after a burst's first 256 bytes unread."""
+    end = time.monotonic() + 90
+    while value(pair, "$MatchStarted SPC (ClientGroup.getObject(0).getControlObject() != 0)") != "1 1":
+        if time.monotonic() > end:
+            sys.exit("the match never started")
+        time.sleep(1)
+    xfm = look_at(*camera_for(case))
+    for _ in range(3):
+        for line in ['if (!isObject($TTCam)) { $TTCam = new Camera() { dataBlock = Observer; }; '
+                     'MissionCleanup.add($TTCam); }',
+                     f'$TTCam.setTransform("{xfm}");',
+                     '$TTCam.scopeToClient(ClientGroup.getObject(0));',
+                     'ClientGroup.getObject(0).setControlObject($TTCam);',
+                     'clearCenterPrint(ClientGroup.getObject(0));',
+                     'clearBottomPrint(ClientGroup.getObject(0));']:
+            pair.server(line, inline=True, wait=0.3)
+        cam = value(pair, "$TTCam")
+        if cam and value(pair, "ClientGroup.getObject(0).getControlObject()") == cam:
+            break
+        time.sleep(1.0)
+    else:
+        sys.exit("the camera did not take control")
+    # The game's "Observer Fly Mode" print can come after the first clear.
+    time.sleep(1.5)
+    pair.server('clearBottomPrint(ClientGroup.getObject(0));', inline=True, wait=0.3)
+
+
+def run_case(pair: vt.Pair, case: str, out: Path, record: Path | None = None) -> tuple[Path, str]:
     code, ticks = CASES[case]()
+    recorder = None
+    if record is not None:
+        # The camera and the recorder start before the case loads: a loaded
+        # case must be armed at once, as in the unfilmed runs.
+        place_camera(pair, case)
+        time.sleep(1.0)
+        wid = vt.client_window(pair)
+        sim0 = value(pair, "getSimTime()")
+        wall0 = time.time()
+        recorder = subprocess.Popen(
+            ["ffmpeg", "-y", "-loglevel", "error", "-f", "x11grab", "-framerate", "25",
+             "-window_id", wid, "-i", os.environ.get("DISPLAY", ":0"),
+             "-c:v", "libx264", "-preset", "veryfast", "-crf", "26", "-pix_fmt", "yuv420p",
+             str(record)], stdin=subprocess.PIPE)
     tag = str(time.time_ns() % 1000000007)
     for _ in range(5):
         pair.server("ttClearCase();\n" + code + f"\n$TTCaseTag = {tag};\n")
@@ -893,6 +983,15 @@ def run_case(pair: vt.Pair, case: str, out: Path) -> tuple[Path, str]:
         if time.monotonic() > end:
             sys.exit("the run never finished")
         time.sleep(1)
+    if recorder:
+        # The server's sim time at the take's two ends, which places each
+        # tick's simtime in the video.
+        sim1 = value(pair, "getSimTime()")
+        wall1 = time.time()
+        recorder.communicate(b"q", timeout=30)
+        record.with_suffix(".json").write_text(json.dumps(
+            {"sim0": float(sim0 or 0), "sim1": float(sim1 or 0),
+             "wall0": wall0, "wall1": wall1}))
     gaps = value(pair, "$TT::Gaps").strip()
     src = vt.find_log(pair, name)
     dst = out / f"{case}.log"
@@ -1057,9 +1156,111 @@ def check(root: Path, cases: list[str], runs: int, against: Path | None = None) 
     return ok
 
 
+# --- phase 3: pictures ------------------------------------------------------
+
+def take_tick0(take: Path) -> tuple[float, float]:
+    """Where a take's tick 0 falls in its video (s), and the sim ms a second
+    of the video holds: from the server's sim time at the take's two ends."""
+    meta = json.loads(take.with_suffix(".json").read_text())
+    rows = list(csv.DictReader(take.with_suffix(".csv").open()))
+    rate = (meta["sim1"] - meta["sim0"]) / (meta["wall1"] - meta["wall0"])
+    return (float(rows[0]["simtime"]) - meta["sim0"]) / rate, rate
+
+
+def cmd_sidebyside(args) -> None:
+    """Per case: the recorded takes of the two servers side by side (retail
+    left), cut to start 1 s before tick 0 and played at sim speed."""
+    out = args.out
+    labels = ["Retail server", "OpenTribes server"]
+    for i, text in enumerate(labels):
+        subprocess.run(["magick", "-size", "640x32", "xc:#1a1a19", "-fill", "#f0efec", "-pointsize", "20",
+                        "-gravity", "center", "-annotate", "+0+0", text, str(out / f"label{i}.png")],
+                       check=True)
+    for case in (args.cases.split(",") if args.cases else list(CASES)):
+        takes = [out / f"{case}_{server}.mp4" for server in ("retail", "opentribes")]
+        if not all(t.exists() for t in takes):
+            continue
+        _, ticks = CASES[case]()
+        dur = 1.0 + ticks * TICK_MS / 1000 + 1.0
+        inputs, fc = [], []
+        for i, take in enumerate(takes):
+            t0, rate = take_tick0(take)
+            scale = rate / 1000
+            inputs += ["-ss", f"{max(0.0, t0 - 1.0 / scale):.3f}", "-i", str(take),
+                       "-loop", "1", "-i", str(out / f"label{i}.png")]
+            fc.append(f"[{2 * i}:v]scale=640:480,setpts=(PTS-STARTPTS)*{scale:.6f}[v{i}];"
+                      f"[{2 * i + 1}:v][v{i}]vstack=shortest=1[s{i}]")
+        video = out / f"{case}-side-by-side.mp4"
+        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", *inputs, "-filter_complex",
+                        ";".join(fc) + ";[s0][s1]hstack[v]", "-map", "[v]", "-t", f"{dur:.2f}",
+                        "-r", "25", "-c:v", "libx264", "-preset", "slow", "-crf", "30", "-pix_fmt", "yuv420p",
+                        "-movflags", "+faststart", str(video)], check=True)
+        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-ss", f"{dur / 2:.2f}", "-i", str(video),
+                        "-frames:v", "1", str(out / f"{case}-poster.png")], check=True)
+        print(video, flush=True)
+
+
+def cmd_plot(args) -> None:
+    """Per case: retail against OpenTribes, tick by tick, from a folder of
+    recorded takes: the turret's aim, energy and damage, and the target. With
+    --against, the OpenTribes line is that folder's <case>/run1.csv instead
+    (a default-build run), drawn as <case>-graphs-default-build.png."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    def load(path: Path) -> dict:
+        rows = list(csv.DictReader(path.open()))
+
+        def col(name):
+            out = []
+            for r in rows:
+                try:
+                    out.append(float(r[name]))
+                except (ValueError, KeyError):
+                    out.append(float("nan"))
+            return out
+        mvx, mvy, mvz = col("mvx"), col("mvy"), col("mvz")
+        return dict(t=[int(r["tick"]) * TICK_MS / 1000 for r in rows],
+                    heading=[math.degrees(math.atan2(x, y)) for x, y in zip(mvx, mvy)],
+                    pitch=[math.degrees(math.asin(max(-1.0, min(1.0, z)))) if z == z else z for z in mvz],
+                    energy=col("energy"), damage=col("damage"), tx=col("tx"), ty=col("ty"),
+                    tdamage=col("target_damage"))
+
+    panels = [("heading", "muzzle heading (deg)"), ("pitch", "muzzle pitch (deg)"),
+              ("energy", "turret energy"), ("damage", "turret damage"), ("tdamage", "target damage"),
+              ("ty", "target y (m)")]
+    for case in (args.cases.split(",") if args.cases else list(CASES)):
+        paths = [args.out / f"{case}_retail.csv",
+                 args.against / case / "run1.csv" if args.against else args.out / f"{case}_opentribes.csv"]
+        if not all(p.exists() for p in paths):
+            continue
+        a, b = load(paths[0]), load(paths[1])
+        ot = "OpenTribes, default build" if args.against else "OpenTribes"
+        fig, axes = plt.subplots(len(panels), 1, figsize=(9, 1.7 * len(panels)), sharex=True)
+        for ax, (key, label) in zip(axes, panels):
+            ax.plot(a["t"], a[key], "-", color="#2a78d6", linewidth=2.2, label="retail")
+            ax.plot(b["t"], b[key], "--", color="#eb6834", linewidth=1.2, label=ot)
+            ax.set_ylabel(label, rotation=0, ha="right", va="center", fontsize=9)
+            ax.grid(True, color="#e5e5e0", linewidth=0.6)
+            ax.tick_params(labelsize=8)
+            for side in ("top", "right"):
+                ax.spines[side].set_visible(False)
+        axes[0].legend(loc="upper left", fontsize=8, frameon=False, ncol=2)
+        axes[-1].set_xlabel("sim time since the case's first tick (s)")
+        fig.suptitle(f"{case}: retail server vs OpenTribes server"
+                     f"{' (default build)' if args.against else ''}", fontsize=11)
+        fig.tight_layout(rect=(0, 0, 1, 0.985))
+        png = args.out / f"{case}-graphs{'-default-build' if args.against else ''}.png"
+        fig.savefig(png, dpi=90)
+        plt.close(fig)
+        print(png, flush=True)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("action", choices=["up", "down", "run", "phase0", "check", "mission"])
+    parser.add_argument("action", choices=["up", "down", "run", "phase0", "check", "mission", "record",
+                                           "sidebyside", "plot"])
     parser.add_argument("dirs", nargs="*", type=Path)
     parser.add_argument("--case")
     parser.add_argument("--cases")
@@ -1069,7 +1270,8 @@ def main() -> None:
     parser.add_argument("--out", type=Path)
     parser.add_argument("--bin", type=Path, help="OpenTribes binary")
     parser.add_argument("--vanilla", type=Path, help="retail GameData the sandboxes are built from")
-    parser.add_argument("--against", type=Path, help="check: runs must also match this folder's")
+    parser.add_argument("--against", type=Path, help="check: runs must also match this folder's; "
+                        "plot: draw this folder's runs as the OpenTribes line")
     args = parser.parse_args()
 
     if args.action == "mission":
@@ -1087,6 +1289,24 @@ def main() -> None:
         print(dst, f"(void: {void})" if void else "")
     elif args.action == "phase0":
         cmd_phase0(args)
+    elif args.action == "sidebyside":
+        cmd_sidebyside(args)
+    elif args.action == "plot":
+        cmd_plot(args)
+    elif args.action == "record":
+        # One run of each case with the client's window recorded, the camera
+        # on the turret; the log and the csv go next to the video.
+        args.out.mkdir(parents=True, exist_ok=True)
+        extra = vt.harness_extra(args)
+        for case in (args.cases.split(",") if args.cases else list(CASES)):
+            pair = fresh_pair(args.server, args.slot, extra)
+            video = args.out / f"{case}_{args.server}.mp4"
+            dst, void = run_case(pair, case, args.out, record=video)
+            dst.rename(args.out / f"{case}_{args.server}.log")
+            dst.with_suffix(".csv").rename(args.out / f"{case}_{args.server}.csv")
+            print(case, video, f"(void: {void})" if void else "", flush=True)
+        subprocess.run([sys.executable, str(REPO / "scripts" / "harness.py"), "down", "--slot",
+                        str(args.slot)], check=True)
     elif args.action == "check":
         root = args.dirs[0] if args.dirs else args.out
         cases = args.cases.split(",") if args.cases else sorted(p.name for p in root.iterdir() if p.is_dir())
